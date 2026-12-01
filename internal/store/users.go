@@ -180,11 +180,6 @@ func (s *Store) Login(ctx context.Context, username, password string) (User, str
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
 		return User{}, "", ErrCredentials
 	}
-	token := make([]byte, 32)
-	if _, err = rand.Read(token); err != nil {
-		return User{}, "", err
-	}
-	raw := base64.RawURLEncoding.EncodeToString(token)
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return User{}, "", err
@@ -199,14 +194,24 @@ func (s *Store) Login(ctx context.Context, username, password string) (User, str
 	if err != nil {
 		return User{}, "", err
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM control_sessions WHERE expires_at <= now()"); err != nil {
-		return User{}, "", err
-	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO control_sessions(id,user_id,expires_at) VALUES($1,$2,$3)", sessionID(raw), u.ID, time.Now().Add(SessionLifetime))
+	raw, err := IssueControlSession(ctx, tx, u.ID)
 	if err != nil {
 		return User{}, "", err
 	}
 	return u, raw, tx.Commit()
+}
+
+// IssueControlSession is called after the login method has authenticated and
+// locked the enabled account in this transaction. Only the token hash is stored.
+func IssueControlSession(ctx context.Context, tx *sql.Tx, userID int64) (string, error) {
+	var token [32]byte
+	rand.Read(token[:])
+	raw := base64.RawURLEncoding.EncodeToString(token[:])
+	if _, err := tx.ExecContext(ctx, "DELETE FROM control_sessions WHERE expires_at <= now()"); err != nil {
+		return "", err
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO control_sessions(id,user_id,expires_at) VALUES($1,$2,$3)", sessionID(raw), userID, time.Now().Add(SessionLifetime))
+	return raw, err
 }
 
 func (s *Store) ControlSession(ctx context.Context, r *http.Request) (User, string, error) {
