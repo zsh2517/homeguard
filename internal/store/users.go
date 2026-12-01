@@ -18,7 +18,10 @@ import (
 	"homelab-gateway/internal/audit"
 )
 
-type Store struct{ DB *sql.DB }
+type Store struct {
+	DB    *sql.DB
+	proxy proxyCache
+}
 
 type User struct {
 	ID       int64    `json:"id"`

@@ -1,0 +1,21 @@
+{% extends "/system-base.html" %}
+{% block settings %}
+<form class="editor" method="post" action="/system/proxy">
+  {% include "/csrf.html" %}
+  <h2 class="text-xl font-semibold">前置代理</h2>
+  <label>客户端 IP 来源
+    <select name="mode">
+      <option value="direct"{% if mode == "direct" %} selected{% endif %}>直接连接（默认）</option>
+      <option value="xff"{% if mode == "xff" %} selected{% endif %}>X-Forwarded-For（支持多层代理）</option>
+      <option value="real_ip"{% if mode == "real_ip" %} selected{% endif %}>X-Real-IP（Nginx 等）</option>
+      <option value="cloudflare"{% if mode == "cloudflare" %} selected{% endif %}>CF-Connecting-IP（Cloudflare）</option>
+    </select>
+  </label>
+  <label>可信代理 IP 或 CIDR
+    <textarea name="trusted_proxies" rows="5" spellcheck="false" placeholder="127.0.0.1/32&#10;::1/128">{{ trusted_proxies }}</textarea>
+    <span class="help">每行填写一个代理地址或网段。网关仅采信来自这些代理的请求头。多层代理使用 X-Forwarded-For 时，请列出链中各层可信代理，并配置每层追加其对端地址。</span>
+  </label>
+  <p class="help">使用单地址请求头时，请配置前置代理覆盖访客传入的同名请求头。Cloudflare 直连可填入其公布的网段。<a class="underline" href="https://www.cloudflare.com/ips/" target="_blank" rel="noopener noreferrer">Cloudflare IP 地址段</a></p>
+  <div class="actions"><button class="primary">保存前置代理设置</button></div>
+</form>
+{% endblock %}

@@ -7,11 +7,13 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"log"
-	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
+
+	"homelab-gateway/internal/clientip"
 )
 
 type Event struct {
@@ -36,12 +38,12 @@ func Write(db *sql.DB, r *http.Request, e Event) {
 	// Finish an audit event even if the browser closes the request.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
 	defer cancel()
-	if err := record(ctx, db, r.RemoteAddr, e); err != nil {
+	if err := record(ctx, db, clientip.FromRequest(r), e); err != nil {
 		log.Printf("audit write failed (event %s, database error %T)", e.Kind, err)
 	}
 }
 
-func record(ctx context.Context, db *sql.DB, remote string, e Event) error {
+func record(ctx context.Context, db *sql.DB, remote netip.Addr, e Event) error {
 	var tag any
 	e.Username = strings.ToValidUTF8(strings.ReplaceAll(e.Username, "\x00", ""), "?")
 	if runes := []rune(e.Username); len(runes) > 128 {
@@ -59,12 +61,8 @@ func record(ctx context.Context, db *sql.DB, remote string, e Event) error {
 	return err
 }
 
-func sourceIP(remote string) any {
-	host, _, err := net.SplitHostPort(remote)
-	if err != nil {
-		host = remote
-	}
-	if addr := net.ParseIP(host); addr != nil {
+func sourceIP(addr netip.Addr) any {
+	if addr.IsValid() {
 		return addr.String()
 	}
 	return nil

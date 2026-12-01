@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"homelab-gateway/internal/clientip"
 	"homelab-gateway/internal/store"
 	"homelab-gateway/internal/visitor"
 )
@@ -77,7 +78,15 @@ func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				p.Out.Host = site.UpstreamHost
 			}
 			p.SetXForwarded()
-			p.Out.Header.Del("X-Real-IP")
+			if addr := clientip.FromRequest(p.In); addr.IsValid() {
+				p.Out.Header.Set("X-Forwarded-For", addr.String())
+			} else {
+				p.Out.Header.Del("X-Forwarded-For")
+			}
+			// Only the canonical forwarding chain goes to the upstream.
+			for _, name := range []string{"X-Real-IP", "CF-Connecting-IP", "CF-Connecting-IPv6", "CF-Pseudo-IPv4", "True-Client-IP"} {
+				p.Out.Header.Del(name)
+			}
 			p.Out.Header.Del("Cookie")
 			for _, c := range p.In.Cookies() {
 				if !gatewayCookie(c.Name) {

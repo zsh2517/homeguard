@@ -5,18 +5,22 @@ import (
 	"database/sql"
 	"log"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
+
+	"homelab-gateway/internal/clientip"
 )
 
 type managementKey struct{}
 
 type managementEvent struct {
-	operation, source, actor, remote, name, reason string
-	settings                                       string
-	actorID, targetID, siteID                      int64
-	recorded                                       bool
+	operation, source, actor, name, reason string
+	remote                                 netip.Addr
+	settings                               string
+	actorID, targetID, siteID              int64
+	recorded                               bool
 }
 
 func management(ctx context.Context) *managementEvent {
@@ -144,7 +148,7 @@ func (w *managementResponse) Write(p []byte) (int, error) {
 func Manage(db *sql.DB, source, operation string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := objectID(r.PathValue("id"))
-		e := &managementEvent{operation: operation, source: source, remote: r.RemoteAddr}
+		e := &managementEvent{operation: operation, source: source, remote: clientip.FromRequest(r)}
 		switch {
 		case strings.HasPrefix(operation, "user."):
 			e.targetID = id
