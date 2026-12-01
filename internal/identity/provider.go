@@ -25,6 +25,7 @@ const (
 )
 
 type Service struct {
+	formKey    []byte
 	db         repository
 	issuer     string
 	provider   http.Handler
@@ -81,7 +82,7 @@ func New(db *sql.DB, issuer string) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	svc := &Service{db: repo, issuer: issuer, provider: op.Handler(), publicKeys: &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&key.PublicKey}}}
+	svc := &Service{formKey: []byte(randomValue()), db: repo, issuer: issuer, provider: op.Handler(), publicKeys: &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&key.PublicKey}}}
 	svc.client = &http.Client{Timeout: 10 * time.Second, Transport: localTokenEndpoint{issuer + tokenPath, svc.provider}}
 	return svc, nil
 }

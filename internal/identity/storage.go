@@ -61,7 +61,7 @@ func (p repository) Client(ctx context.Context, clientID string) (*goidc.Client,
 	if err != nil {
 		return nil, err
 	}
-	if !site.Enabled {
+	if !site.Enabled || !site.UserAuth {
 		return nil, goidc.ErrNotFound
 	}
 	return &goidc.Client{ID: clientID, ClientMeta: goidc.ClientMeta{Name: site.Name, ApplicationType: goidc.ApplicationTypeWeb,
