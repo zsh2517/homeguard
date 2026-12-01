@@ -15,6 +15,7 @@ func TestCleanupScopesShareSnapshotAndPredicate(t *testing.T) {
 		{"all", ""}, {"access", "kind = 'site_access'"}, {"access_path", "kind = 'site_access'\n  AND request_path <> ''"},
 		{"login", "kind IN ('account_login', 'oidc_login', 'site_password')"},
 		{"account_login", "kind = 'account_login'"}, {"oidc_login", "kind = 'oidc_login'"}, {"site_password", "kind = 'site_password'"},
+		{"registration", "kind = 'registration'"},
 	} {
 		t.Run(tc.scope, func(t *testing.T) {
 			f := cleanupValues(url.Values{"retention": {"custom"}, "days": {"1"}, "scope": {tc.scope}, "result": {"failure"}, "site_mode": {"id"}, "site_id": {"0042"}})

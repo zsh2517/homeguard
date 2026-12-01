@@ -26,12 +26,12 @@ func (c console) proxySettings(w http.ResponseWriter, r *http.Request, u store.U
 				dbFailure(w, err)
 				return
 			}
-			http.Redirect(w, r, "/system/proxy", http.StatusSeeOther)
+			http.Redirect(w, r, "/system/proxy?saved=1", http.StatusSeeOther)
 			return
 		}
 	}
 	c.render(w, r, status, "system-proxy.html", map[string]any{
 		"user": u, "title": "前置代理", "section": "system", "system_tab": "proxy",
-		"mode": mode, "trusted_proxies": ranges, "error": message,
+		"mode": mode, "trusted_proxies": ranges, "error": message, "saved": r.Method == http.MethodGet && r.URL.Query().Get("saved") == "1",
 	})
 }

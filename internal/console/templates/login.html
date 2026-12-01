@@ -1,6 +1,11 @@
 {% extends "/base.html" %}
 {% block content %}
 <div class="grid gap-4">
+{% if registered %}<p role="status" class="card p-4">注册成功，请登录。</p>{% endif %}
+{% if turnstile_key %}<section class="editor" aria-label="登录人机验证">
+  <h2 class="text-xl font-semibold">登录人机验证</h2>
+  {% include "/turnstile.html" %}
+</section>{% endif %}
 <form method="post" action="/login" class="editor">
   <h1>账户登录</h1>{% include "/csrf.html" %}
   <input type="hidden" name="continue" value="{{ continue_path }}">
@@ -10,5 +15,13 @@
 </form>
 {% include "/passkey-login.html" %}
 {% include "/external-login.html" %}
+<a class="button" href="{{ register_url }}">注册或使用邀请码</a>
 </div>
+{% if filing %}{% if filing.ICP or filing.Police or filing.Other %}
+<footer aria-label="备案信息" class="mt-8 flex flex-wrap justify-center gap-x-4 gap-y-2 text-center text-xs text-slate-600">
+  {% if filing.ICP %}<a href="{{ icp_portal }}" target="_blank" rel="noopener noreferrer">{{ filing.ICP }}</a>{% endif %}
+  {% if filing.Police %}<a class="inline-flex items-center gap-1" href="{{ police_url }}" target="_blank" rel="noopener noreferrer"><img src="/assets/police-filing.png" width="20" height="20" alt="">{{ filing.Police }}</a>{% endif %}
+  {% for link in filing.Other %}<a href="{{ link.URL }}" target="_blank" rel="noopener noreferrer">{{ link.Label }}</a>{% endfor %}
+</footer>
+{% endif %}{% endif %}
 {% endblock %}

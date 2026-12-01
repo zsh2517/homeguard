@@ -19,10 +19,12 @@ var auditZone = time.FixedZone("UTC+8", 8*60*60)
 
 type auditOption struct{ Value, Label string }
 
-var auditKinds = []auditOption{{"account_login", "账户登录"}, {"oidc_login", "OIDC 登录"}, {"site_password", "独立密码登录"}, {"site_access", "站点鉴权"}, {"management", "管理操作"}}
+var auditKinds = []auditOption{{"account_login", "账户登录"}, {"oidc_login", "OIDC 登录"}, {"site_password", "独立密码登录"}, {"site_access", "站点鉴权"}, {"registration", "账户注册"}, {"management", "管理操作"}}
 var auditResults = []auditOption{{"success", "成功"}, {"failure", "失败"}}
-var auditMethods = []auditOption{{"account", "账户密码"}, {"passkey", "Passkey"}, {"external_oidc", "外部 OIDC 登录"}, {"password", "独立密码"}, {"session", "站点会话"}, {"public", "公开访问"}, {"console", "管理页面"}, {"api", "管理 API"}, {"cli", "命令行"}}
+var auditMethods = []auditOption{{"account", "账户密码"}, {"passkey", "Passkey"}, {"external_oidc", "外部 OIDC 登录"}, {"password", "独立密码"}, {"session", "站点会话"}, {"public", "公开访问或注册"}, {"invitation", "邀请注册"}, {"console", "管理页面"}, {"api", "管理 API"}, {"cli", "命令行"}}
 var auditOperations = []auditOption{
+	{"system.registration", "修改注册策略"}, {"invitation.create", "创建邀请码"}, {"invitation.expiry", "修改邀请到期时间"}, {"invitation.disable", "停用邀请码"},
+	{"system.filing", "修改备案信息"}, {"system.proxy", "修改前置代理"}, {"system.captcha", "修改验证码设置"}, {"system.mail", "修改邮件服务"}, {"system.mail_test", "发送测试邮件"},
 	{"user.bootstrap", "初始化管理员"}, {"user.create", "创建用户"}, {"user.update", "修改用户"}, {"user.delete", "删除用户"},
 	{"user.emails", "修改账户邮箱"}, {"user.external_login", "设置外部登录方式"}, {"passkey.create", "添加 Passkey"}, {"passkey.delete", "移除 Passkey"},
 	{"site.create", "创建站点"}, {"site.update", "修改站点或授权"}, {"site.delete", "删除站点"},
@@ -161,7 +163,7 @@ func (c console) auditPage(w http.ResponseWriter, r *http.Request, u store.User)
 	}
 	entries := make([]auditEntry, 0, len(rows))
 	for _, row := range rows {
-		masked := row.Result == "failure" && ((row.Kind == "account_login" && row.Method == "account") || row.Kind == "site_password")
+		masked := row.Result == "failure" && row.Reason != "captcha_required" && row.Reason != "captcha_unavailable" && ((row.Kind == "account_login" && row.Method == "account") || row.Kind == "site_password")
 		row.Kind = auditLabel(auditKinds, row.Kind)
 		row.Operation = auditLabel(auditOperations, row.Operation)
 		row.Result = auditLabel(auditResults, row.Result)

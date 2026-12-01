@@ -18,6 +18,7 @@
     <option value="oidc_login" {% if form.Scope == "oidc_login" %}selected{% endif %}>OIDC 登录</option>
     <option value="site_password" {% if form.Scope == "site_password" %}selected{% endif %}>独立密码登录</option>
     <option value="management" {% if form.Scope == "management" %}selected{% endif %}>仅管理操作</option>
+    <option value="registration" {% if form.Scope == "registration" %}selected{% endif %}>仅账户注册</option>
   </select></label>
   <label>事件结果<select name="result">
     <option value="any" {% if form.Result == "any" %}selected{% endif %}>全部结果</option>

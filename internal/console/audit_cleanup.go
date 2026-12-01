@@ -88,7 +88,7 @@ func cleanupSQL(f cleanupForm) (preview, deletion string, err error) {
 		}
 	case "login":
 		conditions = append(conditions, "kind IN ('account_login', 'oidc_login', 'site_password')")
-	case "account_login", "oidc_login", "site_password", "management":
+	case "account_login", "oidc_login", "site_password", "registration", "management":
 		conditions = append(conditions, "kind = '"+f.Scope+"'")
 	default:
 		return "", "", errors.New("不支持该记录范围。")

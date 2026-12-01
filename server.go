@@ -33,6 +33,9 @@ func serve(db *sql.DB) error {
 		return err
 	}
 	s := &store.Store{DB: db}
+	if err := s.LoadProxySettings(ctx); err != nil {
+		return err
+	}
 	auth, err := identity.New(db, cfg.Control.PublicURL)
 	if err != nil {
 		return err
@@ -64,6 +67,9 @@ func serve(db *sql.DB) error {
 	} else {
 		handlers = append(handlers, data)
 		addresses = append(addresses, cfg.Data.Listen)
+	}
+	for i, handler := range handlers {
+		handlers[i] = s.ClientIPHandler(handler)
 	}
 	return listenAndServe(addresses, handlers)
 }

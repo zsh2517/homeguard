@@ -35,7 +35,7 @@ func (c console) captchaSettings(w http.ResponseWriter, r *http.Request, u store
 		err = turnstile.Save(r.Context(), c.store.DB, settings, r.PostForm.Get("secret_key"))
 		switch {
 		case err == nil:
-			http.Redirect(w, r, "/system/captcha", http.StatusSeeOther)
+			http.Redirect(w, r, "/system/captcha?saved=1", http.StatusSeeOther)
 			return
 		case errors.Is(err, turnstile.ErrSettings):
 			status, message = http.StatusBadRequest, turnstile.ErrSettings.Error()
@@ -44,7 +44,7 @@ func (c console) captchaSettings(w http.ResponseWriter, r *http.Request, u store
 			return
 		}
 	}
-	c.render(w, r, status, "system-captcha.html", map[string]any{"user": u, "title": "验证码", "section": "system", "system_tab": "captcha", "captcha": settings, "error": message})
+	c.render(w, r, status, "system-captcha.html", map[string]any{"user": u, "title": "验证码", "section": "system", "system_tab": "captcha", "captcha": settings, "error": message, "saved": r.Method == http.MethodGet && r.URL.Query().Get("saved") == "1"})
 }
 
 func (c console) checkCaptcha(w http.ResponseWriter, r *http.Request, action turnstile.Action, method, username string) bool {

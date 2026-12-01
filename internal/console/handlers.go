@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"homelab-gateway/internal/audit"
 	"homelab-gateway/internal/store"
+	"homelab-gateway/internal/turnstile"
 )
 
 type console struct {
@@ -45,6 +46,7 @@ func New(s *store.Store, publicURL string, providers []ExternalProvider) (http.H
 		domain: strings.ToLower(strings.TrimSuffix(origin.Hostname(), ".")),
 	}
 	mux := http.NewServeMux()
+	c.registerSystem(mux)
 	if err := c.registerPasskeys(mux, publicURL); err != nil {
 		return nil, err
 	}
@@ -128,6 +130,26 @@ func (c console) render(w http.ResponseWriter, r *http.Request, status int, page
 		http.SetCookie(w, &http.Cookie{Name: csrfCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	}
 	data["csrf_token"] = token
+	if page == "login.html" && c.store.DB != nil {
+		f, err := c.store.Filing(r.Context())
+		if err != nil {
+			dbFailure(w, err)
+			return
+		}
+		data["filing"], data["icp_portal"], data["police_url"] = f, store.ICPPortal, f.PoliceURL()
+	}
+	if page == "login.html" || page == "register.html" {
+		settings, err := turnstile.Load(r.Context(), c.store.DB)
+		if err != nil {
+			dbFailure(w, err)
+			return
+		}
+		action := turnstile.Login
+		if page == "register.html" {
+			action = turnstile.Registration
+		}
+		settings.Widget(action, data)
+	}
 	switch page {
 	case "site.html", "sites.html", "password.html":
 		data["section"] = "sites"
@@ -167,6 +189,8 @@ func (c console) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := map[string]any{"title": "登录", "continue_path": next, "external_providers": c.external.loginOptions(), "control_origin": c.origin}
+	data["register_url"] = registerURL(next)
+	data["registered"] = r.Method == http.MethodGet && r.URL.Query().Get("registered") == "1"
 	destination := next
 	if destination == "" {
 		destination = "/"
@@ -185,6 +209,9 @@ func (c console) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	username, password := r.PostForm.Get("username"), r.PostForm.Get("password")
+	if !c.checkCaptcha(w, r, turnstile.Login, "account", username) {
+		return
+	}
 	data["username"] = username
 	_, token, err := c.store.LoginRequest(r, username, password)
 	if errors.Is(err, store.ErrCredentials) {

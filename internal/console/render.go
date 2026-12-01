@@ -47,7 +47,10 @@ func NewRenderer() (*Renderer, error) {
 	cfg := config.New()
 	cfg.AutoEscape = true
 	r := &Renderer{pages: make(map[string]*exec.Template)}
-	for _, name := range []string{"login.html", "external-error.html", "sites.html", "site.html", "users.html", "user.html", "profile.html", "password.html", "audit.html", "audit-cleanup.html", "user-delete.html"} {
+	for _, name := range []string{
+		"login.html", "external-error.html", "sites.html", "site.html", "users.html", "user.html", "profile.html", "password.html", "audit.html", "audit-cleanup.html", "user-delete.html",
+		"register.html", "system-registration.html", "system-invitations.html", "system-filing.html", "system-proxy.html", "system-captcha.html", "system-mail.html",
+	} {
 		page, err := exec.NewTemplate("/"+name, cfg, loader, gonja.DefaultEnvironment)
 		if err != nil {
 			return nil, fmt.Errorf("compile %s: %w", name, err)
@@ -70,7 +73,12 @@ func (r *Renderer) Render(w http.ResponseWriter, status int, page string, ctx ma
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "same-origin")
 	policy := "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'"
-	if page == "site.html" || page == "audit.html" || page == "password.html" || page == "login.html" || page == "profile.html" {
+	if page == "login.html" {
+		policy += "; img-src 'self'"
+	}
+	if siteKey, _ := ctx["turnstile_key"].(string); siteKey != "" {
+		policy += "; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self'"
+	} else if page == "site.html" || page == "audit.html" || page == "password.html" || page == "login.html" || page == "profile.html" {
 		policy += "; script-src 'self'; connect-src 'self'"
 	}
 	if page != "login.html" {

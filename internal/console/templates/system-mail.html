@@ -1,0 +1,29 @@
+{% extends "/system-base.html" %}
+{% block settings %}
+{% if sent %}<p role="status" class="mb-4 text-sm text-teal-800">SMTP 服务器已接收测试邮件。</p>{% endif %}
+<form method="post" action="/system/mail" class="editor mail-settings">
+  {% include "/csrf.html" %}
+  <h2 class="text-xl font-semibold">邮件服务</h2>
+  <fieldset class="grid gap-2"><legend class="mb-2 font-semibold">发送方式</legend>
+    <label class="toggle"><input type="radio" name="mode" value="off"{% if mail.Mode == "off" %} checked{% endif %}>关闭</label>
+    <label class="toggle"><input type="radio" name="mode" value="smtp"{% if mail.Mode == "smtp" %} checked{% endif %}>SMTP</label>
+    <label class="toggle"><input type="radio" name="mode" value="service"{% if mail.Mode == "service" %} checked{% endif %}>发信服务（暂无已接入的服务商）</label>
+  </fieldset>
+  <div class="smtp-fields grid gap-4">
+    <div class="grid gap-3 sm:grid-cols-2"><label>SMTP 主机<input name="host" value="{{ mail.Host }}" placeholder="smtp.example.com"></label><label>端口<input type="number" min="1" max="65535" name="port" value="{{ mail.Port }}"></label></div>
+    <label>连接方式<select name="transport"><option value="starttls"{% if mail.Transport == "starttls" %} selected{% endif %}>STARTTLS</option><option value="tls"{% if mail.Transport == "tls" %} selected{% endif %}>隐式 TLS</option><option value="plain"{% if mail.Transport == "plain" %} selected{% endif %}>明文（仅匿名中继）</option></select></label>
+    <label>发件邮箱<input name="from" value="{{ mail.From }}" placeholder="gateway@example.com"></label>
+    <label>SMTP 用户名<input name="username" value="{{ mail.Username }}" autocomplete="off"><span class="help">匿名中继可留空。</span></label>
+    <label>SMTP 密码或授权码<input type="password" name="password" autocomplete="new-password">{% if mail.HasPassword %}<span class="help">已保存密码，留空可继续使用。</span>{% endif %}</label>
+  </div>
+  {% if mail.HasPassword %}<label class="toggle"><input type="checkbox" name="clear_password">清除已保存的 SMTP 密码</label>{% endif %}
+  <div class="actions"><button class="primary">保存邮件服务</button></div>
+</form>
+{% if mail.Mode == "smtp" %}
+<form class="editor mt-5" method="post" action="/system/mail/test">
+  {% include "/csrf.html" %}<h2 class="text-xl font-semibold">测试邮件</h2>
+  <label>收件邮箱<input required type="email" name="recipient" value="{{ recipient }}"></label>
+  <div class="actions"><button class="button">使用已保存的设置发送</button></div>
+</form>
+{% endif %}
+{% endblock %}

@@ -1,3 +1,10 @@
+CREATE TABLE system_settings_key (
+    singleton boolean PRIMARY KEY CHECK (singleton),
+    secret bytea NOT NULL CHECK (octet_length(secret) = 32)
+);
+INSERT INTO system_settings_key VALUES (true, uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid()));
+GRANT SELECT ON system_settings_key TO gateway_runtime;
+
 CREATE TABLE turnstile_settings (
     singleton boolean PRIMARY KEY CHECK (singleton),
     site_key text NOT NULL DEFAULT '',
