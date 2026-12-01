@@ -1,0 +1,418 @@
+package console
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log"
+	"mime"
+	"net/http"
+	"net/url"
+	"strconv"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"homelab-gateway/internal/store"
+)
+
+type console struct {
+	store    *store.Store
+	renderer *Renderer
+	domain   string
+}
+
+func New(s *store.Store, controlDomain string) (http.Handler, error) {
+	renderer, err := NewRenderer()
+	if err != nil {
+		return nil, err
+	}
+	c := console{s, renderer, controlDomain}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /assets/console.css", renderer.Styles)
+	mux.HandleFunc("GET /login", c.login)
+	mux.HandleFunc("POST /login", c.login)
+	mux.HandleFunc("POST /logout", c.logout)
+	mux.HandleFunc("GET /{$}", c.authorized(false, c.home))
+	mux.HandleFunc("GET /profile", c.authorized(false, c.profile))
+	mux.HandleFunc("GET /sites", c.authorized(true, c.sites))
+	mux.HandleFunc("GET /sites/new", c.authorized(true, c.siteForm))
+	mux.HandleFunc("GET /sites/{id}/edit", c.authorized(true, c.siteForm))
+	mux.HandleFunc("POST /sites", c.authorized(true, c.siteForm))
+	mux.HandleFunc("POST /sites/{id}", c.authorized(true, c.siteForm))
+	mux.HandleFunc("POST /sites/{id}/delete", c.authorized(true, c.deleteSite))
+	mux.HandleFunc("GET /users", c.authorized(true, c.users))
+	mux.HandleFunc("GET /users/new", c.authorized(true, c.userForm))
+	mux.HandleFunc("GET /users/{id}/edit", c.authorized(true, c.userForm))
+	mux.HandleFunc("POST /users", c.authorized(true, c.userForm))
+	mux.HandleFunc("POST /users/{id}", c.authorized(true, c.userForm))
+	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/assets/console.css" {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if r.Method == http.MethodPost && !checkForm(w, r) {
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})), nil
+}
+
+const csrfCookie = "hg_console_csrf"
+
+func csrfValue(r *http.Request) string {
+	c, err := r.Cookie(csrfCookie)
+	if err != nil {
+		return ""
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(c.Value)
+	if err != nil || len(raw) != 32 {
+		return ""
+	}
+	return c.Value
+}
+
+func checkForm(w http.ResponseWriter, r *http.Request) bool {
+	kind, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || kind != "application/x-www-form-urlencoded" {
+		http.Error(w, "表单格式错误", 415)
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+	if err = r.ParseForm(); err != nil {
+		http.Error(w, "无法读取表单", 400)
+		return false
+	}
+	expected := csrfValue(r)
+	if expected == "" || subtle.ConstantTimeCompare([]byte(expected), []byte(r.PostForm.Get("csrf_token"))) != 1 {
+		http.Error(w, "表单验证失败，请刷新页面后重试。", 403)
+		return false
+	}
+	return true
+}
+
+func (c console) render(w http.ResponseWriter, r *http.Request, status int, page string, data map[string]any) {
+	token := csrfValue(r)
+	if token == "" {
+		var buf [32]byte
+		rand.Read(buf[:])
+		token = base64.RawURLEncoding.EncodeToString(buf[:])
+		http.SetCookie(w, &http.Cookie{Name: csrfCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	}
+	data["csrf_token"] = token
+	switch page {
+	case "site.html", "sites.html":
+		data["section"] = "sites"
+	case "user.html", "users.html":
+		data["section"] = "users"
+	case "profile.html":
+		data["section"] = "profile"
+	}
+	if err := c.renderer.Render(w, status, page, data); err != nil {
+		log.Printf("render %s: %v", page, err)
+		http.Error(w, "无法显示页面", 500)
+	}
+}
+
+// The only external-to-console continuation is the local provider's authorization endpoint.
+func continuation(raw string) (string, bool) {
+	if raw == "" {
+		return "", true
+	}
+	u, err := url.ParseRequestURI(raw)
+	if err != nil || u.IsAbs() || u.Host != "" || u.EscapedPath() != "/oidc/authorize" || u.Fragment != "" {
+		return "", false
+	}
+	return u.RequestURI(), true
+}
+
+func (c console) login(w http.ResponseWriter, r *http.Request) {
+	next := r.URL.Query().Get("continue")
+	if r.Method == http.MethodPost {
+		next = r.PostForm.Get("continue")
+	}
+	next, ok := continuation(next)
+	if !ok {
+		http.Error(w, "无效的登录返回地址", 400)
+		return
+	}
+	data := map[string]any{"title": "登录", "continue_path": next}
+	destination := next
+	if destination == "" {
+		destination = "/"
+	}
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		_, _, err := c.store.ControlSession(r.Context(), r)
+		if err == nil {
+			http.Redirect(w, r, destination, 303)
+			return
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			dbFailure(w, err)
+			return
+		}
+		c.render(w, r, 200, "login.html", data)
+		return
+	}
+	username, password := r.PostForm.Get("username"), r.PostForm.Get("password")
+	data["username"] = username
+	var err error
+	var token string
+	if len(password) < 8 || len(password) > 72 {
+		err = store.ErrCredentials
+	} else {
+		_, token, err = c.store.Login(r.Context(), username, password)
+	}
+	if errors.Is(err, store.ErrCredentials) {
+		data["error"] = "用户名或密码不正确。"
+		c.render(w, r, 401, "login.html", data)
+		return
+	}
+	if err != nil {
+		dbFailure(w, err)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: store.ControlCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(store.SessionLifetime.Seconds())})
+	http.Redirect(w, r, destination, 303)
+}
+
+func (c console) logout(w http.ResponseWriter, r *http.Request) {
+	_, id, err := c.store.ControlSession(r.Context(), r)
+	if err == nil {
+		_, err = c.store.DB.ExecContext(r.Context(), "DELETE FROM control_sessions WHERE id=$1", id)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		dbFailure(w, err)
+		return
+	}
+	for _, name := range []string{store.ControlCookie, csrfCookie} {
+		http.SetCookie(w, &http.Cookie{Name: name, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	}
+	http.Redirect(w, r, "/login", 303)
+}
+
+type userHandler func(http.ResponseWriter, *http.Request, store.User)
+
+func (c console) authorized(admin bool, next userHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		user, _, err := c.store.ControlSession(r.Context(), r)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Redirect(w, r, "/login", 303)
+			return
+		}
+		if err != nil {
+			dbFailure(w, err)
+			return
+		}
+		if admin && user.Role != "admin" {
+			http.Error(w, "仅管理员可访问", 403)
+			return
+		}
+		next(w, r, user)
+	}
+}
+
+func dbFailure(w http.ResponseWriter, err error) {
+	log.Printf("console database operation failed: %T", err)
+	http.Error(w, "数据库暂时不可用", 503)
+}
+
+func (c console) home(w http.ResponseWriter, r *http.Request, u store.User) {
+	home := "/profile"
+	if u.Role == "admin" {
+		home = "/sites"
+	}
+	http.Redirect(w, r, home, 303)
+}
+
+func (c console) profile(w http.ResponseWriter, r *http.Request, u store.User) {
+	c.render(w, r, 200, "profile.html", map[string]any{"title": "个人信息", "user": u})
+}
+
+func (c console) sites(w http.ResponseWriter, r *http.Request, u store.User) {
+	sites, err := c.store.Sites(r.Context())
+	if err != nil {
+		dbFailure(w, err)
+		return
+	}
+	c.render(w, r, 200, "sites.html", map[string]any{"title": "站点管理", "user": u, "sites": sites})
+}
+
+func (c console) users(w http.ResponseWriter, r *http.Request, u store.User) {
+	users, err := c.store.Users(r.Context())
+	if err != nil {
+		dbFailure(w, err)
+		return
+	}
+	c.render(w, r, 200, "users.html", map[string]any{"title": "用户管理", "user": u, "users": users})
+}
+
+// An absent path parameter identifies a create form; an explicit zero or malformed ID never does.
+func formID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	raw := r.PathValue("id")
+	if raw == "" {
+		return 0, true
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n < 1 {
+		http.NotFound(w, r)
+		return 0, false
+	}
+	return n, true
+}
+
+func formResult(err error) (status int, message string) {
+	if errors.Is(err, store.ErrLastAdmin) {
+		return 409, "至少需要一名启用的管理员。"
+	}
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) {
+		switch pg.Code {
+		case "23505":
+			return 409, "用户名或站点域名已被占用。"
+		case "23503":
+			return 400, "选中的用户或站点已不存在。"
+		}
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return 404, "记录不存在。"
+	}
+	log.Printf("console database operation failed: %T", err)
+	return 503, "数据库暂时不可用。"
+}
+
+func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.User) {
+	id, ok := formID(w, r)
+	if !ok {
+		return
+	}
+	action := "/users"
+	title := "新建用户"
+	if id > 0 {
+		action = fmt.Sprintf("/users/%d", id)
+		title = "编辑用户"
+	}
+	account := store.User{ID: id, Enabled: true, Role: "user"}
+	status := 200
+	msg := ""
+	if r.Method == http.MethodPost {
+		account.Username = r.PostForm.Get("username")
+		account.Role = r.PostForm.Get("role")
+		account.Enabled = r.PostForm.Has("enabled")
+		hash := ""
+		if !store.ValidUser(account) {
+			status, msg = 400, "用户名或角色无效。"
+		} else if password := r.PostForm.Get("password"); password != "" || id == 0 {
+			var err error
+			hash, err = store.HashPassword(password)
+			if err != nil {
+				status, msg = 400, "密码长度须为 8 至 72 字节。"
+			}
+		}
+		if msg == "" {
+			_, err := c.store.SaveUser(r.Context(), account, hash)
+			if err == nil {
+				http.Redirect(w, r, "/users", 303)
+				return
+			}
+			status, msg = formResult(err)
+		}
+	} else if id > 0 {
+		err := c.store.DB.QueryRowContext(r.Context(), "SELECT username, role, enabled FROM users WHERE id=$1", id).Scan(&account.Username, &account.Role, &account.Enabled)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			dbFailure(w, err)
+			return
+		}
+	}
+	c.render(w, r, status, "user.html", map[string]any{"title": title, "user": current, "account": account, "action": action, "error": msg})
+}
+
+func submittedSite(form url.Values, id int64) (store.Site, error) {
+	v := store.Site{ID: id, Name: form.Get("name"), PublicURL: form.Get("public_url"), UpstreamURL: form.Get("upstream_url"), UpstreamHostMode: form.Get("upstream_host_mode"), UpstreamHost: form.Get("upstream_host"), Policy: form.Get("policy"), Enabled: form.Has("enabled"), InsecureSkipVerify: form.Has("insecure_skip_verify")}
+	for _, raw := range form["allowed_user_ids"] {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n <= 0 {
+			return v, errors.New("授权名单包含无效用户。")
+		}
+		v.AllowedUserIDs = append(v.AllowedUserIDs, n)
+	}
+	return v, nil
+}
+
+func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.User) {
+	id, ok := formID(w, r)
+	if !ok {
+		return
+	}
+	action := "/sites"
+	title := "新建站点"
+	if id > 0 {
+		action = fmt.Sprintf("/sites/%d", id)
+		title = "编辑站点"
+	}
+	v := store.Site{ID: id, Enabled: true, Policy: "allowlist", UpstreamHostMode: "upstream"}
+	status := 200
+	msg := ""
+	if r.Method == http.MethodPost {
+		var err error
+		v, err = submittedSite(r.PostForm, id)
+		normalized := v
+		if err == nil {
+			err = normalized.Normalize(c.domain)
+		}
+		if err != nil {
+			status, msg = 400, err.Error()
+		} else {
+			_, err = c.store.SaveSite(r.Context(), normalized)
+			if err == nil {
+				http.Redirect(w, r, "/sites", 303)
+				return
+			}
+			status, msg = formResult(err)
+		}
+	} else if id > 0 {
+		// The administrator can edit disabled sites and their current grants.
+		all, err := c.store.Sites(r.Context())
+		if err != nil {
+			dbFailure(w, err)
+			return
+		}
+		var found bool
+		for _, candidate := range all {
+			if candidate.ID == id {
+				v = candidate
+				found = true
+				break
+			}
+		}
+		if !found {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	users, err := c.store.Users(r.Context())
+	if err != nil {
+		dbFailure(w, err)
+		return
+	}
+	c.render(w, r, status, "site.html", map[string]any{"title": title, "user": current, "site": v, "users": users, "action": action, "error": msg})
+}
+
+func (c console) deleteSite(w http.ResponseWriter, r *http.Request, _ store.User) {
+	id, ok := formID(w, r)
+	if !ok {
+		return
+	}
+	if err := c.store.DeleteSite(r.Context(), id); err != nil {
+		status, msg := formResult(err)
+		http.Error(w, msg, status)
+		return
+	}
+	http.Redirect(w, r, "/sites", 303)
+}
