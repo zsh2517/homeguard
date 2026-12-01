@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -133,6 +134,33 @@ func externalDigest(value string) []byte {
 	return h[:]
 }
 
+// Compare the authority the browser sends, without changing the exact
+// redirect URI registered with the provider.
+func matchesExternalHost(origin *url.URL, host string) bool {
+	defaultPort := uint64(80)
+	if origin.Scheme == "https" {
+		defaultPort = 443
+	}
+	normalize := func(authority string) string {
+		_, port, err := net.SplitHostPort(authority)
+		if err != nil {
+			// No explicit port, e.g. "home" or "[::1]".
+			return authority
+		}
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return ""
+		}
+		hostname := strings.TrimSuffix(authority, ":"+port)
+		if n == defaultPort {
+			return hostname
+		}
+		return hostname + ":" + strconv.FormatUint(n, 10)
+	}
+	registered := normalize(origin.Host)
+	return registered != "" && strings.EqualFold(registered, normalize(host))
+}
+
 var externalClient = &http.Client{
 	Timeout: 12 * time.Second,
 	CheckRedirect: func(next *http.Request, via []*http.Request) error {
@@ -183,7 +211,7 @@ func (c console) startExternal(w http.ResponseWriter, r *http.Request, p Externa
 	// A split-port control plane can be opened under an alias. The CSRF
 	// browser binding must be issued on the registered callback origin.
 	origin, _ := url.Parse(c.external.origin)
-	if !strings.EqualFold(origin.Host, r.Host) {
+	if !matchesExternalHost(origin, r.Host) {
 		path := c.external.origin + "/login"
 		if next != "" {
 			path += "?" + url.Values{"continue": {next}}.Encode()
