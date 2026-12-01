@@ -7,38 +7,25 @@ workflow:
 
 stages: [verify, integration]
 
-backend:
+go:
   stage: verify
   image: mirror.gcr.io/library/golang:1.27.4-bookworm
   variables:
     CGO_ENABLED: "0"
   script:
-    - cd be
     - go mod download
     - go mod verify
+    - go vet ./...
     - go test ./...
-    - go build -o ../gateway .
-    - go test -c -o ../gateway-integration ./integration
+    - go build -o gateway .
+    - go test -c -o gateway-integration ./integration
   artifacts:
     paths: [gateway, gateway-integration]
     expire_in: 1 day
 
-frontend:
-  stage: verify
-  image: mirror.gcr.io/library/node:26.13.1-bookworm-slim
-  script:
-    - cd fe
-    - npm install --global pnpm@12.21.0
-    - pnpm install --frozen-lockfile
-    - pnpm test
-    - pnpm build
-  artifacts:
-    paths: [fe/dist]
-    expire_in: 1 day
-
 postgres:
   stage: integration
-  needs: [backend, frontend]
+  needs: [go]
   image: mirror.gcr.io/library/postgres:18.7-alpine
   services:
     - name: mirror.gcr.io/library/postgres:18.7-alpine
@@ -82,5 +69,5 @@ postgres:
       unset MIGRATION_DATABASE_URL PGPASSWORD PGUSER POSTGRES_PASSWORD
       export GATEWAY_TEST_ADMIN_PASSWORD=ci-only-password
       GATEWAY_BOOTSTRAP_PASSWORD="$GATEWAY_TEST_ADMIN_PASSWORD" ./gateway bootstrap-admin admin
-      export GATEWAY_TEST_BINARY="$PWD/gateway" GATEWAY_TEST_UI_DIR="$PWD/fe/dist"
+      export GATEWAY_TEST_BINARY="$PWD/gateway"
       ./gateway-integration -test.v -test.timeout 120s

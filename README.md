@@ -1,10 +1,10 @@
 # homelab-gateway
 
-一个 Go 进程提供两个 HTTP 服务。控制平面提供 React 管理界面、账户 API 和 OIDC 登录；数据平面按请求的 Host 匹配站点，检查访问权限，再将请求转发到上游。账户、站点、访问名单、会话和 OIDC 签名密钥保存在 PostgreSQL 中。
+一个 Go 进程提供两个 HTTP 服务。控制平面使用 Gonja 在服务端渲染管理页面，提供账户 API 和 OIDC 登录。模板和预生成的 Tailwind CSS 随 Go 可执行文件分发。数据平面按请求的 Host 匹配站点，检查访问权限，再将请求转发到上游。账户、站点、访问名单、会话和 OIDC 签名密钥保存在 PostgreSQL 中。
 
 ## 启动开发环境
 
-开发工具版本为 Go 1.27.4、Node 26.13.1 和 pnpm 12.21.0。以下 PowerShell 命令从仓库根目录执行。
+使用 Go 1.27.4。Go 模块和服务入口位于仓库根目录。以下 PowerShell 命令从仓库根目录执行。
 
 1. 在 ainode1 配置 PostgreSQL 并建立隧道。已有配置时可跳过 `-Setup`，已有隧道时可直接进入下一步。
 
@@ -20,18 +20,14 @@
 
    隧道在前台监听 `127.0.0.1:15447`，自动发现远端容器的回环端口。开发库为 `homelab_gateway_dev`，容器为 `homelab-gateway-dev-db`，持久卷为 `homelab-gateway-dev-pgdata`。远端凭据在 `~/.config/homelab-gateway/`，本机连接配置保存在 Git 忽略的 `.local/`。
 
-2. 在另一个窗口构建控制界面，应用迁移。
+2. 在另一个窗口应用迁移。
 
    ```powershell
-   cd fe
-   pnpm install --frozen-lockfile
-   pnpm build
-   cd ../be
-   $env:MIGRATION_DATABASE_URL = (Get-Content ../.local/migration-database-url -Raw).Trim()
+   $env:MIGRATION_DATABASE_URL = (Get-Content .local/migration-database-url -Raw).Trim()
    go run . migrate up
    go run . migrate status
    Remove-Item Env:MIGRATION_DATABASE_URL
-   $env:DATABASE_URL = (Get-Content ../.local/database-url -Raw).Trim()
+   $env:DATABASE_URL = (Get-Content .local/database-url -Raw).Trim()
    ```
 
 3. 空库首次运行时创建管理员。密码由引导命令从环境变量读取；已有用户时，重复执行保留账户和密码。
@@ -42,17 +38,26 @@
    Remove-Item Env:GATEWAY_BOOTSTRAP_PASSWORD
    ```
 
-4. 在 `be/` 运行 `go run . serve`，打开 [开发控制台](http://localhost:18447)。默认数据端口为 `18448`，控制面就绪端点为 `/healthz`。直接运行可执行文件时可设置 `GATEWAY_CONFIG` 为配置文件的绝对路径。静态文件目录相对于配置文件解析。
+4. 在仓库根目录运行 `go run . serve`，打开 [开发控制台](http://localhost:18447)。默认数据端口为 `18448`，控制面就绪端点为 `/healthz`。直接运行可执行文件时可设置 `GATEWAY_CONFIG` 为配置文件的绝对路径。
+
+## 修改管理页面
+
+Gonja 模板位于 `internal/console/templates/`。修改模板使用的 Tailwind 类或 `internal/console/tailwind.css` 后，可用 Tailwind CSS 3.4.17 独立 CLI 在仓库根目录重新生成样式表，并将输出文件一同提交。
+
+```powershell
+tailwindcss -i internal/console/tailwind.css -o internal/console/static/console.css --content "./internal/console/templates/*.html" --minify
+```
+
+运行 `go build .` 会将模板和已提交的样式表嵌入可执行文件。
 
 ## 监听与站点
 
-仓库根目录的 `gateway.toml` 定义启动配置：
+服务从仓库根目录的 `gateway.toml` 读取两个监听地址和控制面的访问地址。
 
 ```toml
 [control]
 listen = "127.0.0.1:18447"
 public_url = "http://localhost:18447"
-ui_dir = "fe/dist"
 
 [data]
 listen = "127.0.0.1:18448"
@@ -73,17 +78,22 @@ listen = "127.0.0.1:18448"
 
 ## 数据库与测试
 
-迁移位于 `be/sql/`，使用 golang-migrate，启动前显式执行。版本 1 为基线，版本 2 添加用户和站点，版本 3 添加 OIDC 与站点会话，版本 4 添加回源 Host 配置。迁移角色负责 DDL，运行角色 `gateway_runtime` 只对业务表具有所需权限，并保持迁移版本表只读。`migrate status` 是只读操作，`migrate down N` 回退指定步数，回退业务迁移会删除相应数据。
+迁移位于 `sql/`，使用 golang-migrate，启动前显式执行。版本 1 为基线，版本 2 添加用户和站点，版本 3 添加 OIDC 与站点会话，版本 4 添加回源 Host 配置。迁移角色负责 DDL，运行角色 `gateway_runtime` 只对业务表具有所需权限，并保持迁移版本表只读。`migrate status` 是只读操作，`migrate down N` 回退指定步数，回退业务迁移会删除相应数据。
 
-- 在 `be/` 运行 `go test ./...` 和 `go vet ./...`，在 `fe/` 运行 `pnpm test` 和 `pnpm build`。
-- GitLab CI 在独立 PostgreSQL 实例上验证迁移，并用实际网关进程运行端到端测试。在已迁移、已创建开发管理员的测试库上也可手动运行：
+在仓库根目录执行以下命令，检查代码、运行单元测试并构建网关。构建产物包含管理页面和样式。
 
-  ```powershell
-  # 在 be/ 下，DATABASE_URL 已指向测试库的 gateway_runtime 连接。
-  go build -o ../.local/gateway-test.exe .
-  $env:GATEWAY_TEST_BINARY = (Resolve-Path ../.local/gateway-test.exe).Path
-  $env:GATEWAY_TEST_UI_DIR = (Resolve-Path ../fe/dist).Path
-  $env:GATEWAY_TEST_ADMIN_PASSWORD = Read-Host '测试库 admin 密码' -MaskInput
-  go test -v -count=1 ./integration
-  Remove-Item Env:GATEWAY_TEST_ADMIN_PASSWORD
-  ```
+```powershell
+go mod download
+go vet ./...
+go test ./...
+go build -o .local/gateway.exe .
+```
+
+GitLab CI 在 Go 作业中构建网关和集成测试程序，再在独立的 PostgreSQL 18.7 数据库中验证迁移、回滚和网关端到端行为。手动运行同一套集成测试时，请将 `DATABASE_URL` 指向已完成迁移的专用测试库，确保库中已有名为 `admin` 的管理员。测试会创建临时账户和站点。
+
+```powershell
+$env:GATEWAY_TEST_BINARY = (Resolve-Path .local/gateway.exe).Path
+$env:GATEWAY_TEST_ADMIN_PASSWORD = Read-Host '测试库 admin 密码' -MaskInput
+go test -v -count=1 ./integration
+Remove-Item Env:GATEWAY_TEST_ADMIN_PASSWORD
+```

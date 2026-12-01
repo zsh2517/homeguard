@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -28,9 +27,6 @@ func loadConfig() (gatewayConfig, error) {
 	path := os.Getenv("GATEWAY_CONFIG")
 	if path == "" {
 		path = "gateway.toml"
-		if _, err := os.Stat(path); os.IsNotExist(err) {
-			path = filepath.Join("..", "gateway.toml")
-		}
 	}
 	f, err := os.Open(path)
 	if err != nil {
