@@ -2,6 +2,8 @@
 
 同一个 Go 可执行文件可以运行控制面、网关，或同时运行两者。控制面提供管理页面、账户 API、OIDC 登录和节点 gRPC 接口，数据保存在 PostgreSQL。网关主动连接控制面，按本节点获分配的站点检查请求并回源。管理页面使用 Gonja 和嵌入的 Tailwind CSS。
 
+在 Linux 服务器上安装二进制、初始化数据库并配置 systemd，请参阅 [HomeGuard 正式部署指南](docs/deployment.md)。
+
 ## 启动开发环境
 
 使用 Go 1.27.4。Go 模块和服务入口位于仓库根目录。以下 PowerShell 命令从仓库根目录执行。
