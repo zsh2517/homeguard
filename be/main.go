@@ -6,11 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"os"
 	"time"
 
-	"github.com/gin-gonic/gin"
+	"homelab-gateway/internal/store"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 )
@@ -58,39 +58,28 @@ func checkSchema(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-func serve(db *sql.DB) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := checkRuntimeRole(ctx, db); err != nil {
-		return err
-	}
-	if err := checkSchema(ctx, db); err != nil {
-		return err
-	}
-
-	router := gin.New()
-	router.GET("/healthz", func(c *gin.Context) {
-		if checkSchema(c.Request.Context(), db) != nil {
-			c.Status(http.StatusServiceUnavailable)
-			return
-		}
-		c.Status(http.StatusOK)
-	})
-	addr := os.Getenv("LISTEN_ADDR")
-	if addr == "" {
-		addr = "127.0.0.1:18447"
-	}
-	server := &http.Server{Addr: addr, Handler: router, ReadHeaderTimeout: 5 * time.Second}
-	log.Printf("listening on %s", addr)
-	return server.ListenAndServe()
-}
-
 func run(args []string) error {
 	if len(args) > 0 && args[0] == "migrate" {
 		return runMigration(args[1:])
 	}
+	if len(args) == 2 && args[0] == "bootstrap-admin" {
+		db, err := openDatabase("DATABASE_URL")
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := checkRuntimeRole(ctx, db); err != nil {
+			return err
+		}
+		if err := checkSchema(ctx, db); err != nil {
+			return err
+		}
+		return (&store.Store{DB: db}).BootstrapAdmin(ctx, args[1], os.Getenv("GATEWAY_BOOTSTRAP_PASSWORD"))
+	}
 	if len(args) > 1 || (len(args) == 1 && args[0] != "serve") {
-		return errors.New("usage: gateway [serve|migrate]")
+		return errors.New("usage: gateway serve | migrate [up|status|down N] | bootstrap-admin USERNAME")
 	}
 	db, err := openDatabase("DATABASE_URL")
 	if err != nil {

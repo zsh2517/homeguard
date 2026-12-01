@@ -1,0 +1,7 @@
+[control]
+listen = "127.0.0.1:18447"
+public_url = "http://localhost:18447"
+ui_dir = "fe/dist"
+
+[data]
+listen = "127.0.0.1:18448"

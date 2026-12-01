@@ -18,8 +18,9 @@ backend:
     - go mod verify
     - go test ./...
     - go build -o ../gateway .
+    - go test -c -o ../gateway-integration ./integration
   artifacts:
-    paths: [gateway]
+    paths: [gateway, gateway-integration]
     expire_in: 1 day
 
 frontend:
@@ -31,10 +32,13 @@ frontend:
     - pnpm install --frozen-lockfile
     - pnpm test
     - pnpm build
+  artifacts:
+    paths: [fe/dist]
+    expire_in: 1 day
 
 postgres:
   stage: integration
-  needs: [backend]
+  needs: [backend, frontend]
   image: mirror.gcr.io/library/postgres:18.7-alpine
   services:
     - name: mirror.gcr.io/library/postgres:18.7-alpine
@@ -48,7 +52,7 @@ postgres:
     PGUSER: postgres
     PGPASSWORD: ci_admin
     MIGRATION_DATABASE_URL: postgres://gateway_migrator:ci_migrator@postgres:5432/gateway_ci?sslmode=disable
-    DATABASE_URL: postgres://gateway_app:ci_app@postgres:5432/gateway_ci?sslmode=disable
+    DATABASE_URL: postgres://gateway_runtime:ci_app@postgres:5432/gateway_ci?sslmode=disable
     LISTEN_ADDR: 127.0.0.1:18447
   script:
     - |
@@ -58,30 +62,25 @@ postgres:
       done
       psql -X -v ON_ERROR_STOP=1 <<'SQL'
       CREATE ROLE gateway_migrator LOGIN PASSWORD 'ci_migrator';
-      CREATE ROLE gateway_app LOGIN PASSWORD 'ci_app';
+      CREATE ROLE gateway_runtime LOGIN PASSWORD 'ci_app';
       REVOKE ALL ON DATABASE gateway_ci FROM PUBLIC;
-      GRANT CONNECT ON DATABASE gateway_ci TO gateway_migrator, gateway_app;
+      GRANT CONNECT ON DATABASE gateway_ci TO gateway_migrator, gateway_runtime;
       ALTER SCHEMA public OWNER TO gateway_migrator;
       REVOKE ALL ON SCHEMA public FROM PUBLIC;
-      GRANT USAGE ON SCHEMA public TO gateway_app;
+      GRANT USAGE ON SCHEMA public TO gateway_runtime;
       SQL
     - ./gateway migrate status
     - test "$(psql -XAtqc "SELECT to_regclass('public.schema_migrations') IS NULL")" = t
     - ./gateway migrate up
     - ./gateway migrate up
-    - test "$(./gateway migrate status)" = 'version=1 dirty=false'
+    - test "$(./gateway migrate status)" = 'version=3 dirty=false'
     - ./gateway migrate down 1
-    - test "$(./gateway migrate status)" = 'version=none dirty=false'
+    - test "$(./gateway migrate status)" = 'version=2 dirty=false'
     - ./gateway migrate up
-    - psql "$MIGRATION_DATABASE_URL" -Xv ON_ERROR_STOP=1 -c 'GRANT SELECT ON public.schema_migrations TO gateway_app'
+    - psql "$MIGRATION_DATABASE_URL" -Xv ON_ERROR_STOP=1 -c 'GRANT SELECT ON public.schema_migrations TO gateway_runtime'
     - |
-      unset MIGRATION_DATABASE_URL PGPASSWORD PGUSER
-      ./gateway serve &
-      server_pid=$!
-      trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-      for i in $(seq 1 15); do
-        if wget -q -O /dev/null http://127.0.0.1:18447/healthz; then break; fi
-        kill -0 "$server_pid"
-        sleep 1
-      done
-      wget -O /dev/null http://127.0.0.1:18447/healthz
+      unset MIGRATION_DATABASE_URL PGPASSWORD PGUSER POSTGRES_PASSWORD
+      export GATEWAY_TEST_ADMIN_PASSWORD=ci-only-password
+      GATEWAY_BOOTSTRAP_PASSWORD="$GATEWAY_TEST_ADMIN_PASSWORD" ./gateway bootstrap-admin admin
+      export GATEWAY_TEST_BINARY="$PWD/gateway" GATEWAY_TEST_UI_DIR="$PWD/fe/dist"
+      ./gateway-integration -test.v -test.timeout 120s
