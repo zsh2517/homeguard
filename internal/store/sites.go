@@ -34,6 +34,14 @@ type Site struct {
 
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
+// HostWithoutPort removes the port from an HTTP authority while preserving IPv6 brackets.
+func HostWithoutPort(authority string) string {
+	if _, port, err := net.SplitHostPort(authority); err == nil {
+		return strings.TrimSuffix(authority, ":"+port)
+	}
+	return authority
+}
+
 func validCustomHost(value string) bool {
 	u, err := url.Parse("http://" + value)
 	if err != nil || u.Host != value || !validHost(u) {
@@ -126,14 +134,14 @@ func (v *Site) Normalize(controlDomain string) error {
 	case "":
 		v.UpstreamHostMode = "upstream"
 		fallthrough
-	case "upstream", "request":
+	case "upstream", "upstream_no_port", "request", "request_no_port":
 		v.UpstreamHost = ""
 	case "custom":
 		if !validCustomHost(v.UpstreamHost) {
 			return errors.New("upstream_host must be a hostname or IP with an optional port")
 		}
 	default:
-		return errors.New("upstream_host_mode must be upstream, request or custom")
+		return errors.New("upstream_host_mode must be upstream, upstream_no_port, request, request_no_port or custom")
 	}
 	if v.Policy == "" {
 		v.Policy = "allowlist"

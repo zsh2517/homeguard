@@ -38,7 +38,8 @@ func TestSiteAliases(t *testing.T) {
 
 func TestNormalizeUpstreamHostMode(t *testing.T) {
 	for _, tc := range []struct{ input, want string }{
-		{"", "upstream"}, {"upstream", "upstream"}, {"request", "request"}, {"unknown", ""},
+		{"", "upstream"}, {"upstream", "upstream"}, {"upstream_no_port", "upstream_no_port"},
+		{"request", "request"}, {"request_no_port", "request_no_port"}, {"unknown", ""},
 	} {
 		site := Site{Name: "NAS", PublicURL: "http://nas.home", UpstreamURL: "http://localhost:5000", UpstreamHostMode: tc.input}
 		err := site.Normalize("control.home")
@@ -68,7 +69,7 @@ func TestCustomUpstreamHost(t *testing.T) {
 			t.Errorf("accepted invalid Host %q", host)
 		}
 	}
-	for _, mode := range []string{"", "upstream", "request"} {
+	for _, mode := range []string{"", "upstream", "upstream_no_port", "request", "request_no_port"} {
 		site := base
 		site.UpstreamHostMode = mode
 		site.UpstreamHost = "stale.home"

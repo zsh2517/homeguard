@@ -67,8 +67,12 @@ func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.SetURL(upstream)
 			switch site.UpstreamHostMode {
+			case "upstream_no_port":
+				p.Out.Host = store.HostWithoutPort(upstream.Host)
 			case "request":
 				p.Out.Host = p.In.Host
+			case "request_no_port":
+				p.Out.Host = store.HostWithoutPort(p.In.Host)
 			case "custom":
 				p.Out.Host = site.UpstreamHost
 			}

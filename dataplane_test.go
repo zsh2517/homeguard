@@ -149,23 +149,36 @@ func TestProxyHostModesOverTLS(t *testing.T) {
 	authority := net.JoinHostPort(originName, "8443")
 	const incoming = "app.home.arpa:18448"
 	const custom = "tenant.home.arpa:9000"
-	for _, tc := range []struct{ mode, want string }{
-		{"upstream", authority}, {"request", incoming}, {"custom", custom},
+	for _, tc := range []struct{ name, mode, upstreamHost, requestHost, want, wantSNI string }{
+		{"upstream", "upstream", authority, incoming, authority, originName},
+		{"request", "request", authority, incoming, incoming, originName},
+		{"custom", "custom", authority, incoming, custom, originName},
+		{"upstream without port", "upstream_no_port", authority, incoming, originName, originName},
+		{"request without port", "request_no_port", authority, incoming, "app.home.arpa", originName},
+		{"upstream already portless", "upstream_no_port", originName, incoming, originName, originName},
+		{"request already portless", "request_no_port", authority, "Site.Home", "Site.Home", originName},
+		{"IPv6 upstream", "upstream_no_port", "[::1]:8443", incoming, "[::1]", ""},
+		{"IPv6 request", "request_no_port", authority, "[2001:db8::1]:18448", "[2001:db8::1]", originName},
+		{"portless IPv6", "request_no_port", authority, "[2001:db8::2]", "[2001:db8::2]", originName},
 	} {
-		t.Run(tc.mode, func(t *testing.T) {
-			site := store.Site{Enabled: true, UpstreamURL: "https://" + authority, UpstreamHostMode: tc.mode, UpstreamHost: custom}
+		t.Run(tc.name, func(t *testing.T) {
+			site := store.Site{Enabled: true, UpstreamURL: "https://" + tc.upstreamHost, UpstreamHostMode: tc.mode, UpstreamHost: custom}
 			data := proxyForTest(&site)
 			defer data.verified.CloseIdleConnections()
 			data.verified.TLSClientConfig = upstream.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+			dialTarget := tc.upstreamHost
+			if _, _, err := net.SplitHostPort(dialTarget); err != nil {
+				dialTarget += ":443"
+			}
 			data.verified.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-				if addr != authority {
+				if addr != dialTarget {
 					return nil, fmt.Errorf("unexpected dial target %s", addr)
 				}
 				return (&net.Dialer{}).DialContext(ctx, network, upstream.Listener.Addr().String())
 			}
 			w := httptest.NewRecorder()
-			data.ServeHTTP(w, httptest.NewRequest("GET", "http://"+incoming+"/", nil))
-			if got, want := w.Body.String(), tc.want+"|"+originName+"|"+incoming; w.Code != 200 || got != want {
+			data.ServeHTTP(w, httptest.NewRequest("GET", "http://"+tc.requestHost+"/", nil))
+			if got, want := w.Body.String(), tc.want+"|"+tc.wantSNI+"|"+tc.requestHost; w.Code != 200 || got != want {
 				t.Errorf("got %d %q, want 200 %q", w.Code, got, want)
 			}
 		})
