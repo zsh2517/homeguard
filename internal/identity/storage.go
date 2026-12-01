@@ -78,14 +78,9 @@ var errManaged = errors.New("client registrations are managed by the administrat
 func (repository) SaveClient(context.Context, *goidc.Client) error { return errManaged }
 func (repository) DeleteClient(context.Context, string) error      { return errManaged }
 
-// The browser resumes the original authorization request after control-plane login.
-// Consequently the OP's policy always terminates within the request.
-func (repository) SaveSession(_ context.Context, s *goidc.AuthnSession) error {
-	if s.Status == goidc.StatusPending {
-		return errors.New("pending provider sessions unsupported")
-	}
-	return nil
-}
+// Interactive login redirects to the original authorization URL. The OP
+// validates it again after login, so no provider continuation ID is stored.
+func (repository) SaveSession(context.Context, *goidc.AuthnSession) error { return nil }
 func (repository) Session(context.Context, string) (*goidc.AuthnSession, error) {
 	return nil, goidc.ErrNotFound
 }

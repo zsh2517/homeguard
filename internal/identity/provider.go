@@ -8,8 +8,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"strconv"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -46,17 +44,7 @@ func New(db *sql.DB, issuer string) (*Service, error) {
 		KeyID: digest(string(x509.MarshalPKCS1PublicKey(&key.PublicKey))),
 	}}}
 	policy := goidc.NewPolicy("gateway", func(*http.Request, *goidc.AuthnSession, *goidc.Client) bool { return true },
-		func(_ http.ResponseWriter, r *http.Request, as *goidc.AuthnSession, _ *goidc.Client) (goidc.Status, error) {
-			login, ok := r.Context().Value(loginKey{}).(controlLogin)
-			if !ok {
-				return goidc.StatusFailure, errors.New("control session required")
-			}
-			as.Subject = strconv.FormatInt(login.user.ID, 10)
-			as.Username = login.user.Username
-			as.GrantedScopes = "openid"
-			as.Store = map[string]any{"sid": login.id}
-			return goidc.StatusSuccess, nil
-		})
+		accountPolicy(repo, issuer))
 	config := provider.Config{
 		Issuer: issuer, Manager: repo,
 		JWKS:        func(context.Context) (goidc.JSONWebKeySet, error) { return keys, nil },
@@ -87,12 +75,6 @@ func New(db *sql.DB, issuer string) (*Service, error) {
 	return svc, nil
 }
 
-type loginKey struct{}
-type controlLogin struct {
-	user store.User
-	id   string
-}
-
 func (s *Service) Register(mux *http.ServeMux) {
 	mux.Handle("/.well-known/openid-configuration", s.provider)
 	mux.Handle("/oidc/", s.provider)
@@ -102,6 +84,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("/oidc/register", denyRegistration)
 	mux.HandleFunc("/oidc/register/", denyRegistration)
+	mux.HandleFunc(accountStatusPath, accountStatus(s.db, s.issuer))
 	mux.HandleFunc(authorizePath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Method != http.MethodGet {
@@ -109,17 +92,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 			http.Error(w, "GET required", 405)
 			return
 		}
-		user, id, err := s.db.ControlSession(r.Context(), r)
-		if errors.Is(err, sql.ErrNoRows) {
-			http.Redirect(w, r, s.issuer+"/login?"+url.Values{"continue": {r.URL.RequestURI()}}.Encode(), http.StatusSeeOther)
-			return
-		}
-		if err != nil {
-			unavailable(w, err)
-			return
-		}
-		ctx := context.WithValue(r.Context(), loginKey{}, controlLogin{user, id})
-		s.provider.ServeHTTP(w, r.WithContext(ctx))
+		s.provider.ServeHTTP(w, r)
 	})
 }
 
