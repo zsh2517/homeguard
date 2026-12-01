@@ -16,6 +16,11 @@
     form { display:grid; gap:.65rem; margin-top:1.15rem }
     input { width:100%; padding:.65rem; font:inherit; border:1px solid #94a3b8; border-radius:.35rem }
     a { color:#115e59; font-weight:600 }
+    summary { cursor:pointer; color:#115e59; font-weight:600 }
+    .check { display:flex; align-items:center; gap:.6rem; color:#475569 }
+    .check::before { content:''; width:.85rem; height:.85rem; border:2px solid #cbd5e1; border-top-color:#0f766e; border-radius:50%; animation:spin .8s linear infinite }
+    @keyframes spin { to { transform:rotate(360deg) } }
+    @media (prefers-reduced-motion:reduce) { .check::before { animation:none } }
     button { padding:.65rem .9rem; border:0; border-radius:.4rem; background:#115e59; color:white; font:inherit; font-weight:600; cursor:pointer }
     :focus-visible { outline:2px solid #0f766e; outline-offset:2px }
     [role=alert] { padding:.65rem .8rem; color:#881337; background:#fff1f2; border-radius:.3rem }
@@ -26,16 +31,24 @@
   <article>
     <h1>{{ title }}</h1>
     {% if message %}<p{% if problem %} role="alert"{% endif %}>{{ message }}</p>{% endif %}
+    {% if checking %}
+    <p id="account-check" class="check" role="status" data-probe="{{ probe_url }}" data-silent="{{ silent_url }}">正在检查账户登录状态…</p>
+    <noscript><style>#account-check { display:none }</style><p>展开下方登录方式即可继续。</p></noscript>
+    <details id="manual-options"><summary>手动登录</summary>
+    {% endif %}
+    {% if account_url and not password_form and not checking and not message %}<p>请使用有权访问此站点的账户登录。</p>{% endif %}
     {% if account_url %}<p><a href="{{ account_url }}">使用账户登录</a></p>{% endif %}
     {% if password_form %}
     <form method="post" action="/_gateway/login">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="return" value="{{ return_path }}">
+      {% if checked %}<input type="hidden" name="checked" value="1">{% endif %}
       <label for="password">独立密码</label>
       <input id="password" name="password" type="password" autocomplete="current-password" required>
       <button type="submit">使用独立密码登录</button>
     </form>
     {% endif %}
+    {% if checking %}</details><script src="{{ script_path }}" defer></script>{% endif %}
     {% if retry_url %}<p><a href="{{ retry_url }}">{{ retry_label }}</a></p>{% endif %}
   </article>
 </main></body>

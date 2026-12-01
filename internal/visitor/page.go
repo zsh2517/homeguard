@@ -4,6 +4,8 @@ import (
 	_ "embed"
 	"log"
 	"net/http"
+	"net/url"
+	"regexp"
 	"sync"
 
 	"github.com/nikolalohinski/gonja/v2"
@@ -14,6 +16,48 @@ import (
 
 //go:embed page.html
 var source string
+
+const ScriptPath = "/_gateway/assets/site-login.js"
+
+//go:embed site-login.js
+var loginScript []byte
+
+func Script(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if r.Method == http.MethodGet {
+		_, _ = w.Write(loginScript)
+	}
+}
+
+// The issuer is configuration, but a URL inserted in a CSP directive must
+// also be a single, concrete source (no wildcard, semicolon or whitespace).
+var cspAuthority = regexp.MustCompile(`^[a-zA-Z0-9.\-:\[\]]+$`)
+
+func probeOrigin(values map[string]any) string {
+	raw, _ := values["probe_url"].(string)
+	silent, _ := values["silent_url"].(string)
+	account, _ := values["account_url"].(string)
+	if raw == "" || silent == "" || account == "" {
+		return ""
+	}
+	probe, err := url.Parse(raw)
+	if err != nil || probe.Scheme != "http" && probe.Scheme != "https" || probe.User != nil || !cspAuthority.MatchString(probe.Host) ||
+		probe.Hostname() == "" || probe.Path != "/oidc/account-status" {
+		return ""
+	}
+	next, err := url.ParseRequestURI(silent)
+	if err != nil || next.IsAbs() || next.Host != "" || next.EscapedPath() != "/_gateway/login/account" || next.Query().Get("prompt") != "none" {
+		return ""
+	}
+	return probe.Scheme + "://" + probe.Host
+}
 
 var template = sync.OnceValues(func() (*exec.Template, error) {
 	loader, err := loaders.NewMemoryLoader(map[string]string{"/page.html": source})
@@ -34,7 +78,14 @@ func Page(w http.ResponseWriter, status int, values map[string]any) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	policy := "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+	checked, _ := values["checked"].(bool)
+	if origin := probeOrigin(values); origin != "" && !checked {
+		values["checking"] = true
+		values["script_path"] = ScriptPath
+		policy += "; script-src 'self'; connect-src " + origin
+	}
+	w.Header().Set("Content-Security-Policy", policy)
 	page, err := template()
 	var body []byte
 	if err == nil {
