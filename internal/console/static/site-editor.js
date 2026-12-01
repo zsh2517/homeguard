@@ -19,35 +19,5 @@ function onScroll() {
 }
 addEventListener('scroll', onScroll, { passive: true })
 addEventListener('resize', onScroll)
+document.querySelector('.site-layout').addEventListener('change', onScroll)
 syncSection()
-
-// Fetch only the password requested. Other rows and the page source contain no plaintext.
-for (const form of document.querySelectorAll('.reveal-form')) {
-  const button = form.querySelector('button')
-  const output = form.querySelector('output')
-  function hide() {
-    delete form.dataset.shown
-    button.textContent = '查看密码'
-    output.textContent = '********'
-  }
-  form.addEventListener('submit', async event => {
-    event.preventDefault()
-    if (form.dataset.shown) { hide(); return }
-    button.disabled = true
-    try {
-      const res = await fetch(form.action, {
-        method: 'POST', body: new URLSearchParams(new FormData(form)),
-        headers: { Accept: 'text/plain' }, credentials: 'same-origin', cache: 'no-store',
-      })
-      if (!res.ok || !res.headers.get('Content-Type')?.startsWith('text/plain')) throw Error()
-      output.textContent = await res.text()
-      form.dataset.shown = 'true'
-      button.textContent = '隐藏密码'
-    } catch {
-      output.textContent = '无法查看密码，请刷新后重试。'
-    } finally {
-      button.disabled = false
-    }
-  })
-  addEventListener('pagehide', hide)
-}

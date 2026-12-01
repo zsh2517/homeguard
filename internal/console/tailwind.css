@@ -44,12 +44,19 @@
   .site-aside a[aria-current] { @apply bg-teal-100 text-teal-900; }
   .form-section { @apply card grid min-w-0 scroll-mt-16 gap-5 p-4 sm:p-7 lg:scroll-mt-5; }
   .form-section h2 { @apply border-b border-slate-200 pb-4 text-xl font-semibold; }
-  .permissions legend, .user-list legend { @apply mb-2 text-sm font-semibold; }
-  .private-settings { @apply mt-4 grid gap-4 rounded-lg bg-slate-50 p-4; }
-  .user-settings { @apply ml-2 grid gap-3 border-l-2 border-slate-200 pl-4; }
+  .settings-group { @apply grid gap-4 border-t border-slate-200 pt-3; }
+  .settings-group legend { @apply pr-3 font-semibold; }
+  .private-settings { @apply flex flex-wrap gap-x-5 gap-y-2; }
   .user-list { @apply grid gap-2; }
+  .user-list legend { @apply mb-2 text-sm font-semibold; }
+  .mode-off { @apply text-sm text-slate-600; display:none; }
   .permissions:has(input[value="public"]:checked) .private-settings,
-  .private-settings:not(:has(input[name="user_auth"]:checked)) .user-settings,
-  .user-settings:has(option[value="authenticated"]:checked) .user-list,
-  #upstream:not(:has(option[value="custom"]:checked)) .custom-host { display: none; }
+  .site-layout:has(input[name="visibility"][value="public"]:checked) .mode-settings,
+  .site-layout:not(:has(input[name="user_auth"]:checked)) #user-access .mode-settings,
+  .site-layout:not(:has(input[name="password_auth"]:checked)) #passwords .mode-settings,
+  #user-access:has(option[value="authenticated"]:checked) .user-list,
+  #basic:not(:has(option[value="custom"]:checked)) .custom-host { display:none; }
+  .site-layout:has(input[name="visibility"][value="public"]:checked) .mode-off,
+  .site-layout:not(:has(input[name="user_auth"]:checked)) #user-access .mode-off,
+  .site-layout:not(:has(input[name="password_auth"]:checked)) #passwords .mode-off { display:block; }
 }

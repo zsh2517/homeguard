@@ -18,7 +18,7 @@ func TestEmbeddedTemplates(t *testing.T) {
 	ctx := map[string]any{"user": user, "users": []store.User{user}, "account": user, "sites": siteRows([]store.Site{site}), "site": site, "passwords": []passwordRow{{ID: 19, Name: "family"}}, "secret": "not-sent-on-edit", "action": "/sites/7", "csrf_token": "form-proof", "continue_path": "/oidc/authorize?state=abc&scope=openid"}
 	for page, parts := range map[string][]string{
 		"login.html":   {`action="/login"`, "state=abc&amp;scope=openid"},
-		"site.html":    {`name="allowed_user_ids" value="4" checked`, `value="custom" selected`, `value="service:8443"`, "/sites/7/passwords/19/reveal", "href=\"#upstream\"", "&lt;unsafe&gt;"},
+		"site.html":    {`name="allowed_user_ids" value="4" checked`, `value="custom" selected`, `value="service:8443"`, "/sites/7/passwords/19/reveal", "href=\"#user-access\"", "&lt;unsafe&gt;"},
 		"sites.html":   {"/sites/7/edit", "/sites/7/delete", "&lt;unsafe&gt;", "<li>http://alias.home:8080</li>", "Host: service:8443", "指定用户（1）", "reader", "有效独立密码（2）"},
 		"profile.html": {"我的账户", "owner"},
 		"users.html":   {"/users/4/edit", "管理员"},
@@ -78,6 +78,48 @@ func TestSiteListSummaries(t *testing.T) {
 			for _, text := range tc.absent {
 				if strings.Contains(html, text) {
 					t.Errorf("unexpected %q", text)
+				}
+			}
+		})
+	}
+}
+
+func TestSiteEditorSectionsAndHostModes(t *testing.T) {
+	renderer, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ mode, label, host string }{
+		{"upstream", "上游域名", "[2001:db8::7]:9443"},
+		{"upstream_no_port", "上游域名（无端口）", "[2001:db8::7]"},
+		{"request", "请求Host", "跟随请求域名"},
+		{"request_no_port", "请求Host（无端口）", "跟随请求域名（无端口）"},
+		{"custom", "自定义", "preview.test:81"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			site := store.Site{ID: 17, Policy: "allowlist", UserAuth: true, UpstreamURL: "https://[2001:db8::7]:9443/app", UpstreamHostMode: tc.mode, UpstreamHost: "preview.test:81"}
+			if got := siteRows([]store.Site{site})[0].HostLabel; got != tc.host {
+				t.Fatalf("list host %q; want %q", got, tc.host)
+			}
+			out := httptest.NewRecorder()
+			if err := renderer.Render(out, 200, "site.html", map[string]any{"site": site, "action": "/sites/17"}); err != nil {
+				t.Fatal(err)
+			}
+			html := out.Body.String()
+			for _, key := range []string{"basic", "user-access", "passwords"} {
+				if !strings.Contains(html, `href="#`+key+`"`) || !strings.Contains(html, `<section id="`+key+`"`) {
+					t.Errorf("missing section or navigation link %s", key)
+				}
+			}
+			_, afterStart, ok := strings.Cut(html, `<section id="basic"`)
+			basic, rest, okEnd := strings.Cut(afterStart, "</section>")
+			users, _, okUsers := strings.Cut(rest, "</section>")
+			if !ok || !okEnd || !okUsers || strings.Contains(basic, `name="policy"`) || !strings.Contains(users, `name="policy"`) {
+				t.Fatal("user authorization isn't in its own section")
+			}
+			for _, want := range []string{`name="visibility"`, `name="user_auth"`, `name="password_auth"`, `name="upstream_url"`, `value="` + tc.mode + `" selected>` + tc.label} {
+				if !strings.Contains(basic, want) {
+					t.Errorf("missing basic setting %q", want)
 				}
 			}
 		})

@@ -35,6 +35,7 @@ func New(s *store.Store, controlDomain string) (http.Handler, error) {
 	mux.HandleFunc("GET /audit/cleanup", c.authorized(true, c.auditCleanup))
 	mux.HandleFunc("GET /assets/console.css", renderer.Styles)
 	mux.HandleFunc("GET /assets/site-editor.js", renderer.SiteScript)
+	mux.HandleFunc("GET /assets/password-actions.js", renderer.PasswordScript)
 	mux.HandleFunc("GET /login", c.login)
 	mux.HandleFunc("POST /login", c.login)
 	mux.HandleFunc("POST /logout", c.logout)
@@ -259,10 +260,15 @@ func siteRows(sites []store.Site) []siteRow {
 			host = site.UpstreamHost
 		case "request":
 			host = "跟随请求域名"
+		case "request_no_port":
+			host = "跟随请求域名（无端口）"
 		default:
 			upstream, err := url.Parse(site.UpstreamURL)
 			if err == nil {
 				host = upstream.Host
+				if site.UpstreamHostMode == "upstream_no_port" {
+					host = store.HostWithoutPort(host)
+				}
 			}
 		}
 		rows = append(rows, siteRow{Site: site, HostLabel: host})
