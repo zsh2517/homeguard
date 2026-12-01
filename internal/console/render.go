@@ -48,6 +48,7 @@ func NewRenderer() (*Renderer, error) {
 	cfg.AutoEscape = true
 	r := &Renderer{pages: make(map[string]*exec.Template)}
 	for _, name := range []string{
+		"nodes.html", "node-delete.html",
 		"external-apps.html", "external-app.html", "external-app-delete.html",
 		"oidc-interaction.html",
 		"login.html", "external-error.html", "sites.html", "site.html", "users.html", "user.html", "profile.html", "password.html", "audit.html", "audit-cleanup.html", "user-delete.html",
@@ -80,7 +81,7 @@ func (r *Renderer) Render(w http.ResponseWriter, status int, page string, ctx ma
 	}
 	if siteKey, _ := ctx["turnstile_key"].(string); siteKey != "" {
 		policy += "; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self'"
-	} else if page == "site.html" || page == "audit.html" || page == "password.html" || page == "login.html" || page == "profile.html" {
+	} else if page == "site.html" || page == "audit.html" || page == "password.html" || page == "login.html" || page == "profile.html" || page == "nodes.html" {
 		policy += "; script-src 'self'; connect-src 'self'"
 	}
 	if page != "login.html" && page != "oidc-interaction.html" {

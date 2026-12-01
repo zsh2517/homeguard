@@ -318,12 +318,21 @@ type SitePrincipal struct {
 }
 
 func (s *Store) SiteSessionIdentity(ctx context.Context, siteID int64, sessionHash string, headers *IdentityHeaders) (bool, SitePrincipal, error) {
+	allowed, principal, _, err := s.SiteSessionValidity(ctx, siteID, sessionHash, headers)
+	return allowed, principal, err
+}
+
+// SiteSessionValidity also returns the first expiry relevant to an admission,
+// so a remote gateway can enforce natural expiry without waiting for a revocation.
+func (s *Store) SiteSessionValidity(ctx context.Context, siteID int64, sessionHash string, headers *IdentityHeaders) (bool, SitePrincipal, time.Time, error) {
 	var p SitePrincipal
 	var state string
+	var expires time.Time
 	includeEmail := headers != nil && headers.Enabled && (headers.Data.Enabled || headers.Email.Enabled)
 	err := s.DB.QueryRowContext(ctx, `SELECT
         CASE WHEN ss.site_password_id IS NOT NULL THEN 'password' ELSE 'account' END,
         COALESCE(u.username,''), COALESCE(u.id,-1), COALESCE(p.id,0), COALESCE(p.name,''),
+        LEAST(ss.expires_at,cs.expires_at,p.expires_at),
         CASE WHEN $3 THEN COALESCE((SELECT email FROM user_emails WHERE user_id=u.id
             AND deleted_at IS NULL ORDER BY email LIMIT 1),'') ELSE '' END,
         CASE
@@ -342,9 +351,9 @@ func (s *Store) SiteSessionIdentity(ctx context.Context, siteID int64, sessionHa
         LEFT JOIN control_sessions cs ON cs.id=ss.control_id
         LEFT JOIN users u ON u.id=cs.user_id
         WHERE ss.id=$1 AND ss.site_id=$2`, sessionHash, siteID, includeEmail).
-		Scan(&p.Method, &p.Username, &p.UID, &p.PasswordID, &p.PasswordName, &p.Email, &state)
+		Scan(&p.Method, &p.Username, &p.UID, &p.PasswordID, &p.PasswordName, &expires, &p.Email, &state)
 	if err != nil {
-		return false, SitePrincipal{}, err
+		return false, SitePrincipal{}, time.Time{}, err
 	}
 	switch state {
 	case "disabled":
@@ -358,5 +367,5 @@ func (s *Store) SiteSessionIdentity(ctx context.Context, siteID int64, sessionHa
 			p.PasswordValue, err = s.RevealSitePassword(ctx, siteID, p.PasswordID)
 		}
 	}
-	return state == "allow" && err == nil, p, err
+	return state == "allow" && err == nil, p, expires, err
 }

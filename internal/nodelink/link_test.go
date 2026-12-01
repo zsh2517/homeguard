@@ -1,0 +1,191 @@
+package nodelink
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"homelab-gateway/internal/clientip"
+	"homelab-gateway/internal/store"
+)
+
+type testNodes struct {
+	mu    sync.Mutex
+	token string
+	sites []store.Site
+	auth  json.RawMessage
+}
+
+func (d *testNodes) NodeByToken(_ context.Context, token string) (store.GatewayNode, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if token != d.token || d.token == "" {
+		return store.GatewayNode{}, sql.ErrNoRows
+	}
+	return store.GatewayNode{ID: 1}, nil
+}
+func (d *testNodes) NodeSites(_ context.Context, id int64) ([]store.Site, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if id != 1 {
+		return nil, sql.ErrNoRows
+	}
+	return append([]store.Site(nil), d.sites...), nil
+}
+func (*testNodes) TouchNode(context.Context, int64) error { return nil }
+func (*testNodes) DataPlaneIdentityHeaderKey(context.Context, store.Site) (string, error) {
+	return "configured", nil
+}
+func (*testNodes) ProxySettings() clientip.Policy { return clientip.Policy{Mode: "direct"} }
+func (d *testNodes) revision(context.Context) (json.RawMessage, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.auth, nil
+}
+
+func TestNodeStreamAndAssignment(t *testing.T) {
+	d := &testNodes{token: "example-test-token", auth: json.RawMessage("1"), sites: []store.Site{{
+		ID: 7, Enabled: true, Domain: "alpha.test", PublicURL: "http://alpha.test", Aliases: []string{"http://alias.test:3000"},
+		ShowSiteNameOnError: true, IdentityHeaders: &store.IdentityHeaders{Enabled: true, HasKey: true},
+	}}}
+	node := NewServer(d, d.revision, func(_ context.Context, id int64, b []byte) ([]byte, error) {
+		if id != 1 {
+			return nil, errors.New("wrong node")
+		}
+		return b, nil
+	})
+	mux := http.NewServeMux()
+	mux.Handle(ServicePrefix, node.Handler())
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	// Exercise the actual plaintext HTTP/2 negotiation alongside ordinary HTTP
+	// on the same listener (also verifies the SELF :authority override).
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
+	server := &http.Server{Protocols: protocols, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "control.test" {
+			http.NotFound(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})}
+	go server.Serve(l)
+	t.Cleanup(func() { node.Stop(); server.Close() })
+	origin := "http://" + l.Addr().String()
+	stream, err := NewClient(origin, d.token, "control.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	go func() { stream.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	if err = stream.WaitReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+	site, err := stream.SiteByDomain(ctx, "Alias.Test.")
+	if err != nil || site.ID != 7 || site.PublicURL != "http://alias.test:3000" || site.Domain != "alias.test" || !site.ShowSiteNameOnError {
+		t.Fatalf("wrong alias route: %#v, %v", site, err)
+	}
+	key, err := stream.IdentityKey(ctx, site)
+	if err != nil || key != "configured" {
+		t.Fatal("route-specific identity key missing")
+	}
+	if _, err = stream.SiteByDomain(ctx, "other.test"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("unexpected unassigned route: %v", err)
+	}
+	response, err := stream.Call(ctx, []byte("example"))
+	if err != nil || string(response) != "example" {
+		t.Fatalf("node admission: %s %v", response, err)
+	}
+	second, err := NewClient(origin, d.token, "control.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.conn.Close()
+	if code := status.Code(second.runStream(ctx)); code != codes.AlreadyExists {
+		t.Fatalf("duplicate stream: %v", code)
+	}
+	if !stream.Valid() {
+		t.Fatal("duplicate stream displaced current node")
+	}
+
+	d.mu.Lock()
+	d.sites = nil
+	d.auth = json.RawMessage("2")
+	d.mu.Unlock()
+	if err = node.NotifyAndWait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = stream.SiteByDomain(ctx, "alias.test"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("removed alias survived acknowledgement")
+	}
+	rev, err := stream.Authorization()
+	if err != nil || string(rev) != "2" {
+		t.Fatal("stale authorization after acknowledgement")
+	}
+	d.mu.Lock()
+	d.token = ""
+	d.mu.Unlock()
+	if err = node.NotifyAndWait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = stream.Call(ctx, []byte("example")); err == nil {
+		t.Fatal("deleted node used admission")
+	}
+	if stream.Valid() {
+		t.Fatal("removed node retained a lease after the controller observed revocation")
+	}
+	cancel()
+	<-done
+	// A new registration can take the released slot. Stop must interrupt a
+	// live bidirectional stream even when served through net/http ServeHTTP.
+	d.mu.Lock()
+	d.token = "example-test-token"
+	d.mu.Unlock()
+	reconnectCtx, finish := context.WithTimeout(context.Background(), 5*time.Second)
+	defer finish()
+	reconnected := make(chan error, 1)
+	go func() { reconnected <- second.runStream(reconnectCtx) }()
+	if err = second.WaitReady(reconnectCtx); err != nil {
+		t.Fatal("reconnect after removal:", err)
+	}
+	stopped := make(chan struct{})
+	go func() { node.Stop(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-reconnectCtx.Done():
+		t.Fatal("gRPC Stop blocked on an active HTTP/2 stream")
+	}
+	select {
+	case <-reconnected:
+	case <-reconnectCtx.Done():
+		t.Fatal("stream remained open after gRPC Stop")
+	}
+}
+
+func TestExpiredSnapshotCannotServe(t *testing.T) {
+	c := &Client{state: &localState{auth: json.RawMessage("1")}, until: time.Now().Add(-time.Second)}
+	if c.Valid() {
+		t.Fatal("expired lease is valid")
+	}
+	if _, err := c.Authorization(); err == nil {
+		t.Fatal("expired authentication snapshot is usable")
+	}
+	if _, err := c.SiteByDomain(context.Background(), "example"); !errors.Is(err, errLease) {
+		t.Fatal("expired route table is usable")
+	}
+}

@@ -23,6 +23,8 @@ var auditKinds = []auditOption{{"account_login", "账户登录"}, {"oidc_login",
 var auditResults = []auditOption{{"success", "成功"}, {"failure", "失败"}}
 var auditMethods = []auditOption{{"account", "账户密码"}, {"passkey", "Passkey"}, {"external_oidc", "第三方 OIDC 登录网关"}, {"oidc_provider", "网关 OIDC 授权"}, {"password", "独立密码"}, {"session", "站点会话"}, {"public", "公开访问或注册"}, {"invitation", "邀请注册"}, {"console", "管理页面"}, {"api", "管理 API"}, {"cli", "命令行"}}
 var auditOperations = []auditOption{
+	{"node.create", "添加网关节点"}, {"node.rename", "更改网关节点名称"}, {"node.delete", "删除网关节点"},
+	{"node.rotate", "轮换网关节点 Token"}, {"node.reveal", "查看网关节点 Token"}, {"node.copy", "复制网关节点 Token"},
 	{"external_app.create", "创建外部应用"}, {"external_app.update", "修改外部应用或授权"}, {"external_app.rotate", "轮换外部应用密钥"}, {"external_app.delete", "删除外部应用"},
 	{"system.registration", "修改注册策略"}, {"invitation.create", "创建邀请码"}, {"invitation.expiry", "修改邀请到期时间"}, {"invitation.disable", "停用邀请码"},
 	{"system.filing", "修改备案信息"}, {"system.proxy", "修改前置代理"}, {"system.captcha", "修改验证码设置"}, {"system.mail", "修改邮件服务"}, {"system.mail_test", "发送测试邮件"},

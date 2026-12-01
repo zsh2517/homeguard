@@ -1,0 +1,12 @@
+syntax = "proto3";
+package homeguard.node.v1;
+
+import "google/protobuf/wrappers.proto";
+
+// Connect sends the applied sequence number as an ACK. The server sends
+// versioned JSON update envelopes inside the protobuf BytesValue. The first
+// update on every stream is always a complete replacement.
+service Control {
+  rpc Connect(stream google.protobuf.UInt64Value) returns (stream google.protobuf.BytesValue);
+  rpc Admit(google.protobuf.BytesValue) returns (google.protobuf.BytesValue);
+}

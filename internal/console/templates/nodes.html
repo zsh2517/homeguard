@@ -1,0 +1,26 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading"><h1>节点管理</h1><a class="button" href="/nodes">刷新状态</a></div>
+{% if token %}
+<section class="editor mb-5" role="status"><h2>节点「{{ created_name }}」的连接凭据</h2>
+  <label>控制面地址<input readonly value="{{ control_url }}"></label>
+  <label>节点 Token<input id="node-token" readonly value="{{ token }}" autocomplete="off" spellcheck="false"></label>
+  <p class="help">将地址和 Token 填入节点的 homeguard.toml。</p>
+</section>
+{% endif %}
+<div class="sheet mb-5"><table class="w-full text-left text-sm"><thead><tr><th>ID</th><th>节点</th><th>状态</th><th>最近心跳</th><th>分配的站点</th><th>Token</th><th>操作</th></tr></thead>
+  <tbody>{% for node in nodes %}<tr><td>{{ node.ID }}</td><td><strong>{{ node.Name }}</strong>{% if node.ID == 1 %}<span class="help">保留节点</span>{% endif %}</td><td>{{ node.Status }}</td><td>{{ node.Seen }}</td>
+    <td>{% for site in node.Sites %}<a class="block underline" href="/sites/{{ site.ID }}/edit">{{ site.Name }}</a>{% else %}暂无站点{% endfor %}</td>
+    <td>{% if node.ID == 1 %}由控制面配置管理{% else %}<form method="post" action="/nodes/{{ node.ID }}/token" data-password-actions data-credential-label="Token">{% with credential_label="Token" %}{% include "/password-actions.html" %}{% endwith %}</form>{% endif %}</td>
+    <td><div class="flex flex-wrap gap-2"><details><summary class="button cursor-pointer">重命名</summary>
+      <form method="post" action="/nodes/{{ node.ID }}/rename">{% include "/csrf.html" %}<label>节点名称<input name="name" value="{{ node.Name }}" required maxlength="120"></label><button class="button">保存</button></form>
+    </details>{% if node.ID != 1 %}<details><summary class="button cursor-pointer">轮换 Token</summary><form method="post" action="/nodes/{{ node.ID }}/rotate">{% include "/csrf.html" %}<p>轮换后请更新此网关的配置，使用新 Token 重新连接。</p><button class="button">确认轮换</button></form></details><a class="button text-red-800" href="/nodes/{{ node.ID }}/delete">删除</a>{% endif %}</div></td>
+  </tr>{% endfor %}</tbody></table>
+</div>
+<form class="editor" method="post" action="/nodes">{% include "/csrf.html" %}
+  <h2>添加节点</h2>
+  <label>节点名称<input required maxlength="120" name="name"></label>
+  <div class="actions"><button class="primary">创建节点并生成 Token</button></div>
+</form>
+<script src="/assets/password-actions.js" defer></script>
+{% endblock %}

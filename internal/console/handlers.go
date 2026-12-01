@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"homelab-gateway/internal/audit"
@@ -21,14 +22,15 @@ import (
 )
 
 type console struct {
-	store    *store.Store
-	renderer *Renderer
-	domain   string
-	origin   string
-	external *ExternalLogin
+	store        *store.Store
+	renderer     *Renderer
+	domain       string
+	origin       string
+	external     *ExternalLogin
+	nodeActivity func(int64) (time.Time, bool)
 }
 
-func New(s *store.Store, publicURL string, providers []ExternalProvider) (http.Handler, error) {
+func New(s *store.Store, publicURL string, providers []ExternalProvider, nodeActivity ...func(int64) (time.Time, bool)) (http.Handler, error) {
 	origin, err := url.Parse(publicURL)
 	if err != nil || origin.Hostname() == "" {
 		return nil, errors.New("invalid control origin")
@@ -46,6 +48,10 @@ func New(s *store.Store, publicURL string, providers []ExternalProvider) (http.H
 		domain: strings.ToLower(strings.TrimSuffix(origin.Hostname(), ".")),
 	}
 	mux := http.NewServeMux()
+	if len(nodeActivity) > 0 {
+		c.nodeActivity = nodeActivity[0]
+	}
+	c.registerNodes(mux)
 	c.registerSystem(mux)
 	if err := c.registerPasskeys(mux, publicURL); err != nil {
 		return nil, err
@@ -487,6 +493,16 @@ func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.
 func submittedSite(form url.Values, id int64) (store.Site, error) {
 	v := store.Site{ID: id, Name: form.Get("name"), PublicURL: form.Get("public_url"), UpstreamURL: form.Get("upstream_url"), UpstreamHostMode: form.Get("upstream_host_mode"), UpstreamHost: form.Get("upstream_host"), Policy: form.Get("policy"), Enabled: form.Has("enabled"), InsecureSkipVerify: form.Has("insecure_skip_verify")}
 	v.AccessLogMode = form.Get("access_log_mode")
+	if form.Has("node_ids_present") {
+		v.NodeIDs = []int64{}
+		for _, raw := range form["node_ids"] {
+			id, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || id < 1 {
+				return v, errors.New("分配的网关节点无效。")
+			}
+			v.NodeIDs = append(v.NodeIDs, id)
+		}
+	}
 	readIdentityHeaderForm(form, &v)
 	for line := range strings.SplitSeq(form.Get("aliases"), "\n") {
 		if origin := strings.TrimSpace(line); origin != "" {
@@ -535,7 +551,7 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 		action = fmt.Sprintf("/sites/%d", id)
 		title = "编辑站点"
 	}
-	v := store.Site{ID: id, Enabled: true, UserAuth: true, Policy: "allowlist", UpstreamHostMode: "upstream", AccessLogMode: "off"}
+	v := store.Site{ID: id, Enabled: true, UserAuth: true, Policy: "allowlist", UpstreamHostMode: "upstream", AccessLogMode: "off", NodeIDs: []int64{store.SelfNodeID}}
 	status := 200
 	msg := ""
 	if r.Method == http.MethodPost {
@@ -595,6 +611,11 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 		defaults := store.DefaultIdentityHeaders()
 		v.IdentityHeaders = &defaults
 	}
+	nodes, err := c.store.GatewayNodes(r.Context())
+	if err != nil {
+		dbFailure(w, err)
+		return
+	}
 	users, err := c.store.Users(r.Context())
 	if err != nil {
 		dbFailure(w, err)
@@ -609,7 +630,7 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 		}
 		passwords = passwordRows(items)
 	}
-	c.render(w, r, status, "site.html", map[string]any{"title": title, "user": current, "site": v, "aliases": strings.Join(v.Aliases, "\n"), "users": users, "passwords": passwords, "action": action, "error": msg, "identity_fields": identityHeaderFields(v.IdentityHeaders)})
+	c.render(w, r, status, "site.html", map[string]any{"title": title, "user": current, "site": v, "nodes": nodes, "aliases": strings.Join(v.Aliases, "\n"), "users": users, "passwords": passwords, "action": action, "error": msg, "identity_fields": identityHeaderFields(v.IdentityHeaders)})
 }
 
 func (c console) deleteSite(w http.ResponseWriter, r *http.Request, _ store.User) {

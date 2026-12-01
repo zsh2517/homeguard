@@ -13,6 +13,7 @@
     <nav aria-label="主导航" class="flex flex-1 flex-wrap items-center gap-1">
       {% if user.Role == "admin" %}
       <a class="main-link" href="/sites" {% if section == "sites" %}aria-current="page"{% endif %}>站点管理</a>
+      <a class="main-link" href="/nodes" {% if section == "nodes" %}aria-current="page"{% endif %}>节点管理</a>
       <a class="main-link" href="/users" {% if section == "users" %}aria-current="page"{% endif %}>用户管理</a>
       {% endif %}
       <a class="main-link" href="/apps" {% if section == "apps" %}aria-current="page"{% endif %}>外部应用</a>

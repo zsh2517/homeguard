@@ -81,12 +81,19 @@ func run(args []string) error {
 	if len(args) > 1 || (len(args) == 1 && args[0] != "serve") {
 		return errors.New("usage: gateway serve | migrate [up|status|down N] | bootstrap-admin USERNAME")
 	}
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	if cfg.Control == nil {
+		return serve(nil, cfg)
+	}
 	db, err := openDatabase("DATABASE_URL")
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	return serve(db)
+	return serve(db, cfg)
 }
 
 func main() {

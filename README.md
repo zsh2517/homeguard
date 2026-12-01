@@ -1,6 +1,6 @@
 # homelab-gateway
 
-一个 Go 进程提供两个 HTTP 服务。控制平面使用 Gonja 在服务端渲染管理页面，提供账户 API 和 OIDC 登录。模板和预生成的 Tailwind CSS 随 Go 可执行文件分发。数据平面按请求的 Host 匹配站点，检查访问权限，再将请求转发到上游。账户、站点、访问名单、会话和 OIDC 签名密钥保存在 PostgreSQL 中。
+同一个 Go 可执行文件可以运行控制面、网关，或同时运行两者。控制面提供管理页面、账户 API、OIDC 登录和节点 gRPC 接口，数据保存在 PostgreSQL。网关主动连接控制面，按本节点获分配的站点检查请求并回源。管理页面使用 Gonja 和嵌入的 Tailwind CSS。
 
 ## 启动开发环境
 
@@ -38,7 +38,19 @@
    Remove-Item Env:GATEWAY_BOOTSTRAP_PASSWORD
    ```
 
-4. 在仓库根目录运行 `go run . serve`，打开 [开发控制台](http://localhost:18447)。默认数据端口为 `18448`，控制面就绪端点为 `/healthz`。直接运行可执行文件时可设置 `GATEWAY_CONFIG` 为配置文件的绝对路径。
+4. 仓库示例通过环境变量提供保留节点的 Token。首次在本地生成，之后启动时读取同一个值。开发库脚本已创建 Git 忽略的 `.local/` 目录。
+
+   ```powershell
+   if (-not (Test-Path .local/self-token)) {
+       $bytes = [byte[]]::new(32)
+       [Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+       [IO.File]::WriteAllText((Join-Path (Resolve-Path .local) 'self-token'), [Convert]::ToBase64String($bytes))
+   }
+   $env:HOMEGUARD_SELF_TOKEN = (Get-Content .local/self-token -Raw).Trim()
+   go run . serve
+   ```
+
+   打开[开发控制台](http://localhost:18447)。默认网关端口为 `18448`，控制面就绪端点为 `/healthz`。可设置 `GATEWAY_CONFIG` 指向配置文件的绝对路径。
 
 ## 修改管理页面
 
@@ -52,16 +64,27 @@ tailwindcss -i internal/console/tailwind.css -o internal/console/static/console.
 
 ## 监听与站点
 
-服务从仓库根目录的 `gateway.toml` 读取两个监听地址和控制面的访问地址。
+服务读取只读的 `homeguard.toml`。存在 `[control]` 时启动控制面，存在 `[gateway]` 时启动网关，至少需要其中一段。旧部署请将 `gateway.toml` 重命名为 `homeguard.toml`，把 `[data]` 改为 `[gateway]`，并补充节点凭据和控制面地址。两个组件合并部署的示例如下。
 
 ```toml
 [control]
 listen = "127.0.0.1:18447"
 public_url = "http://localhost:18447"
+self_token = "${HOMEGUARD_SELF_TOKEN}"
 
-[data]
+[gateway]
 listen = "127.0.0.1:18448"
+control_url = "http://127.0.0.1:18447"
+control_token = "${HOMEGUARD_SELF_TOKEN}"
 ```
+
+只部署中心时保留 `[control]` 并配置数据库。只部署网关时保留 `[gateway]`，填入中心的地址以及「节点管理」提供的 Token，即可独立运行，无需数据库连接。两个 Token 字段均可直接填写值，或使用示例中的整字段环境变量引用。即使两段位于同一文件，网关也按 `control_url` 和 `control_token` 注册。地址可以是可达的监听地址（如 `127.0.0.1:18447`），也可以是中心的公网 HTTPS 地址。
+
+控制面启动时确保保留节点 **ID 1** 存在，并将其认证摘要与 `self_token` 对齐。缺省或留空表示暂时不接受这个节点身份的连接，占位仍然保留。默认名称为 SELF，可在网页改名；重新启动会保留新名称。网页不能删除该节点、查看或轮换其 Token。更换凭据时修改配置或其引用的环境变量并重启控制面，同时更新使用此身份的网关。每个节点身份只接受一个活动连接。
+
+在「节点管理」查看连接状态和最近心跳，在站点编辑页选择哪些节点承接该站点。升级前已有站点和默认新建站点分配给 ID 1。未分配的主域名或别名在该节点返回 404。节点通过双向 gRPC 流接收配置并确认生效；正常代理流量直接访问本站点的上游。尚未取得配置或断线超过 15 秒租期时，节点返回 503。新登录、首次校验凭据和启用了访问记录的请求会与中心通信。
+
+原生 gRPC 与管理页面复用控制监听端口。跨网络连接宜用 HTTPS；在 Nginx / Caddy 终止 TLS 时，将路径前缀 `/homeguard.node.v1.Control/` 以 HTTP/2 转发到控制监听器（明文回源使用 h2c）。Cloudflare 公共橙云代理需要按其文档开启 gRPC，Cloudflare Tunnel 公共主机名目前不支持原生 gRPC。[Cloudflare gRPC 要求](https://developers.cloudflare.com/network/grpc-connections/)
 
 - 两个 `listen` 不同，控制端口接受任意 Host；数据端口仅按已启用站点的域名路由，未知域名返回 404。
 - 两个 `listen` 相同，进程共用一个监听器；只有 `public_url` 的主机名进入控制平面，其余流量进入数据平面。
@@ -110,7 +133,7 @@ IPv6 地址去除端口后保留方括号。五种模式均按上游 URL 连接�
 
 ### 配置第三方登录
 
-第三方登录使用 OpenID Connect。先向提供方登记网关为客户端，并将回调 URI 精确设置为 `{control.public_url}/login/external/{id}/callback`。例如开发环境中使用标识 `family` 时，回调为 `http://localhost:18447/login/external/family/callback`。在 `gateway.toml` 的顶层添加下列配置，每个提供方使用一个独立的 `[[external_oidc]]` 块。
+第三方登录使用 OpenID Connect。先向提供方登记网关为客户端，并将回调 URI 精确设置为 `{control.public_url}/login/external/{id}/callback`。例如开发环境中使用标识 `family` 时，回调为 `http://localhost:18447/login/external/family/callback`。在控制面的 `homeguard.toml` 顶层添加下列配置，每个提供方使用一个独立的 `[[external_oidc]]` 块。
 
 ```toml
 [[external_oidc]]
@@ -203,7 +226,7 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 
 迁移位于 `sql/`，使用 golang-migrate，启动前显式执行。版本 1–4 建立基线、用户、站点、OIDC 会话和回源 Host 配置。版本 5–9 依次添加独立密码、审计、多域名入口、访问记录模式及软删除。版本 10 保存静默 OIDC 检查状态。版本 11 添加两种移除端口的 Host 模式，回退时映射回使用同一域名且保留端口的旧模式。版本 12 增加管理审计字段。版本 13–15 添加账户邮箱、Passkey 和外部登录配置及短期登录请求。版本 16–19 增加注册策略、邀请码、验证码、可信代理、备案与邮件配置。版本 20 添加站点上游身份请求头及密钥配置。版本 21 添加全站错误页显示设置。迁移角色负责 DDL，运行角色 `gateway_runtime` 只对业务表具有所需权限，并保持迁移版本表只读。`migrate status` 是只读操作。`migrate down N` 回退指定步数，回退业务迁移会删除相应数据。已有软删除历史时，回退到版本 8 或更早需要从迁移前备份恢复。
 
-版本 22–24 添加昵称与主邮箱，登记外部应用、用户标识和授权范围，并保存短期的授权确认请求与会话认证时间。
+版本 22–24 添加昵称与主邮箱，登记外部应用、用户标识和授权范围，并保存短期的授权确认请求与会话认证时间。版本 25 添加节点、站点分配和节点鉴权修订号。
 
 在仓库根目录执行以下命令，检查代码、运行单元测试并构建网关。构建产物包含管理页面和样式。
 

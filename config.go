@@ -14,13 +14,21 @@ import (
 	"homelab-gateway/internal/console"
 )
 
+type controlConfig struct {
+	Listen    string
+	PublicURL string `toml:"public_url"`
+	SelfToken string `toml:"self_token"`
+}
+
+type nodeConfig struct {
+	Listen       string
+	ControlURL   string `toml:"control_url"`
+	ControlToken string `toml:"control_token"`
+}
+
 type gatewayConfig struct {
-	Control struct {
-		Listen      string
-		PublicURL   string `toml:"public_url"`
-		LegacyUIDir string `toml:"ui_dir"` // Accepted for configurations written before the console was embedded.
-	}
-	Data         struct{ Listen string }
+	Control      *controlConfig
+	Gateway      *nodeConfig
 	ExternalOIDC []console.ExternalProvider `toml:"external_oidc"`
 }
 
@@ -28,41 +36,114 @@ func loadConfig() (gatewayConfig, error) {
 	var cfg gatewayConfig
 	path := os.Getenv("GATEWAY_CONFIG")
 	if path == "" {
-		path = "gateway.toml"
+		path = "homeguard.toml"
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return cfg, fmt.Errorf("open gateway config (set GATEWAY_CONFIG to its path): %w", err)
+		return cfg, fmt.Errorf("open %s (set GATEWAY_CONFIG to its path): %w", path, err)
 	}
 	defer f.Close()
-	if err := toml.NewDecoder(f).DisallowUnknownFields().Decode(&cfg); err != nil {
+	if err = toml.NewDecoder(f).DisallowUnknownFields().Decode(&cfg); err != nil {
 		return cfg, err
 	}
+	if cfg.Control == nil && cfg.Gateway == nil {
+		return cfg, errors.New("configure at least one of [control] or [gateway]")
+	}
+	// Keep the established single-address override for development and CI.
 	if addr := os.Getenv("LISTEN_ADDR"); addr != "" {
-		if cfg.Control.Listen == cfg.Data.Listen {
-			cfg.Data.Listen = addr
+		if cfg.Gateway != nil && (cfg.Control == nil || cfg.Gateway.Listen == cfg.Control.Listen) {
+			cfg.Gateway.Listen = addr
 		}
-		cfg.Control.Listen = addr
-	}
-	for _, addr := range []string{cfg.Control.Listen, cfg.Data.Listen} {
-		_, port, err := net.SplitHostPort(addr)
-		n, parseErr := strconv.Atoi(port)
-		if err != nil || parseErr != nil || n < 1 || n > 65535 {
-			return cfg, fmt.Errorf("invalid listen address %q", addr)
+		if cfg.Control != nil {
+			cfg.Control.Listen = addr
 		}
 	}
-	_, controlPort, _ := net.SplitHostPort(cfg.Control.Listen)
-	_, dataPort, _ := net.SplitHostPort(cfg.Data.Listen)
-	if controlPort == dataPort && cfg.Control.Listen != cfg.Data.Listen {
-		return cfg, errors.New("use identical listen addresses to share one port")
+	if c := cfg.Control; c != nil {
+		if err := validateListener(c.Listen); err != nil {
+			return cfg, err
+		}
+		if c.PublicURL, err = configOrigin("control.public_url", c.PublicURL); err != nil {
+			return cfg, err
+		}
+		if c.SelfToken, err = configToken("control.self_token", c.SelfToken); err != nil {
+			return cfg, err
+		}
+	} else if len(cfg.ExternalOIDC) != 0 {
+		return cfg, errors.New("external_oidc requires [control]")
 	}
-	issuer, err := url.Parse(cfg.Control.PublicURL)
-	if err != nil || (issuer.Scheme != "http" && issuer.Scheme != "https") || issuer.Hostname() == "" || issuer.User != nil || issuer.Opaque != "" ||
-		(issuer.Path != "" && issuer.Path != "/") || issuer.RawQuery != "" || issuer.ForceQuery || issuer.Fragment != "" {
-		return cfg, errors.New("control.public_url must be an absolute HTTP or HTTPS origin")
+	if g := cfg.Gateway; g != nil {
+		if err := validateListener(g.Listen); err != nil {
+			return cfg, err
+		}
+		if g.ControlURL, err = nodeOrigin(g.ControlURL); err != nil {
+			return cfg, err
+		}
+		if g.ControlToken, err = configToken("gateway.control_token", g.ControlToken); err != nil {
+			return cfg, err
+		}
+		if g.ControlToken == "" {
+			return cfg, errors.New("[gateway] requires control_token")
+		}
+		if c := cfg.Control; c != nil && c.Listen != g.Listen {
+			_, a, _ := net.SplitHostPort(c.Listen)
+			_, b, _ := net.SplitHostPort(g.Listen)
+			if a == b {
+				return cfg, errors.New("use identical listen addresses to share one port")
+			}
+		}
 	}
-	cfg.Control.PublicURL = issuer.Scheme + "://" + issuer.Host
 	return cfg, nil
+}
+
+// Only explicit whole-field references are expanded, so credentials in errors
+// and unrelated TOML values never undergo shell interpolation.
+func configToken(field, value string) (string, error) {
+	if strings.HasPrefix(value, "${") && strings.HasSuffix(value, "}") {
+		name := value[2 : len(value)-1]
+		var ok bool
+		if value, ok = os.LookupEnv(name); !ok || value == "" {
+			return "", fmt.Errorf("%s references an unset environment variable", field)
+		}
+	}
+	if strings.ContainsAny(value, " \t\r\n") {
+		return "", fmt.Errorf("%s cannot contain whitespace", field)
+	}
+	return value, nil
+}
+
+func validateListener(addr string) error {
+	_, port, err := net.SplitHostPort(addr)
+	n, parseErr := strconv.Atoi(port)
+	if err != nil || parseErr != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("invalid listen address %q", addr)
+	}
+	return nil
+}
+
+func nodeOrigin(raw string) (string, error) {
+	if !strings.Contains(raw, "://") {
+		host, port, err := net.SplitHostPort(raw)
+		if err != nil || validateListener(raw) != nil {
+			return "", errors.New("gateway.control_url must be an HTTP(S) origin or host:port")
+		}
+		switch host {
+		case "", "0.0.0.0":
+			host = "127.0.0.1"
+		case "::":
+			host = "::1"
+		}
+		raw = "http://" + net.JoinHostPort(host, port)
+	}
+	return configOrigin("gateway.control_url", raw)
+}
+
+func configOrigin(field, raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil ||
+		(u.EscapedPath() != "" && u.EscapedPath() != "/") || u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") {
+		return "", fmt.Errorf("%s must be an absolute HTTP or HTTPS origin", field)
+	}
+	return u.Scheme + "://" + u.Host, nil
 }
 
 // HTTP Host can include a port or a bracketed IPv6 literal.

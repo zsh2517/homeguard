@@ -19,6 +19,11 @@
         <label>附加入口地址<textarea rows="3" name="aliases" aria-describedby="aliases-help" placeholder="http://alias.home.arpa">{{ aliases }}</textarea>
           <span class="help" id="aliases-help">每行填写一个完整的 HTTP 入口地址，可包含端口。</span></label>
         <label class="toggle"><input type="checkbox" name="enabled" {% if site.Enabled %}checked{% endif %}>启用站点</label>
+        <fieldset class="settings-group"><legend>承接此站点的网关节点</legend>
+          <input type="hidden" name="node_ids_present" value="1">
+          {% for node in nodes %}<label class="toggle"><input type="checkbox" name="node_ids" value="{{ node.ID }}" {% if node.ID in site.NodeIDs %}checked{% endif %}>{{ node.Name }}</label>{% endfor %}
+          <p class="help">所选节点承接主域名及全部别名。清空选择可暂停所有节点上的访问。</p>
+        </fieldset>
         <fieldset class="settings-group">
           <legend>回源配置</legend>
           <label>上游地址<input type="url" required name="upstream_url" placeholder="https://server:8443" value="{{ site.UpstreamURL }}"></label>

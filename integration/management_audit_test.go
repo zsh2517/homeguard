@@ -142,8 +142,8 @@ func TestManagementAudit(t *testing.T) {
 	settings := map[string]string{
 		"user.create":     "role=user enabled=true password_set=true",
 		"user.update":     "role=user enabled=true password_set=false",
-		"site.create":     "enabled=true policy=allowlist user_auth=false password_auth=true allowed_user_ids=[] upstream_host_mode=upstream access_log_mode=off",
-		"site.update":     fmt.Sprintf("enabled=true policy=allowlist user_auth=true password_auth=true allowed_user_ids=[%d] upstream_host_mode=upstream access_log_mode=off", u.ID),
+		"site.create":     "enabled=true policy=allowlist user_auth=false password_auth=true allowed_user_ids=[] upstream_host_mode=upstream access_log_mode=off node_ids=[1]",
+		"site.update":     fmt.Sprintf("enabled=true policy=allowlist user_auth=true password_auth=true allowed_user_ids=[%d] upstream_host_mode=upstream access_log_mode=off node_ids=[1]", u.ID),
 		"password.create": "enabled=true expires_at=none",
 		"password.update": "enabled=true expires_at=2099-03-04T04:30:00Z",
 	}

@@ -124,10 +124,10 @@ func startServer(t *testing.T, binary string, shared bool, extraConfig ...string
 		}
 	}
 	controlURL = fmt.Sprintf("http://localhost:%d", controlPort)
-	config := fmt.Sprintf("[control]\nlisten = \"127.0.0.1:%d\"\npublic_url = %q\n[data]\nlisten = \"127.0.0.1:%d\"\n", controlPort, controlURL, dataPort)
+	config := fmt.Sprintf("[control]\nlisten = \"127.0.0.1:%d\"\npublic_url = %q\nself_token = \"integration-self\"\n[gateway]\nlisten = \"127.0.0.1:%d\"\ncontrol_url = \"http://127.0.0.1:%d\"\ncontrol_token = \"integration-self\"\n", controlPort, controlURL, dataPort, controlPort)
 	config += strings.Join(extraConfig, "\n")
 	dir := t.TempDir()
-	cfg := filepath.Join(dir, "gateway.toml")
+	cfg := filepath.Join(dir, "homeguard.toml")
 	if err := os.WriteFile(cfg, []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -154,6 +154,7 @@ func startServer(t *testing.T, binary string, shared bool, extraConfig ...string
 		if err == nil {
 			res.Body.Close()
 			if res.StatusCode == 200 {
+				waitNodeStatus(t, client, fmt.Sprintf("http://unassigned.test:%d/", dataPort), 404)
 				return controlURL, dataPort
 			}
 		}

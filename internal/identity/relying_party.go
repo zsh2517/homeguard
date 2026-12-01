@@ -28,6 +28,10 @@ func cookie(w http.ResponseWriter, name, value, path string, age int) {
 	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: path, MaxAge: age, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 }
 func unavailable(w http.ResponseWriter, site store.Site, err error) {
+	if errors.Is(err, errRouteRemoved) {
+		visitor.Error(w, store.Site{}, http.StatusNotFound, "站点不存在", "这个域名没有对应的已启用站点，请确认访问地址。")
+		return
+	}
 	log.Printf("gateway identity unavailable: %v", err)
 	visitor.Error(w, site, http.StatusServiceUnavailable, "登录服务暂时不可用", "请稍后重试。")
 }
@@ -58,6 +62,14 @@ func (s *Service) Admit(w http.ResponseWriter, r *http.Request, site store.Site)
 		s.siteLogin(w, r, site)
 		return nil
 	}
+	return admitRequest(w, r, site, func(raw string) (bool, store.SitePrincipal, error) {
+		return s.db.SiteSessionIdentity(r.Context(), site.ID, digest(raw), site.IdentityHeaders)
+	}, s.recordAccess)
+}
+
+// Both local and remote gateways evaluate the same site policy once the form
+// and OIDC endpoints have been handled. Only credential lookup and audit delivery differ.
+func admitRequest(w http.ResponseWriter, r *http.Request, site store.Site, check func(string) (bool, store.SitePrincipal, error), record func(*http.Request, store.Site, audit.Event)) *store.SitePrincipal {
 	public := site.Policy == "public"
 	c, err := r.Cookie(sessionCookie)
 	hasSiteCookie := err == nil && len(c.Value) == 43
@@ -65,7 +77,7 @@ func (s *Service) Admit(w http.ResponseWriter, r *http.Request, site store.Site)
 		principal := store.SitePrincipal{Method: "anonymous"}
 		event := audit.Event{Result: "success", Method: "public"}
 		if hasSiteCookie && site.IdentityHeaders != nil && site.IdentityHeaders.Enabled {
-			allowed, verified, err := s.db.SiteSessionIdentity(r.Context(), site.ID, digest(c.Value), site.IdentityHeaders)
+			allowed, verified, err := check(c.Value)
 			switch {
 			case err == nil && allowed:
 				principal = verified
@@ -75,23 +87,23 @@ func (s *Service) Admit(w http.ResponseWriter, r *http.Request, site store.Site)
 				return nil
 			}
 		}
-		s.recordAccess(r, site, event)
+		record(r, site, event)
 		return &principal
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	missing := audit.Event{Result: "failure", Reason: "authentication_required"}
 	if hasSiteCookie {
-		allowed, principal, err := s.db.SiteSessionIdentity(r.Context(), site.ID, digest(c.Value), site.IdentityHeaders)
+		allowed, principal, err := check(c.Value)
 		event := audit.Event{Result: "failure", Method: principal.Method, Username: principal.Username}
 		if err == nil {
 			if allowed {
 				event.Result = "success"
-				s.recordAccess(r, site, event)
+				record(r, site, event)
 				return &principal
 			}
 			event.Reason = "access_denied"
 			admissionFailure(w, r, site, loginState{outcome: "denied"})
-			s.recordAccess(r, site, event)
+			record(r, site, event)
 			return nil
 		}
 		if errors.Is(err, store.ErrSitePasswordDisabled) || errors.Is(err, store.ErrSitePasswordExpired) {
@@ -101,7 +113,7 @@ func (s *Service) Admit(w http.ResponseWriter, r *http.Request, site store.Site)
 				reason = "password_expired"
 			}
 			event.Reason = reason
-			s.recordAccess(r, site, event)
+			record(r, site, event)
 			admissionFailure(w, r, site, loginState{notice: reason})
 			return nil
 		}
@@ -116,7 +128,7 @@ func (s *Service) Admit(w http.ResponseWriter, r *http.Request, site store.Site)
 		}
 		cookie(w, sessionCookie, "", "/", -1)
 	}
-	s.recordAccess(r, site, missing)
+	record(r, site, missing)
 	// A redirected browser request can only safely resume a GET. Never replay a body.
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		visitor.Error(w, site, http.StatusUnauthorized, "需要登录", "请在浏览器中登录此站点后重新发送请求。")

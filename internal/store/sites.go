@@ -30,6 +30,7 @@ type Site struct {
 	Enabled                bool             `json:"enabled"`
 	InsecureSkipVerify     bool             `json:"insecure_skip_verify"`
 	AllowedUserIDs         []int64          `json:"allowed_user_ids"`
+	NodeIDs                []int64          `json:"node_ids"`
 	AllowedUsernames       []string         `json:"allowed_usernames"`
 	ActivePasswordCount    int              `json:"active_password_count"`
 	IdentityHeaders        *IdentityHeaders `json:"identity_headers,omitempty"`
@@ -200,13 +201,13 @@ const siteColumns = "s.id,s.name,s.domain,s.public_url," + siteSettings
 
 func scanSite(row interface{ Scan(...any) error }, withAliases, withSummary bool) (Site, error) {
 	var v Site
-	var aliases, ids, usernames, identityHeaders []byte
+	var aliases, ids, usernames, identityHeaders, nodeIDs []byte
 	dest := []any{&v.ID, &v.Name, &v.Domain, &v.PublicURL, &v.UpstreamURL, &v.Policy, &v.Enabled, &v.InsecureSkipVerify, &v.UpstreamHostMode, &v.UpstreamHost, &v.UserAuth, &v.PasswordAuth, &v.AccessLogMode, &identityHeaders, &v.identityKeyCipher, &v.ShowSiteNameOnError}
 	if withAliases {
 		dest = append(dest, &aliases)
 	}
 	if withSummary {
-		dest = append(dest, &ids, &usernames, &v.ActivePasswordCount)
+		dest = append(dest, &ids, &usernames, &v.ActivePasswordCount, &nodeIDs)
 	}
 	if err := row.Scan(dest...); err != nil {
 		return Site{}, err
@@ -221,6 +222,9 @@ func scanSite(row interface{ Scan(...any) error }, withAliases, withSummary bool
 		}
 	}
 	if withSummary {
+		if err := json.Unmarshal(nodeIDs, &v.NodeIDs); err != nil {
+			return Site{}, err
+		}
 		if err := json.Unmarshal(ids, &v.AllowedUserIDs); err != nil {
 			return Site{}, err
 		}
@@ -233,7 +237,7 @@ func scanSite(row interface{ Scan(...any) error }, withAliases, withSummary bool
 
 func (s *Store) Sites(ctx context.Context) ([]Site, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+siteColumns+`,
-		COALESCE(o.aliases,'[]'::json), COALESCE(g.ids,'[]'::json), COALESCE(g.names,'[]'::json), COALESCE(p.active,0)
+		COALESCE(o.aliases,'[]'::json), COALESCE(g.ids,'[]'::json), COALESCE(g.names,'[]'::json), COALESCE(p.active,0), `+siteNodeIDs+`
 		FROM sites s
 		LEFT JOIN (SELECT site_id,json_agg(origin ORDER BY position) AS aliases
 			FROM site_origins WHERE deleted_at IS NULL AND position>0 GROUP BY site_id) o ON o.site_id=s.id
@@ -346,6 +350,18 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 	if err = tx.QueryRowContext(ctx, query+" RETURNING id,identity_headers,identity_key_cipher", args...).Scan(&v.ID, &storedHeaders, &v.identityKeyCipher); err != nil {
 		return Site{}, err
 	}
+	if v.NodeIDs != nil {
+		if err = setSiteNodes(ctx, tx, v.ID, v.NodeIDs); err != nil {
+			return Site{}, err
+		}
+	}
+	var nodeIDs []byte
+	if err = tx.QueryRowContext(ctx, "SELECT "+siteNodeIDs+" FROM sites s WHERE s.id=$1", v.ID).Scan(&nodeIDs); err != nil {
+		return Site{}, err
+	}
+	if err = json.Unmarshal(nodeIDs, &v.NodeIDs); err != nil {
+		return Site{}, err
+	}
 	identityConfigured := v.IdentityHeaders != nil || v.IdentityHeaderKey != "" || v.ClearIdentityHeaderKey
 	keyChanged := v.IdentityHeaderKey != "" || v.ClearIdentityHeaderKey
 	if err = v.saveIdentityHeaders(ctx, tx, storedHeaders); err != nil {
@@ -393,6 +409,7 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 		summary += fmt.Sprintf(" identity_headers=%t identity_key_set=%t identity_key_changed=%t",
 			v.IdentityHeaders.Enabled, v.IdentityHeaders.HasKey, keyChanged)
 	}
+	summary += fmt.Sprintf(" node_ids=%v", v.NodeIDs)
 	audit.ManagementSettings(ctx, summary)
 	return v, audit.CommitManagement(ctx, tx, v.ID, v.ID, v.Name)
 }
@@ -408,6 +425,7 @@ func (s *Store) DeleteSite(ctx context.Context, id int64) error {
 		return err
 	}
 	for _, query := range []string{
+		"UPDATE site_gateway_nodes SET deleted_at=now() WHERE site_id=$1 AND deleted_at IS NULL",
 		"UPDATE site_origins SET deleted_at=now() WHERE site_id=$1 AND deleted_at IS NULL",
 		"UPDATE site_grants SET deleted_at=now() WHERE site_id=$1 AND deleted_at IS NULL",
 		"UPDATE site_passwords SET deleted_at=now(),enabled=false WHERE site_id=$1 AND deleted_at IS NULL",

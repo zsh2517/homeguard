@@ -1,0 +1,9 @@
+{% extends "/base.html" %}
+{% block content %}
+<h1 class="mb-5">删除网关节点</h1>
+<form class="editor" method="post" action="/nodes/{{ node.ID }}/delete">
+  {% include "/csrf.html" %}
+  <p>删除「{{ node.Name }}」并撤销其 Token 和全部站点分配？</p>
+  <div class="actions"><a class="button" href="/nodes">取消</a><button class="button text-red-800">确认删除</button></div>
+</form>
+{% endblock %}

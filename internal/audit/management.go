@@ -108,7 +108,7 @@ func (w *managementResponse) WriteHeader(status int) {
 	}
 	w.sent = true
 	e := w.event
-	if (e.operation == "password.reveal" || e.operation == "audit.reveal" || e.operation == "site.identity_key.reveal") && w.request.PostForm.Get("credential_action") == "copy" {
+	if (e.operation == "password.reveal" || e.operation == "audit.reveal" || e.operation == "site.identity_key.reveal" || e.operation == "node.reveal") && w.request.PostForm.Get("credential_action") == "copy" {
 		e.operation = strings.TrimSuffix(e.operation, "reveal") + "copy"
 	}
 	if !e.recorded && w.db != nil {
@@ -150,7 +150,7 @@ func Manage(db *sql.DB, source, operation string, next http.HandlerFunc) http.Ha
 		id := objectID(r.PathValue("id"))
 		e := &managementEvent{operation: operation, source: source, remote: clientip.FromRequest(r)}
 		switch {
-		case strings.HasPrefix(operation, "user."):
+		case strings.HasPrefix(operation, "user.") || strings.HasPrefix(operation, "node."):
 			e.targetID = id
 		case strings.HasPrefix(operation, "site."):
 			e.siteID, e.targetID = id, id

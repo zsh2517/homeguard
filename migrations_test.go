@@ -21,6 +21,7 @@ func TestMigrationArgs(t *testing.T) {
 }
 
 func TestServeAndMigrationRequireSeparateSettings(t *testing.T) {
+	t.Setenv("HOMEGUARD_SELF_TOKEN", "test-self")
 	t.Setenv("DATABASE_URL", "")
 	t.Setenv("MIGRATION_DATABASE_URL", "deliberately invalid")
 	if err := run(nil); err == nil || err.Error() != "DATABASE_URL is required" {
