@@ -32,6 +32,7 @@ func New(s *store.Store, controlDomain string) (http.Handler, error) {
 	c := console{s, renderer, controlDomain}
 	mux := http.NewServeMux()
 	c.registerAudit(mux)
+	mux.HandleFunc("GET /audit/cleanup", c.authorized(true, c.auditCleanup))
 	mux.HandleFunc("GET /assets/console.css", renderer.Styles)
 	mux.HandleFunc("GET /assets/site-editor.js", renderer.SiteScript)
 	mux.HandleFunc("GET /login", c.login)

@@ -1,0 +1,56 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading"><h1>手动清理指引</h1><a class="button" href="/audit">返回审计</a></div>
+<p class="mb-5 text-slate-600">选择保留时长和记录范围，生成供数据库管理员手动执行的 PostgreSQL 语句。</p>
+<form method="get" action="/audit/cleanup" class="card grid gap-4 p-5 sm:grid-cols-3">
+  <input type="hidden" name="generate" value="1">
+  <label>保留时长<select name="retention">
+    {% for value in ["7","30","90","180","365"] %}<option value="{{ value }}" {% if form.Retention == value %}selected{% endif %}>最近 {{ value }} 天</option>{% endfor %}
+    <option value="custom" {% if form.Retention == "custom" %}selected{% endif %}>自定义天数</option>
+  </select></label>
+  <label>自定义天数<input type="number" name="days" min="1" step="1" value="{{ form.Days }}"><span class="help">保留时长选「自定义天数」时填写，至少 1 天。</span></label>
+  <label>记录范围<select name="scope">
+    <option value="all" {% if form.Scope == "all" %}selected{% endif %}>全部记录</option>
+    <option value="access" {% if form.Scope == "access" %}selected{% endif %}>仅站点访问</option>
+    <option value="access_path" {% if form.Scope == "access_path" %}selected{% endif %}>仅带请求路径的站点访问</option>
+    <option value="login" {% if form.Scope == "login" %}selected{% endif %}>全部登录事件</option>
+    <option value="account_login" {% if form.Scope == "account_login" %}selected{% endif %}>账户登录</option>
+    <option value="oidc_login" {% if form.Scope == "oidc_login" %}selected{% endif %}>OIDC 登录</option>
+    <option value="site_password" {% if form.Scope == "site_password" %}selected{% endif %}>独立密码登录</option>
+  </select></label>
+  <label>事件结果<select name="result">
+    <option value="any" {% if form.Result == "any" %}selected{% endif %}>全部结果</option>
+    <option value="success" {% if form.Result == "success" %}selected{% endif %}>成功</option>
+    <option value="failure" {% if form.Result == "failure" %}selected{% endif %}>失败</option>
+  </select></label>
+  <label>站点范围<select name="site_mode">
+    <option value="all" {% if form.SiteMode == "all" %}selected{% endif %}>全部站点及无站点记录</option>
+    <option value="id" {% if form.SiteMode == "id" %}selected{% endif %}>单个站点 ID（含历史入口）</option>
+    <option value="domain" {% if form.SiteMode == "domain" %}selected{% endif %}>单个历史入口域名</option>
+  </select></label>
+  <label>站点 ID<input type="number" min="1" name="site_id" value="{{ form.SiteID }}"><span class="help">站点编辑地址中的数字 ID 可覆盖此站点全部入口。无站点 ID 的事件不参与匹配。</span></label>
+  <label>历史入口域名<input name="domain" placeholder="nas.home.arpa" value="{{ form.Domain }}"><span class="help">按审计记录当时的主机名精确匹配，包含已移除的入口。</span></label>
+  <div class="flex items-center"><button class="primary">生成 SQL</button></div>
+</form>
+
+<section class="card mt-5 grid gap-3 p-5">
+  <h2 class="text-xl font-semibold">连接开发数据库</h2>
+  <p>在仓库根目录使用已有的 ainode1 开发隧道，默认监听 <code>127.0.0.1:15447</code>。如需重开，按 README 配置 SSH 后运行 <code>.\scripts\dev-db.ps1</code> 并保持窗口运行。</p>
+  <p>开发数据库为 <code>homelab_gateway_dev</code>，审计表所有者为迁移角色 <code>gateway_migrator</code>。在另一 PowerShell 窗口使用下列命令启动 <code>psql</code>。子进程从本机迁移配置读取凭据，运行角色 <code>gateway_runtime</code> 仅用于网关服务。</p>
+  <textarea aria-label="连接开发数据库的 PowerShell 命令" readonly rows="7" class="font-mono text-sm" spellcheck="false">pwsh -NoProfile -Command {
+    $db = [uri]((Get-Content -LiteralPath .local/migration-database-url -Raw).Trim())
+    $env:PGPASSWORD = [uri]::UnescapeDataString($db.UserInfo.Split(':', 2)[1])
+    psql -X -h $db.Host -p $db.Port -U gateway_migrator -d homelab_gateway_dev
+}</textarea>
+</section>
+
+{% if preview %}
+<section class="card mt-5 grid gap-4 p-5">
+  <h2 class="text-xl font-semibold">预览与删除</h2>
+  <p>在同一 <code>psql</code> 会话中依次操作。可重复读事务会固定预览与删除使用的快照及截止时间。</p>
+  <label>1. 开始事务并预览命中数量<textarea class="font-mono text-sm" spellcheck="false" readonly rows="9">{{ preview }}</textarea></label>
+  <label>2. 核对数量后执行物理删除<textarea class="font-mono text-sm" spellcheck="false" readonly rows="6">{{ deletion }}</textarea></label>
+  <p>核对返回的 <code>DELETE n</code>。试运行或数量不符时执行 <code>ROLLBACK;</code>。确认永久清理时执行 <code>COMMIT;</code>。</p>
+</section>
+{% endif %}
+{% endblock %}
