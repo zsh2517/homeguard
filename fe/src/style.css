@@ -1,0 +1,76 @@
+:root {
+  font-family: Inter, "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: #142d39;
+  background: #f3f6f7;
+  font-synthesis: none;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input, select { font: inherit; }
+button {
+  background: white; border: 1px solid #c8d2d6; border-radius: .4rem;
+  color: inherit; padding: .48rem .78rem; cursor: pointer;
+}
+button:hover { border-color: #27816f; }
+button:disabled { cursor: wait; opacity: .65; }
+button.primary { background: #126a58; border-color: #126a58; color: white; font-weight: 600; }
+button.danger { background: #9e352b; border-color: #9e352b; color: white; }
+:focus-visible { outline: 3px solid #40a794; outline-offset: 2px; }
+.brand, .account, .actions, .row-actions, .heading, .bar { display: flex; align-items: center; gap: .7rem; }
+.brand { font-weight: 500; font-size: 1.2rem; letter-spacing: -.035em; white-space: nowrap; }
+.mark {
+  display: grid; place-content: center; background: #a6eed0; color: #0c493c;
+  border-radius: .45rem; width: 2.15rem; height: 2.15rem; font-size: 1.9rem; line-height: 1;
+}
+header { background: #132d38; color: #fff; }
+.bar, .workspace { max-width: 76rem; padding-inline: clamp(1rem, 4vw, 3rem); margin: auto; }
+.bar { justify-content: space-between; min-height: 4.5rem; }
+.account { min-width: 0; }
+.account span { max-width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account button { background: transparent; color: #f0f6f7; border-color: #68818a; }
+.workspace { padding-bottom: 4rem; }
+nav { display: flex; border-bottom: 1px solid #ccd7db; gap: 1rem; padding-top: 1rem; }
+nav button { padding: .85rem .2rem; border: 0; border-radius: 0; border-bottom: 3px solid transparent; background: none; }
+nav button[aria-current] { color: #126a58; border-bottom-color: #126a58; font-weight: 650; }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(1.65rem, 3vw, 2.15rem); letter-spacing: -.04em; }
+h2 { font-size: 1.25rem; }
+.heading { justify-content: space-between; margin: 2.25rem 0 1.25rem; }
+.list, .profile, .editor, .empty, .confirm, .login-form {
+  border: 1px solid #d2dcdf; background: #fff; border-radius: .65rem;
+}
+.list { overflow-x: auto; }
+table { width: 100%; text-align: left; border-collapse: collapse; font-size: .94rem; }
+th, td { padding: .85rem 1rem; border-bottom: 1px solid #e3e9eb; }
+th { background: #e9eff0; font-size: .85rem; color: #425964; white-space: nowrap; }
+tr:last-child td { border: 0; }
+td { overflow-wrap: anywhere; }
+small { display: block; color: #4f646e; margin-top: .25rem; }
+.row-actions button { white-space: nowrap; }
+.status { display: inline-flex; align-items: center; gap: .4rem; white-space: nowrap; }
+.status::before { content: ''; background: #839198; width: .5rem; height: .5rem; border-radius: 50%; }
+.status.enabled::before { background: #168367; }
+.empty { padding: 3rem; text-align: center; color: #52646d; }
+.profile { display: grid; grid-template-columns: auto 1fr; max-width: 36rem; gap: 1rem 2.5rem; padding: 1.5rem; }
+dt { color: #536974; } dd { margin: 0; overflow-wrap: anywhere; }
+.editor, .login-form { display: grid; gap: 1.1rem; padding: clamp(1rem, 3vw, 2rem); }
+.editor { max-width: 40rem; }
+label { display: grid; gap: .45rem; font-size: .94rem; font-weight: 550; }
+input:not([type=checkbox]), select { width: 100%; color: inherit; background: #fff; border: 1px solid #adbdc4; padding: .62rem .7rem; border-radius: .35rem; }
+input[type=checkbox] { accent-color: #126a58; width: 1rem; height: 1rem; }
+.toggle { display: flex; align-items: center; gap: .45rem; }
+fieldset { border: 1px solid #ccd7db; border-radius: .35rem; padding: .8rem; display: grid; gap: .4rem; }
+.actions { justify-content: flex-end; }
+.error { color: #893b31; background: #fff1ed; padding: .85rem; border-radius: .4rem; margin-bottom: 1rem; overflow-wrap: anywhere; }
+.error button { margin-left: .75rem; }
+.confirm { padding: 1rem; margin-bottom: 1rem; }
+.login { width: min(26rem, calc(100% - 2rem)); margin: clamp(3rem, 12vh, 8rem) auto; }
+.login > .brand { margin-bottom: 1.35rem; }
+.login-form { box-shadow: 0 12px 45px #132d380a; }
+.login-form h1 { margin-bottom: .3rem; }
+@media (max-width: 38rem) {
+  .bar { flex-wrap: wrap; padding-block: .8rem; }
+  .account span { display: none; }
+  th, td { padding: .65rem .5rem; }
+  .row-actions { flex-wrap: wrap; }
+}
