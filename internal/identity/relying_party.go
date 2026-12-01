@@ -8,9 +8,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"net/url"
 	"strconv"
-	"strings"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -45,6 +43,10 @@ func (s *Service) Allow(w http.ResponseWriter, r *http.Request, site store.Site)
 		http.NotFound(w, r)
 		return false
 	}
+	if r.URL.Path == visitor.ScriptPath {
+		visitor.Script(w, r)
+		return false
+	}
 	if r.URL.Path == CallbackPath {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -69,20 +71,20 @@ func (s *Service) Allow(w http.ResponseWriter, r *http.Request, site store.Site)
 				event.Result = "success"
 			} else {
 				event.Reason = "access_denied"
-				siteError(w, site, r.URL.RequestURI(), 403, "没有站点访问权限", "当前凭据没有访问此站点的权限，请联系站点管理员。")
+				admissionFailure(w, r, site, loginState{outcome: "denied"})
 			}
 			s.recordAccess(r, site, event)
 			return allowed
 		}
 		if errors.Is(err, store.ErrSitePasswordDisabled) || errors.Is(err, store.ErrSitePasswordExpired) {
 			cookie(w, sessionCookie, "", "/", -1)
-			reason, title := "password_disabled", "独立密码已停用"
+			reason := "password_disabled"
 			if errors.Is(err, store.ErrSitePasswordExpired) {
-				reason, title = "password_expired", "独立密码已过期"
+				reason = "password_expired"
 			}
 			event.Reason = reason
 			s.recordAccess(r, site, event)
-			siteError(w, site, r.URL.RequestURI(), 403, title, "请重新登录，或联系站点管理员。")
+			admissionFailure(w, r, site, loginState{notice: reason})
 			return false
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -103,49 +105,80 @@ func (s *Service) Allow(w http.ResponseWriter, r *http.Request, site store.Site)
 		return false
 	}
 	path := returnPath(r.URL.RequestURI())
-	if site.PasswordAuth {
+	if site.PasswordAuth || site.UserAuth {
 		http.Redirect(w, r, site.PublicURL+loginURL(loginPath, path), http.StatusSeeOther)
-	} else if site.UserAuth {
-		s.begin(w, r, site, path)
 	} else {
 		visitor.Error(w, 403, "站点无法登录", "此站点没有已启用的登录方式。")
 	}
 	return false
 }
 
-func (s *Service) begin(w http.ResponseWriter, r *http.Request, site store.Site, path string) {
-	origin, _ := url.Parse(site.PublicURL)
-	if !strings.EqualFold(origin.Host, r.Host) {
-		http.Redirect(w, r, site.PublicURL+path, http.StatusSeeOther)
+func admissionFailure(w http.ResponseWriter, r *http.Request, site store.Site, state loginState) {
+	path := returnPath(r.URL.RequestURI())
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		http.Redirect(w, r, site.PublicURL+state.location(loginPath, path), http.StatusSeeOther)
 		return
 	}
+	status, message := state.feedback()
+	siteError(w, site, path, status, "无法访问站点", message)
+}
+
+func (s *Service) begin(w http.ResponseWriter, r *http.Request, site store.Site, path string, silent bool, notice string) {
 	state, nonce, browser := randomValue(), randomValue(), randomValue()
 	verifier := oauth2.GenerateVerifier()
 	// Expiry indexes keep cleanup independent of active sessions.
 	_, err := s.db.DB.ExecContext(r.Context(), `WITH old_requests AS (DELETE FROM oidc_requests WHERE expires_at <= now()),
-        old_grants AS (DELETE FROM oidc_grants WHERE expires_at <= now()), old_sessions AS (DELETE FROM site_sessions WHERE expires_at<=now())
-        INSERT INTO oidc_requests(state_hash,browser_hash,site_id,nonce,verifier,return_path)
-        VALUES($1,$2,$3,$4,$5,$6)`, digest(state), digest(browser), site.ID, nonce, verifier, path)
+        old_grants AS (DELETE FROM oidc_grants WHERE expires_at <= now()), old_sessions AS (`+store.PruneSiteSessionsSQL+`)
+        INSERT INTO oidc_requests(state_hash,browser_hash,site_id,nonce,verifier,return_path,silent,login_notice)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, digest(state), flowBinding(site, browser), site.ID, nonce, verifier, path, silent, passwordNotice(notice))
 	if err != nil {
 		unavailable(w, err)
 		return
 	}
 	cookie(w, "hg_flow_"+state, browser, CallbackPath, 300)
 	cfg := s.oauth(site)
-	http.Redirect(w, r, cfg.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), http.StatusSeeOther)
+	options := []oauth2.AuthCodeOption{oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)}
+	if silent {
+		options = append(options, oauth2.SetAuthURLParam("prompt", "none"))
+	}
+	http.Redirect(w, r, cfg.AuthCodeURL(state, options...), http.StatusSeeOther)
+}
+
+func flowBinding(site store.Site, browser string) string {
+	return digest(site.PublicURL + "\x00" + browser)
 }
 
 func (s *Service) callback(w http.ResponseWriter, r *http.Request, site store.Site) {
 	path := "/"
+	var silent bool
+	var notice string
 	event := audit.Event{Kind: "oidc_login", Result: "failure", Method: "account"}
+	// Only after consuming a browser- and site-bound state may the stored return
+	// path and its previous password error be used to resume the interstitial.
+	resume := func(outcome string) {
+		state := loginState{checked: true, notice: notice, outcome: outcome}
+		http.Redirect(w, r, site.PublicURL+state.location(loginPath, path), http.StatusSeeOther)
+	}
 	reject := func(status int, reason, message string) {
 		event.Reason = reason
 		s.record(r, site, event)
+		if silent {
+			if reason == "account_session_expired" || reason == "method_disabled" {
+				resume("")
+			} else {
+				resume("unavailable")
+			}
+			return
+		}
 		siteError(w, site, path, status, "无法登录站点", message)
 	}
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
 		reject(405, "invalid_method", "请从站点访问地址重新发起登录。")
+		return
+	}
+	if !siteOriginMatches(r, site) {
+		reject(400, "invalid_origin", "登录地址无效，请从站点访问地址重新登录。")
 		return
 	}
 	q := r.URL.Query()
@@ -163,7 +196,7 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request, site store.Si
 	var nonce, verifier string
 	err = s.db.DB.QueryRowContext(r.Context(), `DELETE FROM oidc_requests
         WHERE state_hash=$1 AND browser_hash=$2 AND site_id=$3 AND expires_at>now()
-        RETURNING nonce,verifier,return_path`, digest(state), digest(browser.Value), site.ID).Scan(&nonce, &verifier, &path)
+        RETURNING nonce,verifier,return_path,silent,login_notice`, digest(state), flowBinding(site, browser.Value), site.ID).Scan(&nonce, &verifier, &path, &silent, &notice)
 	cookie(w, flow, "", CallbackPath, -1)
 	if errors.Is(err, sql.ErrNoRows) {
 		reject(400, "invalid_state", "登录请求已过期，请重新打开站点。")
@@ -171,6 +204,16 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request, site store.Si
 	}
 	if err != nil {
 		unavailable(w, err)
+		return
+	}
+	if silent && q.Get("error") == "login_required" {
+		resume("")
+		return
+	}
+	if q.Get("error") == "access_denied" {
+		event.Reason = "access_denied"
+		s.record(r, site, event)
+		resume("denied")
 		return
 	}
 	if q.Get("error") != "" || q.Get("code") == "" {
@@ -232,7 +275,7 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request, site store.Si
 	if !allowed {
 		event.Reason = "access_denied"
 		s.record(r, site, event)
-		siteError(w, site, path, 403, "没有站点访问权限", "当前账户没有访问此站点的权限，请联系站点管理员。")
+		resume("denied")
 		return
 	}
 	event.Result = "success"

@@ -3,12 +3,15 @@ package identity
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"mime"
 	"net/http"
 	"net/url"
+	"path"
+	"strconv"
 	"strings"
 
 	"homelab-gateway/internal/audit"
@@ -23,18 +26,85 @@ const siteCSRF = "hg_site_csrf"
 func returnPath(raw string) string {
 	u, err := url.ParseRequestURI(raw)
 	if err != nil || !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") || u.IsAbs() ||
-		strings.Contains(u.Path, "\\") || strings.ContainsAny(u.Path, "\r\n") || strings.HasPrefix(u.Path, "/_gateway/") {
+		strings.Contains(u.Path, "\\") || strings.ContainsAny(u.Path, "\r\n") {
+		return "/"
+	}
+	switch path.Clean(u.Path) {
+	case loginPath, accountPath, CallbackPath, visitor.ScriptPath:
 		return "/"
 	}
 	return u.RequestURI()
 }
 
 func loginURL(path, dest string) string {
-	return path + "?" + url.Values{"return": {returnPath(dest)}}.Encode()
+	return loginState{}.location(path, dest)
+}
+
+func siteOriginMatches(r *http.Request, site store.Site) bool {
+	return matchesHTTPOrigin(site.PublicURL, "http://"+strings.ToLower(r.Host))
+}
+
+type loginState struct {
+	notice  string
+	outcome string
+	checked bool
+}
+
+// Only fixed hints may travel through the browser. None influence authorization.
+func passwordNotice(value string) string {
+	switch value {
+	case "password_expired", "password_disabled", "invalid_password":
+		return value
+	}
+	return ""
+}
+
+func (state loginState) location(route, dest string) string {
+	query := url.Values{"return": {returnPath(dest)}}
+	if note := passwordNotice(state.notice); note != "" {
+		query.Set("notice", note)
+	}
+	if state.checked {
+		query.Set("checked", "1")
+	}
+	if state.outcome == "denied" || state.outcome == "unavailable" {
+		query.Set("outcome", state.outcome)
+	}
+	return route + "?" + query.Encode()
+}
+
+func (state loginState) feedback() (int, string) {
+	status := http.StatusOK
+	var messages []string
+	switch state.notice {
+	case "password_disabled":
+		status = http.StatusForbidden
+		messages = append(messages, "这个独立密码已停用，请使用其他凭据或联系管理员。")
+	case "password_expired":
+		status = http.StatusForbidden
+		messages = append(messages, "这个独立密码已过期，请使用其他凭据或联系管理员。")
+	case "invalid_password":
+		status = http.StatusUnauthorized
+		messages = append(messages, "独立密码错误，请重新输入。")
+	}
+	switch state.outcome {
+	case "denied":
+		status = http.StatusForbidden
+		messages = append(messages, "当前账户没有访问此站点的权限。")
+	case "unavailable":
+		if status == http.StatusOK {
+			status = http.StatusServiceUnavailable
+		}
+		messages = append(messages, "暂时无法确认账户状态，可手动重试。")
+	}
+	return status, strings.Join(messages, " ")
 }
 
 func siteError(w http.ResponseWriter, site store.Site, path string, status int, title, message string) {
 	values := map[string]any{"title": title, "message": message}
+	if site.UserAuth {
+		values["account_url"] = loginURL(accountPath, path)
+	}
 	if site.PasswordAuth {
 		values["retry_url"] = loginURL(loginPath, path)
 		values["retry_label"] = "使用独立密码登录"
@@ -62,16 +132,23 @@ func siteBrowser(r *http.Request) string {
 	return c.Value
 }
 
-func (s *Service) loginForm(w http.ResponseWriter, r *http.Request, site store.Site, path string, status int, message string) {
-	browser := siteBrowser(r)
-	if browser == "" {
-		browser = randomValue()
+func (s *Service) loginForm(w http.ResponseWriter, r *http.Request, site store.Site, path string, state loginState) {
+	status, message := state.feedback()
+	data := map[string]any{"title": "登录 " + site.Name, "return_path": path, "password_form": site.PasswordAuth, "message": message, "checked": state.checked}
+	if site.PasswordAuth {
+		browser := siteBrowser(r)
+		if browser == "" {
+			browser = randomValue()
+		}
+		cookie(w, siteCSRF, browser, loginPath, 600)
+		data["csrf_token"] = s.formToken(browser, site, path)
 	}
-	cookie(w, siteCSRF, browser, loginPath, 600)
-	data := map[string]any{"title": "登录 " + site.Name, "return_path": path, "csrf_token": s.formToken(browser, site, path),
-		"password_form": site.PasswordAuth, "message": message}
 	if site.UserAuth {
-		data["account_url"] = loginURL(accountPath, path)
+		data["account_url"] = state.location(accountPath, path)
+		if !state.checked {
+			data["probe_url"] = s.issuer + "/oidc/account-status?" + url.Values{"site_id": {strconv.FormatInt(site.ID, 10)}}.Encode()
+			data["silent_url"] = state.location(accountPath, path) + "&prompt=none"
+		}
 	}
 	visitor.Page(w, status, data)
 }
@@ -80,20 +157,21 @@ func (s *Service) loginForm(w http.ResponseWriter, r *http.Request, site store.S
 func (s *Service) siteLogin(w http.ResponseWriter, r *http.Request, site store.Site) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	query := r.URL.Query()
+	path := returnPath(query.Get("return"))
 	if site.Policy == "public" {
-		http.Redirect(w, r, site.PublicURL+"/", http.StatusSeeOther)
+		http.Redirect(w, r, site.PublicURL+path, http.StatusSeeOther)
 		return
 	}
-	origin, _ := url.Parse(site.PublicURL)
-	if !strings.EqualFold(origin.Host, r.Host) {
-		if r.Method == http.MethodGet {
-			http.Redirect(w, r, site.PublicURL+loginURL(loginPath, r.URL.Query().Get("return")), http.StatusSeeOther)
+	state := loginState{notice: passwordNotice(query.Get("notice")), outcome: query.Get("outcome"), checked: query.Get("checked") == "1"}
+	if !siteOriginMatches(r, site) {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			http.Redirect(w, r, site.PublicURL+state.location(loginPath, path), http.StatusSeeOther)
 			return
 		}
 		visitor.Error(w, 403, "登录地址不正确", "请从站点的访问地址重新登录。")
 		return
 	}
-	path := returnPath(r.URL.Query().Get("return"))
 	if r.URL.Path == accountPath {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", "GET")
@@ -104,19 +182,33 @@ func (s *Service) siteLogin(w http.ResponseWriter, r *http.Request, site store.S
 			siteError(w, site, path, 403, "账户登录已关闭", "此站点尚未启用账户登录。")
 			return
 		}
-		s.begin(w, r, site, path)
+		s.begin(w, r, site, path, query.Get("prompt") == "none", state.notice)
 		return
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		if !site.PasswordAuth && site.UserAuth {
-			s.begin(w, r, site, path)
-			return
-		}
-		if !site.PasswordAuth {
+		if !site.PasswordAuth && !site.UserAuth {
 			visitor.Error(w, 403, "站点无法登录", "此站点没有已启用的登录方式。")
 			return
 		}
-		s.loginForm(w, r, site, path, http.StatusOK, "")
+		if c, err := r.Cookie(sessionCookie); err == nil && len(c.Value) == 43 {
+			ok, _, _, err := s.db.CheckSiteSession(r.Context(), site.ID, digest(c.Value))
+			switch {
+			case err == nil && ok:
+				http.Redirect(w, r, site.PublicURL+path, http.StatusSeeOther)
+				return
+			case errors.Is(err, store.ErrSitePasswordExpired):
+				state.notice = "password_expired"
+			case errors.Is(err, store.ErrSitePasswordDisabled):
+				state.notice = "password_disabled"
+			case err != nil && !errors.Is(err, sql.ErrNoRows):
+				unavailable(w, err)
+				return
+			}
+			if err != nil {
+				cookie(w, sessionCookie, "", "/", -1)
+			}
+		}
+		s.loginForm(w, r, site, path, state)
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -143,6 +235,7 @@ func (s *Service) siteLogin(w http.ResponseWriter, r *http.Request, site store.S
 		return
 	}
 	path = returnPath(r.PostForm.Get("return"))
+	state = loginState{checked: r.PostForm.Get("checked") == "1"}
 	browser := siteBrowser(r)
 	if browser == "" || !hmac.Equal([]byte(s.formToken(browser, site, path)), []byte(r.PostForm.Get("csrf_token"))) {
 		siteError(w, site, path, 403, "登录表单已失效", "请重新打开登录页后再试。")
@@ -163,15 +256,18 @@ func (s *Service) siteLogin(w http.ResponseWriter, r *http.Request, site store.S
 		event.Reason = "invalid_password"
 		event.Attempt = password
 		s.record(r, site, event)
-		s.loginForm(w, r, site, path, 401, "独立密码错误，请重新输入。")
+		state.notice = "invalid_password"
+		s.loginForm(w, r, site, path, state)
 	case errors.Is(err, store.ErrSitePasswordExpired):
 		event.Reason = "password_expired"
 		s.record(r, site, event)
-		s.loginForm(w, r, site, path, 403, "这个独立密码已过期，请使用其他密码或联系管理员。")
+		state.notice = "password_expired"
+		s.loginForm(w, r, site, path, state)
 	case errors.Is(err, store.ErrSitePasswordDisabled):
 		event.Reason = "password_disabled"
 		s.record(r, site, event)
-		s.loginForm(w, r, site, path, 403, "这个独立密码已停用，请使用其他密码或联系管理员。")
+		state.notice = "password_disabled"
+		s.loginForm(w, r, site, path, state)
 	case errors.Is(err, store.ErrPasswordAuthOff):
 		event.Reason = "method_disabled"
 		s.record(r, site, event)

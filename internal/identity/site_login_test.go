@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"homelab-gateway/internal/store"
+	"homelab-gateway/internal/visitor"
 )
 
 func TestLoginChoicesAndReturnTarget(t *testing.T) {
@@ -76,11 +77,90 @@ func TestPasswordFormBinding(t *testing.T) {
 	}
 }
 
+func TestAccountFlowRequiresRegisteredOrigin(t *testing.T) {
+	site := store.Site{PublicURL: "http://photos.home:80"}
+	for _, test := range []struct {
+		host  string
+		match bool
+	}{{"photos.home", true}, {"PHOTOS.HOME:80", true}, {"photos.home:8080", false}, {"other.home", false}} {
+		if siteOriginMatches(httptest.NewRequest(http.MethodGet, "http://"+test.host+CallbackPath, nil), site) != test.match {
+			t.Errorf("unexpected origin match for %s", test.host)
+		}
+	}
+	browser := randomValue()
+	alias := site
+	alias.PublicURL = "http://alias.home"
+	nonDefault := store.Site{PublicURL: "http://photos.home:8080"}
+	request := httptest.NewRequest(http.MethodGet, nonDefault.PublicURL+CallbackPath, nil)
+	request.Host = "photos.home:8080:80"
+	if siteOriginMatches(request, nonDefault) {
+		t.Fatal("accepted malformed host")
+	}
+	if flowBinding(site, browser) == flowBinding(alias, browser) || flowBinding(site, browser) == flowBinding(site, randomValue()) {
+		t.Fatal("flow is not bound to both browser and active site origin")
+	}
+}
+
 func TestUnsafeReturnPaths(t *testing.T) {
-	for _, bad := range []string{"https://other.home/", "//other.home", "/\\other.home", "/%2fother.home", "/_gateway/login", "/_gateway/oidc/callback?code=abc", "/%0d%0a"} {
+	for _, bad := range []string{"https://other.home/", "//other.home", "/\\other.home", "/%2fother.home", "/_gateway/login", "/_gateway/oidc/callback?code=abc", "/x/%2e%2e/_gateway/login/account", visitor.ScriptPath, "/%0d%0a"} {
 		if got := returnPath(bad); got != "/" {
 			t.Errorf("returnPath(%q) = %q", bad, got)
 		}
+	}
+	for _, path := range []string{"/_gateway/docs", "/_gateway/login/faq?q=%2F&x=y", "/gallery?album=a%2Fb&sort=desc"} {
+		if got := returnPath(path); got != path {
+			t.Errorf("returnPath(%q) = %q", path, got)
+		}
+	}
+}
+
+func TestPrivateSiteInterstitialMethodsAndProbe(t *testing.T) {
+	svc := &Service{issuer: "http://control.home:9000", formKey: []byte(randomValue())}
+	for _, tc := range []struct {
+		name                       string
+		account, password, checked bool
+	}{
+		{"accounts", true, false, false}, {"passwords", false, true, false}, {"both", true, true, false}, {"completed", true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			site := store.Site{ID: 42, Enabled: true, Name: "Docs", PublicURL: "http://docs.home", Policy: "allowlist", UserAuth: tc.account, PasswordAuth: tc.password}
+			dest := "/_gateway/user-content?q=x%2Fy&other=2"
+			state := loginState{checked: tc.checked}
+			page := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, site.PublicURL+state.location(loginPath, dest), nil)
+			if svc.Allow(page, req, site) || page.Code != 200 {
+				t.Fatalf("login status %d", page.Code)
+			}
+			body := page.Body.String()
+			for needle, want := range map[string]bool{
+				"使用账户登录": tc.account, "使用独立密码登录": tc.password, svc.issuer + "/oidc/account-status?site_id=42": tc.account && !tc.checked,
+				"prompt=none": tc.account && !tc.checked, `name="checked" value="1"`: tc.password && tc.checked,
+			} {
+				if strings.Contains(body, needle) != want {
+					t.Errorf("rendered %q = %v, want %v", needle, !want, want)
+				}
+			}
+			if !tc.password && len(page.Result().Cookies()) != 0 {
+				t.Fatal("account-only page issued a password form cookie")
+			}
+		})
+	}
+}
+
+func TestSilentReturnPreservesPasswordAndPermissionFeedback(t *testing.T) {
+	site := store.Site{ID: 7, Enabled: true, UserAuth: true, PasswordAuth: true, PublicURL: "http://photos.home", Policy: "authenticated"}
+	svc := &Service{issuer: "http://control.home", formKey: []byte(randomValue())}
+	path := "/photo?album=2&sort=asc"
+	state := loginState{notice: "password_expired", outcome: "denied", checked: true}
+	rec := httptest.NewRecorder()
+	svc.Allow(rec, httptest.NewRequest(http.MethodGet, site.PublicURL+state.location(loginPath, path), nil), site)
+	body := rec.Body.String()
+	if rec.Code != 403 || !strings.Contains(body, "密码已过期") || !strings.Contains(body, "没有访问此站点的权限") || strings.Contains(body, "data-probe=") || !strings.Contains(body, "使用账户登录") || !strings.Contains(body, "使用独立密码登录") {
+		t.Fatal("silent return did not preserve explanations and manual methods")
+	}
+	bad := loginState{notice: "untrusted", outcome: "<details>"}
+	if bad.location(loginPath, path) != loginURL(loginPath, path) {
+		t.Fatal("unknown hints forwarded")
 	}
 }
 
