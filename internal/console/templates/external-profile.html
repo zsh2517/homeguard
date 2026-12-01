@@ -1,0 +1,23 @@
+<section class="editor" id="external-login" aria-labelledby="external-login-title">
+  <h2 class="text-xl font-semibold" id="external-login-title">外部登录</h2>
+  {% if external_providers %}
+    {% if user_emails %}
+      <p class="help">登录时使用外部账户已验证的邮箱匹配此账户的任一邮箱。</p>
+    {% else %}
+      <p class="help">请先添加邮箱，再启用外部登录。</p>
+    {% endif %}
+    {% for provider in external_providers %}
+      <form class="flex items-center justify-between gap-3" method="post" action="/profile/external/{{ provider.ID }}">
+        {% include "/csrf.html" %}
+        <div><strong>{{ provider.Name }}</strong><span class="help">{% if provider.Enabled %}已启用{% else %}未启用{% endif %}</span></div>
+        {% if provider.Enabled %}
+          <button class="button" name="enabled" value="false" aria-label="停用 {{ provider.Name }}">停用</button>
+        {% elif user_emails %}
+          <button class="button" name="enabled" value="true" aria-label="启用 {{ provider.Name }}">启用</button>
+        {% endif %}
+      </form>
+    {% endfor %}
+  {% else %}
+    <p class="help">管理员尚未配置外部身份提供方。</p>
+  {% endif %}
+</section>

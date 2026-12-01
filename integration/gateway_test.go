@@ -114,7 +114,7 @@ func availablePort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
-func startServer(t *testing.T, binary string, shared bool) (controlURL string, dataPort int) {
+func startServer(t *testing.T, binary string, shared bool, extraConfig ...string) (controlURL string, dataPort int) {
 	t.Helper()
 	controlPort := availablePort(t)
 	dataPort = controlPort
@@ -125,6 +125,7 @@ func startServer(t *testing.T, binary string, shared bool) (controlURL string, d
 	}
 	controlURL = fmt.Sprintf("http://localhost:%d", controlPort)
 	config := fmt.Sprintf("[control]\nlisten = \"127.0.0.1:%d\"\npublic_url = %q\n[data]\nlisten = \"127.0.0.1:%d\"\n", controlPort, controlURL, dataPort)
+	config += strings.Join(extraConfig, "\n")
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "gateway.toml")
 	if err := os.WriteFile(cfg, []byte(config), 0600); err != nil {

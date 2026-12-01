@@ -1,0 +1,3 @@
+DROP TRIGGER user_email_withdraws_external_login ON user_emails;
+DROP FUNCTION disable_external_login_without_email();
+DROP TABLE external_login_requests, user_external_providers;

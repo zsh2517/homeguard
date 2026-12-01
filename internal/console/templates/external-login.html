@@ -1,0 +1,12 @@
+{% if external_providers %}
+<section class="editor" aria-labelledby="external-sign-in">
+  <h2 class="text-xl font-semibold" id="external-sign-in">外部账户登录</h2>
+  {% for provider in external_providers %}
+    <form method="post" action="/login/external/{{ provider.ID }}">
+      {% include "/csrf.html" %}
+      <input type="hidden" name="continue" value="{{ continue_path }}">
+      <button class="button">使用 {{ provider.Name }} 登录</button>
+    </form>
+  {% endfor %}
+</section>
+{% endif %}
