@@ -179,9 +179,39 @@ func assertLoginPage(t *testing.T, res response, control string) {
 
 func submitLogin(t *testing.T, client *http.Client, page response, control string, username, password string) response {
 	t.Helper()
+	page = visitAccount(t, client, page, false)
 	assertLoginPage(t, page, control)
 	form := url.Values{"username": {username}, "password": {password}, "continue": {page.url.Query().Get("continue")}}
 	return submitForm(t, client, page, control+"/login", form)
+}
+
+func assertSiteGate(t *testing.T, page response, origin string) {
+	t.Helper()
+	if page.url.Scheme+"://"+page.url.Host != origin || page.url.Path != "/_gateway/login" || !bytes.Contains(page.body, []byte("/_gateway/login/account")) {
+		t.Fatalf("expected account entry on the visited site, got %s%s", page.url.Host, page.url.Path)
+	}
+}
+
+// Follow the data-plane account action as a browser would after a positive
+// probe (silent) or an explicit click on the account sign-in link.
+func visitAccount(t *testing.T, client *http.Client, page response, silent bool) response {
+	t.Helper()
+	return visitAccountWithStatus(t, client, page, silent, 200)
+}
+
+func visitAccountWithStatus(t *testing.T, client *http.Client, page response, silent bool, want int) response {
+	t.Helper()
+	q := page.url.Query()
+	values := url.Values{"return": {q.Get("return")}}
+	if silent {
+		values.Set("prompt", "none")
+	}
+	if notice := q.Get("notice"); notice != "" {
+		values.Set("notice", notice)
+	}
+	origin := page.url.Scheme + "://" + page.url.Host
+	assertSiteGate(t, page, origin)
+	return request(t, client, "GET", origin+"/_gateway/login/account?"+values.Encode(), nil, want)
 }
 
 func submitForm(t *testing.T, client *http.Client, page response, action string, form url.Values) response {
@@ -277,6 +307,7 @@ func TestGateway(t *testing.T) {
 			target := siteURL + "/photos/2026?view=grid"
 			request(t, userAgent, "POST", target, struct{}{}, 401)
 			loginPage := request(t, userAgent, "GET", target, nil, 200)
+			assertSiteGate(t, loginPage, siteURL)
 			landing := submitLogin(t, userAgent, loginPage, control, user.Username, password)
 			var me account
 			current := request(t, userAgent, "GET", control+"/api/me", nil, 200)
@@ -293,7 +324,9 @@ func TestGateway(t *testing.T) {
 			}
 			checkLanding(landing)
 			aliasTarget := aliasURL + "/photos/alternate?view=grid"
-			aliasLanding := request(t, userAgent, "GET", aliasTarget, nil, 200)
+			aliasPage := request(t, userAgent, "GET", aliasTarget, nil, 200)
+			assertSiteGate(t, aliasPage, aliasURL)
+			aliasLanding := visitAccount(t, userAgent, aliasPage, true)
 			if aliasLanding.url.String() != aliasTarget || string(aliasLanding.body) != "GET /up/photos/alternate?view=grid" {
 				t.Fatal("OIDC did not return to the requested alias")
 			}
@@ -317,7 +350,7 @@ func TestGateway(t *testing.T) {
 			user.Enabled = false
 			request(t, adminAgent, "PUT", userEndpoint, user, 200)
 			request(t, userAgent, "GET", control+"/api/me", nil, 401)
-			assertLoginPage(t, request(t, userAgent, "GET", target, nil, 200), control)
+			assertSiteGate(t, request(t, userAgent, "GET", target, nil, 200), siteURL)
 			login(userAgent, user.Username, password, 401)
 			filtered := request(t, adminAgent, "GET", control+"/audit?"+url.Values{
 				"kind": {"account_login"}, "result": {"failure"}, "method": {"account"},
@@ -330,7 +363,7 @@ func TestGateway(t *testing.T) {
 			user.Enabled = true
 			request(t, adminAgent, "PUT", userEndpoint, user, 200)
 			login(userAgent, user.Username, password, 200)
-			checkLanding(request(t, userAgent, "GET", target, nil, 200))
+			checkLanding(visitAccount(t, userAgent, request(t, userAgent, "GET", target, nil, 200), true))
 			deleteURL := fmt.Sprintf("%s/users/%d/delete", control, user.ID)
 			request(t, userAgent, "DELETE", userEndpoint, nil, 403)
 			request(t, userAgent, "GET", deleteURL, nil, 403)
@@ -347,7 +380,7 @@ func TestGateway(t *testing.T) {
 			userDeleted = true
 			request(t, adminAgent, "DELETE", userEndpoint, nil, 404)
 			request(t, userAgent, "GET", control+"/api/me", nil, 401)
-			assertLoginPage(t, request(t, userAgent, "GET", target, nil, 200), control)
+			assertSiteGate(t, request(t, userAgent, "GET", target, nil, 200), siteURL)
 			request(t, adminAgent, "GET", deleteURL, nil, 404)
 			if page := request(t, adminAgent, "GET", control+"/users", nil, 200); bytes.Contains(page.body, []byte(user.Username)) {
 				t.Fatal("deleted user still listed")

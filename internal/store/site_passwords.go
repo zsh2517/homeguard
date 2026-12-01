@@ -198,7 +198,7 @@ func (s *Store) UpdateSitePassword(ctx context.Context, siteID, id int64, name s
 		// Tighten existing session lifetimes; extending or reactivating a
 		// credential never brings an expired session back to life.
 		_, err = tx.ExecContext(ctx, `UPDATE site_sessions SET expires_at=LEAST(expires_at,
-            CASE WHEN $3::boolean THEN $4::timestamptz ELSE now() END)
+            CASE WHEN $3::boolean THEN GREATEST($4::timestamptz,now()) ELSE now() END)
             WHERE site_id=$1 AND site_password_id=$2`, siteID, id, enabled, expiresAt)
 		if err != nil {
 			return err
@@ -261,7 +261,7 @@ func (s *Store) OpenPasswordSession(ctx context.Context, siteID int64, password,
 		return 0, ErrSitePasswordExpired
 	}
 	// This cleanup also runs on password-only deployments with no OIDC logins.
-	if _, err = tx.ExecContext(ctx, "DELETE FROM site_sessions WHERE expires_at<=now()"); err != nil {
+	if _, err = tx.ExecContext(ctx, PruneSiteSessionsSQL); err != nil {
 		return 0, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO site_sessions(id,site_id,site_password_id,expires_at)
@@ -274,6 +274,11 @@ func (s *Store) OpenPasswordSession(ctx context.Context, siteID int64, password,
 	}
 	return id, nil
 }
+
+// A site cookie can outlive its independent password. Keep that session's
+// reference until the cookie would have expired, so the login page can say why.
+const PruneSiteSessionsSQL = `DELETE FROM site_sessions WHERE expires_at <= now()
+    AND (site_password_id IS NULL OR expires_at <= now() - interval '12 hours')`
 
 func (s *Store) CheckSiteSession(ctx context.Context, siteID int64, sessionHash string) (allowed bool, username string, method string, err error) {
 	var state string

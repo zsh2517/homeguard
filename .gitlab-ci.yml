@@ -61,8 +61,8 @@ postgres:
     - test "$(psql -XAtqc "SELECT to_regclass('public.schema_migrations') IS NULL")" = t
     - ./gateway migrate up
     - ./gateway migrate up
-    - test "$(./gateway migrate status)" = 'version=9 dirty=false'
-    - ./gateway migrate down 5
+    - test "$(./gateway migrate status)" = 'version=10 dirty=false'
+    - ./gateway migrate down 6
     - test "$(./gateway migrate status)" = 'version=4 dirty=false'
     - ./gateway migrate up
     - psql "$MIGRATION_DATABASE_URL" -Xv ON_ERROR_STOP=1 -c 'GRANT SELECT ON public.schema_migrations TO gateway_runtime'
