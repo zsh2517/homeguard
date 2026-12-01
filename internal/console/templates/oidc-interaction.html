@@ -3,7 +3,7 @@
 <section class="editor">
   <h1>{{ title }}</h1>
   {% if logout %}
-  <p>{% if app %}{{ app }} 请求你退出 Homelab Gateway。{% endif %}退出后，此浏览器中的网关账户需要重新登录。</p>
+  <p>{% if app %}{{ app }} 请求你退出 HomeGuard。{% endif %}退出后，此浏览器中的网关账户需要重新登录。</p>
   {% else %}
   <p><strong>{{ app }}</strong> 请求使用你的网关账户登录，并取得以下信息。</p>
   <ul class="grid gap-2">{% for item in permissions %}<li>{{ item }}</li>{% endfor %}</ul>

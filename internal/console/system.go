@@ -133,7 +133,7 @@ func (c console) testMail(w http.ResponseWriter, r *http.Request, u store.User) 
 	status, message := 400, "请先启用 SMTP 并填写有效的收件邮箱。"
 	if cfg.Mode == "smtp" && mailer.Mailbox(to) {
 		audit.ManagementTarget(r, 0, 0, to)
-		if err = c.store.SendMail(r.Context(), to, "Homelab Gateway 测试邮件", "网关已通过当前 SMTP 配置发送这封测试邮件。"); err == nil {
+		if err = c.store.SendMail(r.Context(), to, "HomeGuard 测试邮件", "网关已通过当前 SMTP 配置发送这封测试邮件。"); err == nil {
 			http.Redirect(w, r, "/system/mail?sent=1", http.StatusSeeOther)
 			return
 		}

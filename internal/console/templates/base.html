@@ -2,14 +2,14 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ title }} · Homelab Gateway</title>
+  <title>{{ title }} · HomeGuard</title>
   <link rel="stylesheet" href="/assets/console.css">
 </head>
 <body>
 {% if user %}
 <header class="bg-slate-900 text-white">
   <div class="shell flex min-h-16 flex-wrap items-center gap-x-6 gap-y-2 py-3">
-    <a class="brand shrink-0" href="/"><span class="mark" aria-hidden="true">⌁</span> Homelab Gateway</a>
+    <a class="brand shrink-0" href="/"><span class="mark" aria-hidden="true">⌁</span> HomeGuard</a>
     <nav aria-label="主导航" class="flex flex-1 flex-wrap items-center gap-1">
       {% if user.Role == "admin" %}
       <a class="main-link" href="/sites" {% if section == "sites" %}aria-current="page"{% endif %}>站点管理</a>
@@ -30,7 +30,7 @@
 <main class="shell pb-16 pt-8">
 {% else %}
 <main class="mx-auto mt-16 w-full max-w-md px-4 pb-10 sm:mt-28">
-  <div class="brand mb-5"><span class="mark" aria-hidden="true">⌁</span> Homelab Gateway</div>
+  <div class="brand mb-5"><span class="mark" aria-hidden="true">⌁</span> HomeGuard</div>
 {% endif %}
 {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
 {% block content %}{% endblock %}

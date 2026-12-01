@@ -44,7 +44,7 @@ func (c console) registerPasskeys(mux *http.ServeMux, publicURL string) error {
 	// a domain RP ID, and a browser accepts plain HTTP only on localhost.
 	host := strings.ToLower(origin.Hostname())
 	if net.ParseIP(host) == nil && host != "" && (origin.Scheme == "https" || host == "localhost" || strings.HasSuffix(host, ".localhost")) {
-		p.engine, err = webauthn.New(&webauthn.Config{RPID: host, RPDisplayName: "Homelab Gateway", RPOrigins: []string{p.origin},
+		p.engine, err = webauthn.New(&webauthn.Config{RPID: host, RPDisplayName: "HomeGuard", RPOrigins: []string{p.origin},
 			AuthenticatorSelection: protocol.AuthenticatorSelection{UserVerification: protocol.VerificationRequired}})
 		if err != nil {
 			return err
