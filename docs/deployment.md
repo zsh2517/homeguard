@@ -197,6 +197,28 @@ TOML
 
 在控制面的「站点管理」创建或编辑站点，勾选实际能够访问目标上游的网关节点。示例主入口填 `http://nas.home.arpa:18448`，上游可以是 `http://192.168.1.10:8080` 或 `https://nas.internal:8443`。将入口域名解析到所选网关。当前版本站点的主入口和附加入口只接受 **HTTP** 来源；控制面公共地址、节点连接与上游地址各自支持 HTTPS。每个身份仅接受一个活动连接，多台网关使用各自的节点 Token。
 
+### 为节点导出前置网关配置
+
+在「节点管理」找到目标节点，打开「导出前置网关配置」。首次打开会勾选分配给该节点的全部站点；按需取消勾选。每个勾选站点的主域名和别名一同导出。将代理目标填为 **Nginx 或 Caddy 能访问的 HomeGuard 数据面地址**。两者同机时可使用 `127.0.0.1:18448`，分机时填写网关的地址和实际监听端口。
+
+| 前置代理 | 证书方式 | HTTP 入口可选行为 |
+| --- | --- | --- |
+| Nginx | 仅 HTTP | 直接代理 |
+| Nginx | 指定证书和私钥 | 直接代理或 301 到 HTTPS |
+| Caddy | 仅 HTTP | 直接代理 |
+| Caddy | 自动 HTTPS | 直接代理或 301 到 HTTPS |
+| Caddy | 指定证书和私钥 | 301 到 HTTPS |
+
+使用指定证书时，在路径框中填一个绝对目录，程序会拼接 `fullchain.pem` 和 `privkey.pem`。文件名不同时分两行填写绝对路径，第一行为证书链，第二行为私钥。预览或下载的配置会在每个站点块写出完整路径，可逐站修改。301 预设会保留原域名、路径和查询参数。[Caddy redir 文档](https://caddyserver.com/docs/caddyfile/directives/redir)
+
+Nginx 下载文件放入 `/etc/nginx/sites-available/`。使用 Debian 风格目录时，将它链接到 `/etc/nginx/sites-enabled/`，执行 `nginx -t` 成功后再重载。Caddy 下载文件放入 `/etc/caddy/vhost/`，在主 Caddyfile 的站点块外加入下面一行，执行 `caddy validate --config /etc/caddy/Caddyfile` 后重载。
+
+```caddyfile
+import /etc/caddy/vhost/*.caddy
+```
+
+导出使用标准前置端口 80 和 443。站点原先登记的入口地址仍用于生成登录和 OIDC 回调链接；请在启用鉴权的站点核对浏览器能够到达该地址。
+
 ### 可选：中心同时运行一个网关
 
 在中心的 `homeguard.env` 中单独生成一个保留节点 Token。此命令首次生成后保留原值。

@@ -50,7 +50,8 @@ func HostWithoutPort(authority string) string {
 	return authority
 }
 
-func validCustomHost(value string) bool {
+// ValidHTTPAuthority accepts a DNS name or IP address with an optional port.
+func ValidHTTPAuthority(value string) bool {
 	u, err := url.Parse("http://" + value)
 	if err != nil || u.Host != value || !validHost(u) {
 		return false
@@ -145,7 +146,7 @@ func (v *Site) Normalize(controlDomain string) error {
 	case "upstream", "upstream_no_port", "request", "request_no_port":
 		v.UpstreamHost = ""
 	case "custom":
-		if !validCustomHost(v.UpstreamHost) {
+		if !ValidHTTPAuthority(v.UpstreamHost) {
 			return errors.New("upstream_host must be a hostname or IP with an optional port")
 		}
 	default:

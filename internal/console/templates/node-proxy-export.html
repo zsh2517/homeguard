@@ -1,0 +1,52 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading"><h1>导出前置网关配置</h1><a class="button" href="/nodes">返回节点管理</a></div>
+{% if sites %}
+<form class="editor" method="post" id="export-options" action="/nodes/{{ node.ID }}/proxy-config">
+  {% include "/csrf.html" %}
+  <fieldset class="user-list"><legend>节点「{{ node.Name }}」的站点</legend>
+    {% if sites|length > 1 %}<div id="site-selection-actions" hidden>
+      <button type="button" class="button" data-select="all">全选</button>
+      <button type="button" class="button" data-select="none">清空选择</button>
+    </div>{% endif %}
+    {% for site in sites %}<label class="toggle">
+      <input type="checkbox" name="site_ids" value="{{ site.ID }}" {% if site.Checked %}checked{% endif %}>
+      <span>{{ site.Name }}{% if not site.Enabled %}（已停用）{% endif %}
+        <span class="help">{{ site.PublicURL }}{% for alias in site.Aliases %} · {{ alias }}{% endfor %}</span>
+      </span>
+    </label>{% endfor %}
+  </fieldset>
+  <label>配置预设<select name="preset">
+    {% for option in presets %}<option value="{{ option.ID }}" {% if option.ID == preset %}selected{% endif %} {% if option.NeedsCert %}data-cert{% endif %}>{{ option.Label }}</option>{% endfor %}
+  </select></label>
+  <div id="cert-paths"><label>证书路径<textarea rows="2" name="cert_paths" spellcheck="false" placeholder="/etc/letsencrypt/live/example.com">{{ cert_paths }}</textarea>
+    <span class="help">填写绝对目录，默认使用其中的 fullchain.pem 和 privkey.pem。也可分两行写证书和私钥的完整路径。每个站点都会写入这组路径。</span>
+  </label></div>
+  <label>节点网关地址<input name="backend" required spellcheck="false" value="{{ backend }}">
+    <span class="help">填写前置代理可访问的本节点数据面地址（主机:端口），使用 HTTP 连接。</span>
+  </label>
+  <p class="help">前置网关使用标准 HTTP 80 和 HTTPS 443。站点登录回调使用上面登记的 HTTP 入口和端口，请确认客户端可以访问。</p>
+  <div class="actions"><button class="primary" type="submit">预览配置</button><button class="button" type="submit" name="action" value="download">下载配置</button></div>
+</form>
+{% else %}
+<div class="editor"><p>节点「{{ node.Name }}」尚未分配站点。</p><a class="underline" href="/sites">前往站点管理分配站点</a></div>
+{% endif %}
+{% if config %}
+<div id="export-result"><section class="card mt-5 grid gap-3 p-5">
+  <div class="flex flex-wrap items-center justify-between gap-3"><h2 class="text-xl font-semibold">{{ filename }}</h2>
+    <div><span id="copy-control" hidden><button id="copy-config" class="button" type="button">复制配置</button></span> <span id="copy-status" class="text-sm" role="status"></span></div>
+  </div>
+  <textarea id="proxy-config" aria-label="生成的配置" class="font-mono text-sm" spellcheck="false" readonly rows="18">{{ config }}</textarea>
+  {% if caddy %}
+    <p>将文件保存到 <code>/etc/caddy/vhost/{{ filename }}</code>，在主 Caddyfile 的顶层添加：</p>
+    <pre><code>import /etc/caddy/vhost/*.caddy</code></pre>
+    <p>运行 <code>caddy validate --config /etc/caddy/Caddyfile</code>，通过后运行 <code>systemctl reload caddy</code>。</p>
+  {% else %}
+    <p>将文件保存到 <code>/etc/nginx/sites-available/{{ filename }}</code>。首次启用时创建链接：</p>
+    <pre class="overflow-x-auto"><code>ln -s /etc/nginx/sites-available/{{ filename }} /etc/nginx/sites-enabled/{{ filename }}</code></pre>
+    <p>确认 Nginx 主配置已包含 <code>/etc/nginx/sites-enabled/*</code>。运行 <code>nginx -t</code>，通过后运行 <code>systemctl reload nginx</code>。</p>
+  {% endif %}
+</section></div>
+{% endif %}
+{% if sites %}<script src="/assets/node-proxy-export.js" defer></script>{% endif %}
+{% endblock %}

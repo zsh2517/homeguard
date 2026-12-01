@@ -12,7 +12,7 @@
   <tbody>{% for node in nodes %}<tr><td>{{ node.ID }}</td><td><strong>{{ node.Name }}</strong>{% if node.ID == 1 %}<span class="help">保留节点</span>{% endif %}</td><td>{{ node.Status }}</td><td>{{ node.Seen }}</td>
     <td>{% for site in node.Sites %}<a class="block underline" href="/sites/{{ site.ID }}/edit">{{ site.Name }}</a>{% else %}暂无站点{% endfor %}</td>
     <td>{% if node.ID == 1 %}由控制面配置管理{% else %}<form method="post" action="/nodes/{{ node.ID }}/token" data-password-actions data-credential-label="Token">{% with credential_label="Token" %}{% include "/password-actions.html" %}{% endwith %}</form>{% endif %}</td>
-    <td><div class="flex flex-wrap gap-2"><details><summary class="button cursor-pointer">重命名</summary>
+    <td><div class="flex flex-wrap gap-2"><a class="button" href="/nodes/{{ node.ID }}/proxy-config">导出前置网关配置</a><details><summary class="button cursor-pointer">重命名</summary>
       <form method="post" action="/nodes/{{ node.ID }}/rename">{% include "/csrf.html" %}<label>节点名称<input name="name" value="{{ node.Name }}" required maxlength="120"></label><button class="button">保存</button></form>
     </details>{% if node.ID != 1 %}<details><summary class="button cursor-pointer">轮换 Token</summary><form method="post" action="/nodes/{{ node.ID }}/rotate">{% include "/csrf.html" %}<p>轮换后请更新此网关的配置，使用新 Token 重新连接。</p><button class="button">确认轮换</button></form></details><a class="button text-red-800" href="/nodes/{{ node.ID }}/delete">删除</a>{% endif %}</div></td>
   </tr>{% endfor %}</tbody></table>

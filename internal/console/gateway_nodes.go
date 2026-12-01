@@ -11,6 +11,9 @@ import (
 
 func (c console) registerNodes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /nodes", c.authorized(true, c.listNodes))
+	mux.HandleFunc("GET /nodes/{id}/proxy-config", c.authorized(true, c.exportNodeProxy))
+	mux.HandleFunc("POST /nodes/{id}/proxy-config", c.managed("node.export_proxy", c.exportNodeProxy))
+	mux.HandleFunc("GET /assets/node-proxy-export.js", func(w http.ResponseWriter, r *http.Request) { serveScript(w, r, nodeProxyExportScript) })
 	mux.HandleFunc("POST /nodes", c.managed("node.create", c.createNode))
 	mux.HandleFunc("POST /nodes/{id}/rename", c.managed("node.rename", c.renameNode))
 	mux.HandleFunc("POST /nodes/{id}/rotate", c.managed("node.rotate", c.rotateNode))
