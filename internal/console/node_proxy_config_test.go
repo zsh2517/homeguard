@@ -9,7 +9,7 @@ import (
 
 func TestRenderNodeProxyConfigPresets(t *testing.T) {
 	sites := []store.Site{
-		{ID: 1, PublicURL: "http://a.example.net:18448", Aliases: []string{"http://extra.example.net:8080"}, UpstreamURL: "http://sensitive.lan"},
+		{ID: 1, PublicURL: "https://a.example.net:18448", Aliases: []string{"http://extra.example.net:8080"}, UpstreamURL: "http://sensitive.lan"},
 		{ID: 2, PublicURL: "http://b.example.net"},
 	}
 	for _, tc := range []struct {

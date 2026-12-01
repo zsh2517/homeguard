@@ -90,6 +90,12 @@ func TestSitePasswordLifecycle(t *testing.T) {
 	}
 	v.UserAuth = false
 	v.PasswordAuth = true
+	v.PublicURL = "https://" + v.Domain
+	alias = "https://" + aliasHost + ":9443"
+	v.Aliases = []string{alias}
+	if err = v.Normalize("control.test"); err != nil {
+		t.Fatal(err)
+	}
 	v, err = s.SaveSite(ctx, v)
 	if err != nil {
 		t.Fatal(err)

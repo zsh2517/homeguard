@@ -42,7 +42,20 @@ func loginURL(path, dest string) string {
 }
 
 func siteOriginMatches(r *http.Request, site store.Site) bool {
-	return matchesHTTPOrigin(site.PublicURL, "http://"+strings.ToLower(r.Host))
+	// The gateway receives HTTP from its TLS proxy. Compare the requested
+	// authority using the registered origin's default port.
+	scheme, _, ok := strings.Cut(site.PublicURL, "://")
+	return ok && matchesHTTPOrigin(site.PublicURL, scheme+"://"+strings.ToLower(r.Host))
+}
+
+// location is a root-relative returnPath or a generated login route. Keep
+// it relative on the registered host so the browser retains its transport.
+func redirectToSite(w http.ResponseWriter, r *http.Request, site store.Site, location string) {
+	if !siteOriginMatches(r, site) {
+		location = site.PublicURL + location
+	}
+	w.Header().Set("Location", location)
+	w.WriteHeader(http.StatusSeeOther)
 }
 
 type loginState struct {
@@ -149,7 +162,7 @@ func (s *Service) loginForm(w http.ResponseWriter, r *http.Request, site store.S
 		if browser == "" {
 			browser = randomValue()
 		}
-		cookie(w, siteCSRF, browser, loginPath, 600)
+		cookie(w, site.PublicURL, siteCSRF, browser, loginPath, 600)
 		data["csrf_token"] = s.formToken(browser, site, path)
 	}
 	if site.UserAuth {
@@ -171,7 +184,7 @@ func (s *Service) siteLogin(w http.ResponseWriter, r *http.Request, site store.S
 	query := r.URL.Query()
 	path := returnPath(query.Get("return"))
 	if site.Policy == "public" {
-		http.Redirect(w, r, site.PublicURL+path, http.StatusSeeOther)
+		redirectToSite(w, r, site, path)
 		return
 	}
 	state := loginState{notice: passwordNotice(query.Get("notice")), outcome: query.Get("outcome"), checked: query.Get("checked") == "1"}
@@ -205,7 +218,7 @@ func (s *Service) siteLogin(w http.ResponseWriter, r *http.Request, site store.S
 			ok, _, _, err := s.db.CheckSiteSession(r.Context(), site.ID, digest(c.Value))
 			switch {
 			case err == nil && ok:
-				http.Redirect(w, r, site.PublicURL+path, http.StatusSeeOther)
+				redirectToSite(w, r, site, path)
 				return
 			case errors.Is(err, store.ErrSitePasswordExpired):
 				state.notice = "password_expired"
@@ -216,7 +229,7 @@ func (s *Service) siteLogin(w http.ResponseWriter, r *http.Request, site store.S
 				return
 			}
 			if err != nil {
-				cookie(w, sessionCookie, "", "/", -1)
+				cookie(w, site.PublicURL, sessionCookie, "", "/", -1)
 			}
 		}
 		s.loginForm(w, r, site, path, state)
@@ -267,8 +280,8 @@ func (s *Service) siteLogin(w http.ResponseWriter, r *http.Request, site store.S
 		event.Result = "success"
 		event.PasswordID = passwordID
 		s.record(r, site, event)
-		cookie(w, sessionCookie, session, "/", int(store.SessionLifetime.Seconds()))
-		http.Redirect(w, r, site.PublicURL+path, http.StatusSeeOther)
+		cookie(w, site.PublicURL, sessionCookie, session, "/", int(store.SessionLifetime.Seconds()))
+		redirectToSite(w, r, site, path)
 	case errors.Is(err, store.ErrSitePasswordInvalid):
 		event.Reason = "invalid_password"
 		event.Attempt = password

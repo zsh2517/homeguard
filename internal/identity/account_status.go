@@ -63,21 +63,30 @@ func accountPolicy(db accountDirectory, issuer string) goidc.AuthnFunc {
 	}
 }
 
-// Browsers serialize an HTTP origin without its default port. All other
+// Browsers serialize an HTTP(S) origin without its default port. All other
 // port numbers, the scheme and the full hostname remain significant.
 func matchesHTTPOrigin(registered, origin string) bool {
 	if registered == origin {
 		return true
 	}
 	u, err := url.Parse(registered)
-	if err != nil || u.Scheme != "http" {
+	if err != nil {
+		return false
+	}
+	var defaultPort string
+	switch u.Scheme {
+	case "http":
+		defaultPort = "80"
+	case "https":
+		defaultPort = "443"
+	default:
 		return false
 	}
 	switch u.Port() {
-	case "80":
-		return origin == strings.TrimSuffix(registered, ":80")
+	case defaultPort:
+		return origin == strings.TrimSuffix(registered, ":"+defaultPort)
 	case "":
-		return origin == registered+":80"
+		return origin == registered+":"+defaultPort
 	}
 	return false
 }

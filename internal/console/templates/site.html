@@ -16,9 +16,10 @@
       <section id="basic" class="form-section">
         <h2>基础信息</h2>
         <label>站点名称<input required name="name" value="{{ site.Name }}"></label>
-        <label>主入口地址<input type="url" required name="public_url" placeholder="http://app.home.arpa" value="{{ site.PublicURL }}"></label>
-        <label>附加入口地址<textarea rows="3" name="aliases" aria-describedby="aliases-help" placeholder="http://alias.home.arpa">{{ aliases }}</textarea>
-          <span class="help" id="aliases-help">每行填写一个完整的 HTTP 入口地址，可包含端口。</span></label>
+        <label>主入口地址<input type="url" required name="public_url" aria-describedby="public-url-help" placeholder="https://app.example.net" value="{{ site.PublicURL }}">
+          <span class="help" id="public-url-help">填写浏览器访问站点的协议、域名和端口。前置代理提供 HTTPS 时，请填写 HTTPS 地址。</span></label>
+        <label>附加入口地址<textarea rows="3" name="aliases" aria-describedby="aliases-help" placeholder="https://alias.example.net">{{ aliases }}</textarea>
+          <span class="help" id="aliases-help">每行填写一个 HTTP 或 HTTPS 入口地址，可包含端口。</span></label>
         <label class="toggle"><input type="checkbox" name="enabled" {% if site.Enabled %}checked{% endif %}>启用站点</label>
         <fieldset class="settings-group"><legend>承接此站点的网关节点</legend>
           <input type="hidden" name="node_ids_present" value="1">

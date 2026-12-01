@@ -36,8 +36,9 @@ func (d *probeDirectory) CanAccess(context.Context, int64, int64) (bool, error) 
 
 func TestAccountStatusOriginAndPrivacy(t *testing.T) {
 	const alias = "http://alias.test:8871"
+	const tlsAlias = "https://private.test"
 	const op = "http://auth.test:8000"
-	d := &probeDirectory{site: store.Site{Enabled: true, UserAuth: true, PublicURL: "http://main.test:80", Aliases: []string{alias}}}
+	d := &probeDirectory{site: store.Site{Enabled: true, UserAuth: true, PublicURL: "http://main.test:80", Aliases: []string{alias, tlsAlias + ":443"}}}
 	handler := accountStatus(d, op)
 	query := func(origin, fetch string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", op+accountStatusPath+"?site_id=1", nil)
@@ -47,7 +48,7 @@ func TestAccountStatusOriginAndPrivacy(t *testing.T) {
 		handler(rec, r)
 		return rec
 	}
-	for _, bad := range []string{"", "null", "https://alias.test:8871", "http://alias.test", alias + "/path", alias + ":80", "http://not-alias.test:8871"} {
+	for _, bad := range []string{"", "null", "https://alias.test:8871", "http://alias.test", alias + "/path", alias + ":80", "http://not-alias.test:8871", "http://private.test:443", tlsAlias + ":80"} {
 		if res := query(bad, "cross-site"); res.Code != 403 || res.Header().Get("Access-Control-Allow-Origin") != "" || d.sessionReads != 0 {
 			t.Fatalf("unregistered origin %q could probe accounts", bad)
 		}
@@ -60,6 +61,7 @@ func TestAccountStatusOriginAndPrivacy(t *testing.T) {
 		{alias, "cross-site", "anonymous", false, false, true},
 		{alias, "cross-site", "denied", true, false, false},
 		{alias, "cross-site", "available", true, true, false},
+		{tlsAlias, "cross-site", "available", true, true, false},
 	} {
 		d.loggedIn, d.allowed = tc.logged, tc.allowed
 		res := query(tc.origin, tc.fetch)

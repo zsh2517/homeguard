@@ -227,7 +227,7 @@ func compileSnapshot(w *snapshot) (*localState, error) {
 		site.ShowSiteNameOnError = row.ShowName
 		for _, origin := range append([]string{site.PublicURL}, site.Aliases...) {
 			u, err := url.Parse(origin)
-			if err != nil || u.Hostname() == "" || u.Scheme != "http" {
+			if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
 				return nil, errors.New("invalid site origin in node snapshot")
 			}
 			domain := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))

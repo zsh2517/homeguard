@@ -21,11 +21,11 @@ func TestLoginChoicesAndReturnTarget(t *testing.T) {
 			t.Fatalf("initial decision: %d", w.Code)
 		}
 		login, err := url.Parse(w.Header().Get("Location"))
-		if err != nil || login.Path != loginPath || login.Query().Get("return") != path || login.Host != "photos.home:8000" {
+		if err != nil || login.Path != loginPath || login.Query().Get("return") != path || login.Host != "" || login.Scheme != "" {
 			t.Fatalf("unexpected redirect: %v", login)
 		}
 		w = httptest.NewRecorder()
-		if svc.Admit(w, httptest.NewRequest("GET", login.String(), nil), site) != nil || w.Code != 200 {
+		if svc.Admit(w, httptest.NewRequest("GET", site.PublicURL+login.String(), nil), site) != nil || w.Code != 200 {
 			t.Fatalf("login decision: %d", w.Code)
 		}
 		body := w.Body.String()
@@ -111,6 +111,39 @@ func TestUnsafeReturnPaths(t *testing.T) {
 		if got := returnPath(path); got != path {
 			t.Errorf("returnPath(%q) = %q", path, got)
 		}
+	}
+}
+
+func TestSiteLoginBehindTLSProxy(t *testing.T) {
+	svc := &Service{formKey: []byte(randomValue())}
+	for _, tc := range []struct {
+		registered, host, forwarded string
+		secure                      bool
+	}{
+		{"http://photos.home", "photos.home", "https", false},
+		{"https://photos.home:443", "photos.home", "http", true},
+		{"https://photos.home", "PHOTOS.HOME:443", "", true},
+		{"https://photos.home:8443", "photos.home:8443", "https", true},
+	} {
+		t.Run(tc.registered, func(t *testing.T) {
+			site := store.Site{ID: 2, PublicURL: tc.registered, Enabled: true, Policy: "allowlist", PasswordAuth: true}
+			req := httptest.NewRequest(http.MethodGet, "http://"+tc.host+loginPath, nil)
+			req.Header.Set("X-Forwarded-Proto", tc.forwarded)
+			w := httptest.NewRecorder()
+			svc.Admit(w, req, site)
+			cookies := w.Result().Cookies()
+			if w.Code != 200 || len(cookies) != 1 || cookies[0].Name != siteCSRF || cookies[0].Secure != tc.secure {
+				t.Fatalf("login form status %d, cookies %v", w.Code, cookies)
+			}
+			site.Policy = "public"
+			const dest = "/albums//2020/a%2Fb?q=x%2Fy"
+			req.URL.RawQuery = url.Values{"return": {dest}}.Encode()
+			w = httptest.NewRecorder()
+			svc.Admit(w, req, site)
+			if w.Code != http.StatusSeeOther || w.Header().Get("Location") != dest {
+				t.Fatalf("return redirect %d %q", w.Code, w.Header().Get("Location"))
+			}
+		})
 	}
 }
 

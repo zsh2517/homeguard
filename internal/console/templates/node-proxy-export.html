@@ -25,7 +25,7 @@
   <label>节点网关地址<input name="backend" required spellcheck="false" value="{{ backend }}">
     <span class="help">填写前置代理可访问的本节点数据面地址（主机:端口），使用 HTTP 连接。</span>
   </label>
-  <p class="help">前置网关使用标准 HTTP 80 和 HTTPS 443。站点登录回调使用上面登记的 HTTP 入口和端口，请确认客户端可以访问。</p>
+  <p class="help">前置网关使用 HTTP 80 和 HTTPS 443。登录回调使用站点登记的入口地址，请确认协议和端口与浏览器访问的地址一致。</p>
   <div class="actions"><button class="primary" type="submit">预览配置</button><button class="button" type="submit" name="action" value="download">下载配置</button></div>
 </form>
 {% else %}

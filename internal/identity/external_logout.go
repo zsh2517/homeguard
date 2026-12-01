@@ -165,7 +165,7 @@ func (s *Service) endSession(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "暂时无法结束会话", http.StatusServiceUnavailable)
 			return
 		}
-		cookie(w, store.ControlCookie, "", "/", -1)
+		cookie(w, s.issuer, store.ControlCookie, "", "/", -1)
 	}
 	if sid == "" || confirmed {
 		finishLogout(w, r, req)

@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -24,8 +25,9 @@ func randomValue() string {
 	rand.Read(b[:])
 	return base64.RawURLEncoding.EncodeToString(b[:])
 }
-func cookie(w http.ResponseWriter, name, value, path string, age int) {
-	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: path, MaxAge: age, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+func cookie(w http.ResponseWriter, origin, name, value, path string, age int) {
+	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: path, MaxAge: age,
+		Secure: strings.HasPrefix(origin, "https://"), HttpOnly: true, SameSite: http.SameSiteLaxMode})
 }
 func unavailable(w http.ResponseWriter, site store.Site, err error) {
 	if errors.Is(err, errRouteRemoved) {
@@ -107,7 +109,7 @@ func admitRequest(w http.ResponseWriter, r *http.Request, site store.Site, check
 			return nil
 		}
 		if errors.Is(err, store.ErrSitePasswordDisabled) || errors.Is(err, store.ErrSitePasswordExpired) {
-			cookie(w, sessionCookie, "", "/", -1)
+			cookie(w, site.PublicURL, sessionCookie, "", "/", -1)
 			reason := "password_disabled"
 			if errors.Is(err, store.ErrSitePasswordExpired) {
 				reason = "password_expired"
@@ -126,7 +128,7 @@ func admitRequest(w http.ResponseWriter, r *http.Request, site store.Site, check
 			event.Reason = "session_expired"
 			missing = event
 		}
-		cookie(w, sessionCookie, "", "/", -1)
+		cookie(w, site.PublicURL, sessionCookie, "", "/", -1)
 	}
 	record(r, site, missing)
 	// A redirected browser request can only safely resume a GET. Never replay a body.
@@ -136,7 +138,7 @@ func admitRequest(w http.ResponseWriter, r *http.Request, site store.Site, check
 	}
 	path := returnPath(r.URL.RequestURI())
 	if site.PasswordAuth || site.UserAuth {
-		http.Redirect(w, r, site.PublicURL+loginURL(loginPath, path), http.StatusSeeOther)
+		redirectToSite(w, r, site, loginURL(loginPath, path))
 	} else {
 		visitor.Error(w, site, 403, "站点无法登录", "此站点没有已启用的登录方式。")
 	}
@@ -146,7 +148,7 @@ func admitRequest(w http.ResponseWriter, r *http.Request, site store.Site, check
 func admissionFailure(w http.ResponseWriter, r *http.Request, site store.Site, state loginState) {
 	path := returnPath(r.URL.RequestURI())
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		http.Redirect(w, r, site.PublicURL+state.location(loginPath, path), http.StatusSeeOther)
+		redirectToSite(w, r, site, state.location(loginPath, path))
 		return
 	}
 	status, message := state.feedback()
@@ -165,7 +167,7 @@ func (s *Service) begin(w http.ResponseWriter, r *http.Request, site store.Site,
 		unavailable(w, site, err)
 		return
 	}
-	cookie(w, "hg_flow_"+state, browser, CallbackPath, 300)
+	cookie(w, site.PublicURL, "hg_flow_"+state, browser, CallbackPath, 300)
 	cfg := s.oauth(site)
 	options := []oauth2.AuthCodeOption{oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)}
 	if silent {
@@ -187,7 +189,7 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request, site store.Si
 	// path and its previous password error be used to resume the interstitial.
 	resume := func(outcome string) {
 		state := loginState{checked: true, notice: notice, outcome: outcome}
-		http.Redirect(w, r, site.PublicURL+state.location(loginPath, path), http.StatusSeeOther)
+		redirectToSite(w, r, site, state.location(loginPath, path))
 	}
 	reject := func(status int, reason, message string) {
 		event.Reason = reason
@@ -227,7 +229,7 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request, site store.Si
 	err = s.db.DB.QueryRowContext(r.Context(), `DELETE FROM oidc_requests
         WHERE state_hash=$1 AND browser_hash=$2 AND site_id=$3 AND expires_at>now()
         RETURNING nonce,verifier,return_path,silent,login_notice`, digest(state), flowBinding(site, browser.Value), site.ID).Scan(&nonce, &verifier, &path, &silent, &notice)
-	cookie(w, flow, "", CallbackPath, -1)
+	cookie(w, site.PublicURL, flow, "", CallbackPath, -1)
 	if errors.Is(err, sql.ErrNoRows) {
 		reject(400, "invalid_state", "登录请求已过期，请重新打开站点。")
 		return
@@ -310,7 +312,6 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request, site store.Si
 	}
 	event.Result = "success"
 	s.record(r, site, event)
-	cookie(w, sessionCookie, session, "/", int(store.SessionLifetime.Seconds()))
-	// Always anchor the stored request path to the registered site's origin.
-	http.Redirect(w, r, site.PublicURL+path, http.StatusSeeOther)
+	cookie(w, site.PublicURL, sessionCookie, session, "/", int(store.SessionLifetime.Seconds()))
+	redirectToSite(w, r, site, returnPath(path))
 }

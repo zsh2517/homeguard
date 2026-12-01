@@ -87,8 +87,8 @@ func validHost(u *url.URL) bool {
 
 func normalizeOrigin(raw, controlDomain string) (domain, origin string, err error) {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "http" || !validHost(u) || u.ForceQuery || u.RawQuery != "" || strings.Contains(raw, "#") || (u.EscapedPath() != "" && u.EscapedPath() != "/") {
-		return "", "", errors.New("site address must be an HTTP origin such as http://nas.home:8080")
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !validHost(u) || u.ForceQuery || u.RawQuery != "" || strings.Contains(raw, "#") || (u.EscapedPath() != "" && u.EscapedPath() != "/") {
+		return "", "", errors.New("site address must be an HTTP or HTTPS origin such as https://nas.example.net")
 	}
 	h := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	if h == strings.ToLower(strings.TrimSuffix(controlDomain, ".")) {

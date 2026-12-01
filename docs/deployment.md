@@ -254,7 +254,7 @@ control_url = "https://id.example.net"
 control_token = "${HOMEGUARD_NODE_TOKEN}"
 ```
 
-以上面的地址为例，站点入口为 `http://nas.home.arpa:18448`，上游为 `http://nas.internal:8080`。当前版本站点的主入口和附加入口登记为 HTTP 来源，上游可使用 HTTP 或 HTTPS。
+直连示例中的入口为 `http://nas.home.arpa:18448`，上游为 `http://nas.internal:8080`。如果浏览器通过 Caddy 的 HTTPS 域名访问，在「站点管理」将对应的主入口或附加入口填写为浏览器地址，例如 `https://nas.example.net`。Caddy 在 443 端口终止 TLS，再通过 HTTP 转发到 `10.30.0.20:18448`。登记的入口同时决定 OIDC 回调地址和登录 Cookie 的 Secure 属性，上游协议可以单独选择。
 
 ### 为节点导出前置网关配置
 
@@ -276,7 +276,7 @@ Nginx 下载文件放入 `/etc/nginx/sites-available/`。使用 Debian 风格目
 import /etc/caddy/vhost/*.caddy
 ```
 
-导出使用标准前置端口 80 和 443。站点原先登记的入口地址仍用于生成登录和 OIDC 回调链接。请在启用鉴权的站点核对浏览器能够到达该地址。
+导出使用标准前置端口 80 和 443。原来登记为 HTTP 的站点切换到 HTTPS 时，先升级控制面和承载该站点的网关，再编辑对应的入口地址并保存。独立密码验证成功后，正常响应为 `303 See Other`，浏览器会携带站点会话 Cookie，按 `Location` 中的站内路径返回原页面。
 
 ### 可选：控制面主机同时运行网关
 

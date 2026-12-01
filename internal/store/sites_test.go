@@ -20,14 +20,14 @@ func TestSiteAccessLogMode(t *testing.T) {
 }
 
 func TestSiteAliases(t *testing.T) {
-	base := Site{Name: "test", PublicURL: "http://Main.Home.:8080/", UpstreamURL: "http://backend", Aliases: []string{"http://Guest.Home.:8001/", "http://[::1]:8088"}}
+	base := Site{Name: "test", PublicURL: "https://Main.Home.:8443/", UpstreamURL: "http://backend", Aliases: []string{"http://Guest.Home.:8001/", "https://[::1]:8088"}}
 	if err := base.Normalize("control.home"); err != nil {
 		t.Fatal(err)
 	}
-	if base.PublicURL != "http://main.home:8080" || base.Aliases[0] != "http://guest.home:8001" || base.Aliases[1] != "http://[::1]:8088" {
+	if base.PublicURL != "https://main.home:8443" || base.Aliases[0] != "http://guest.home:8001" || base.Aliases[1] != "https://[::1]:8088" {
 		t.Fatalf("bad canonical origins: %q %q", base.PublicURL, base.Aliases)
 	}
-	for _, bad := range []string{"http://MAIN.home:9999", "http://control.home.:1234", "https://other.home", "http://other.home/path", "http://other.home?x=1"} {
+	for _, bad := range []string{"http://MAIN.home:9999", "https://control.home.:1234", "ftp://other.home", "https://other.home/path", "http://other.home?x=1"} {
 		v := base
 		v.Aliases = []string{bad}
 		if v.Normalize("control.home") == nil {
@@ -85,7 +85,7 @@ func TestNormalizeSite(t *testing.T) {
 	if err := site.Normalize("gateway.home"); err != nil || site.Domain != "nas.home" || site.PublicURL != "http://nas.home:8080" || site.Policy != "allowlist" {
 		t.Fatalf("normalization: %+v, %v", site, err)
 	}
-	for _, bad := range []string{"https://nas.home", "http://nas.home/files", "http://gateway.home.:8080", "http://user@nas.home", "http://nas.home:99999", "http://invalid..domain", "http://nas.home?x"} {
+	for _, bad := range []string{"ftp://nas.home", "http://nas.home/files", "http://gateway.home.:8080", "https://user@nas.home", "http://nas.home:99999", "http://invalid..domain", "http://nas.home?x"} {
 		t.Run(bad, func(t *testing.T) {
 			v := base
 			v.PublicURL = bad

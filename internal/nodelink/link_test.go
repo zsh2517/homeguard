@@ -53,7 +53,7 @@ func (d *testNodes) revision(context.Context) (json.RawMessage, error) {
 
 func TestNodeStreamAndAssignment(t *testing.T) {
 	d := &testNodes{token: "example-test-token", auth: json.RawMessage("1"), sites: []store.Site{{
-		ID: 7, Enabled: true, Domain: "alpha.test", PublicURL: "http://alpha.test", Aliases: []string{"http://alias.test:3000"},
+		ID: 7, Enabled: true, Domain: "alpha.test", PublicURL: "http://alpha.test", Aliases: []string{"https://alias.test:8443"},
 		ShowSiteNameOnError: true, IdentityHeaders: &store.IdentityHeaders{Enabled: true, HasKey: true},
 	}}}
 	node := NewServer(d, d.revision, func(_ context.Context, id int64, b []byte) ([]byte, error) {
@@ -97,7 +97,7 @@ func TestNodeStreamAndAssignment(t *testing.T) {
 		t.Fatal(err)
 	}
 	site, err := stream.SiteByDomain(ctx, "Alias.Test.")
-	if err != nil || site.ID != 7 || site.PublicURL != "http://alias.test:3000" || site.Domain != "alias.test" || !site.ShowSiteNameOnError {
+	if err != nil || site.ID != 7 || site.PublicURL != "https://alias.test:8443" || site.Domain != "alias.test" || !site.ShowSiteNameOnError {
 		t.Fatalf("wrong alias route: %#v, %v", site, err)
 	}
 	key, err := stream.IdentityKey(ctx, site)
