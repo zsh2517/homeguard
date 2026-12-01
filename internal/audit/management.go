@@ -108,7 +108,7 @@ func (w *managementResponse) WriteHeader(status int) {
 	}
 	w.sent = true
 	e := w.event
-	if (e.operation == "password.reveal" || e.operation == "audit.reveal") && w.request.PostForm.Get("credential_action") == "copy" {
+	if (e.operation == "password.reveal" || e.operation == "audit.reveal" || e.operation == "site.identity_key.reveal") && w.request.PostForm.Get("credential_action") == "copy" {
 		e.operation = strings.TrimSuffix(e.operation, "reveal") + "copy"
 	}
 	if !e.recorded && w.db != nil {

@@ -28,6 +28,7 @@ var auditOperations = []auditOption{
 	{"user.bootstrap", "初始化管理员"}, {"user.create", "创建用户"}, {"user.update", "修改用户"}, {"user.delete", "删除用户"},
 	{"user.emails", "修改账户邮箱"}, {"user.external_login", "设置外部登录方式"}, {"passkey.create", "添加 Passkey"}, {"passkey.delete", "移除 Passkey"},
 	{"site.create", "创建站点"}, {"site.update", "修改站点或授权"}, {"site.delete", "删除站点"},
+	{"site.identity_key.reveal", "查看上游身份传递密钥"}, {"site.identity_key.copy", "请求复制上游身份传递密钥"},
 	{"password.create", "添加独立密码"}, {"password.update", "修改独立密码设置"},
 	{"password.reveal", "查看站点密码"}, {"password.copy", "请求复制站点密码"},
 	{"audit.reveal", "从审计查看密码"}, {"audit.copy", "从审计请求复制密码"},

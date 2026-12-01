@@ -54,6 +54,7 @@ async function copyPassword(read) {
 }
 
 for (const form of document.querySelectorAll('form[data-password-actions]')) {
+  const label = form.dataset.credentialLabel || '密码'
   const output = form.querySelector('[data-password-output]')
   const toggleControl = form.querySelector('[data-toggle-control]')
   const toggle = form.querySelector('[data-password-toggle]')
@@ -64,9 +65,9 @@ for (const form of document.querySelectorAll('form[data-password-actions]')) {
   let pending
 
   function updateToggle() {
-    const label = visible ? '隐藏密码' : '显示密码'
-    toggle.title = label
-    toggle.setAttribute('aria-label', label)
+    const title = (visible ? '隐藏' : '显示') + label
+    toggle.title = title
+    toggle.setAttribute('aria-label', title)
     slash.setAttribute('visibility', visible ? 'visible' : 'hidden')
   }
 
@@ -80,7 +81,7 @@ for (const form of document.querySelectorAll('form[data-password-actions]')) {
     if (pending) return
     if (action === 'reveal' && visible) {
       hide()
-      status.textContent = '密码已隐藏。'
+      status.textContent = label + '已隐藏。'
       return
     }
     pending = new AbortController()
@@ -91,20 +92,20 @@ for (const form of document.querySelectorAll('form[data-password-actions]')) {
       const read = readPassword(form, action, signal)
       if (action === 'copy') {
         await copyPassword(read)
-        if (!signal.aborted) status.textContent = '密码已复制。'
+        if (!signal.aborted) status.textContent = label + '已复制。'
       } else {
         const text = await read
         if (!signal.aborted) {
           output.textContent = text
           visible = true
           updateToggle()
-          status.textContent = '密码已显示。'
+          status.textContent = label + '已显示。'
         }
       }
     } catch {
       hide()
       if (!signal.aborted) {
-        status.textContent = action === 'copy' ? '复制失败。请点击显示密码后手动复制。' : '无法读取密码，请刷新页面后重试。'
+        status.textContent = action === 'copy' ? '复制失败。请点击显示' + label + '后手动复制。' : '无法读取' + label + '，请刷新页面后重试。'
       }
     } finally {
       pending = undefined

@@ -21,3 +21,16 @@ addEventListener('scroll', onScroll, { passive: true })
 addEventListener('resize', onScroll)
 document.querySelector('.site-layout').addEventListener('change', onScroll)
 syncSection()
+
+const generateKey = document.getElementById('generate-identity-key')
+if (generateKey && window.crypto?.getRandomValues) {
+  generateKey.hidden = false
+  generateKey.addEventListener('click', () => {
+    const bytes = crypto.getRandomValues(new Uint8Array(32))
+    const encoded = btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+    document.getElementById('identity-header-key').value = encoded
+    const clear = document.querySelector('input[name="clear_identity_header_key"]')
+    if (clear) clear.checked = false
+    document.getElementById('identity-key-status').textContent = '已生成新密钥，保存站点后可查看和复制。'
+  })
+}

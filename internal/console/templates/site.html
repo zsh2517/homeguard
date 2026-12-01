@@ -1,14 +1,16 @@
 {% extends "/base.html" %}
 {% block content %}
+{% if site.IdentityHeaders %}{% set identity_enabled = site.IdentityHeaders.Enabled %}{% set has_identity_key = site.IdentityHeaders.HasKey %}{% endif %}
 <div class="heading"><h1>{{ title }}</h1><a class="button" href="/sites">返回站点列表</a></div>
 <div class="site-layout">
   <aside class="site-aside"><nav aria-label="页面目录">
     <a href="#basic" aria-current="location">基础信息</a>
     <a href="#user-access">用户授权</a>
+    <a href="#identity-headers">上游身份传递</a>
     <a href="#passwords">独立密码</a>
   </nav></aside>
-  <div class="min-w-0">
-    <form method="post" action="{{ action }}" class="grid gap-5">
+  <div class="min-w-0 grid gap-5">
+    <form id="site-settings" method="post" action="{{ action }}" class="grid gap-5">
       {% include "/csrf.html" %}
       <section id="basic" class="form-section">
         <h2>基础信息</h2>
@@ -62,9 +64,43 @@
           </fieldset>
         </div>
       </section>
-      <div class="flex justify-end"><button class="primary">保存站点</button></div>
     </form>
-    <section id="passwords" class="form-section mt-8">
+    <section id="identity-headers" class="form-section">
+      <h2>上游身份传递</h2>
+      <input type="hidden" form="site-settings" name="identity_headers_present" value="1">
+      <label class="toggle"><input type="checkbox" form="site-settings" name="identity_headers_enabled" {% if identity_enabled %}checked{% endif %}>向上游传递网关认证结果</label>
+      <p class="help">启用后，网关会清除客户端传入的同名请求头，再按勾选项写入身份信息。上游服务可使用这些请求头识别访客。</p>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-sm">
+          <thead><tr><th scope="col">传递字段</th><th scope="col">请求头名称</th></tr></thead>
+          <tbody>{% for field in identity_fields %}
+            <tr><td>
+              <label class="toggle"><input type="checkbox" form="site-settings" name="identity_{{ field.Code }}_enabled" {% if field.Header.Enabled %}checked{% endif %}>{{ field.Label }}</label>
+              <span class="help">{{ field.Help }}</span>
+            </td><td><input form="site-settings" name="identity_{{ field.Code }}_name" aria-label="{{ field.Label }}请求头名称" value="{{ field.Header.Name }}" spellcheck="false"></td></tr>
+          {% endfor %}</tbody>
+        </table>
+      </div>
+      <fieldset class="settings-group">
+        <legend>请求头加密</legend>
+        {% if has_identity_key %}
+          <form method="post" action="/sites/{{ site.ID }}/identity-key/reveal" data-password-actions data-credential-label="密钥">
+            <p class="text-sm font-medium">当前密钥</p>
+            {% with credential_label="密钥" %}{% include "/password-actions.html" %}{% endwith %}
+          </form>
+        {% endif %}
+        <label>{% if has_identity_key %}替换密钥{% else %}加密密钥（可选）{% endif %}
+          <input type="password" form="site-settings" id="identity-header-key" name="identity_header_key" autocomplete="new-password" spellcheck="false" minlength="43" maxlength="43" aria-describedby="identity-key-help">
+          <span id="identity-key-help" class="help">使用 32 字节密钥的 Base64URL 编码（43 个字符，无填充）。保存后，网关使用该密钥加密每个勾选的请求头，上游使用同一密钥校验并解密。{% if has_identity_key %}留空保留当前密钥。{% endif %}</span>
+        </label>
+        <div><button type="button" id="generate-identity-key" hidden class="button">生成随机密钥</button> <span role="status" aria-live="polite" id="identity-key-status" class="help"></span></div>
+        {% if has_identity_key %}
+          <label class="toggle"><input type="checkbox" form="site-settings" name="clear_identity_header_key" {% if site.ClearIdentityHeaderKey %}checked{% endif %}>清除密钥，改为明文传递</label>
+        {% endif %}
+      </fieldset>
+    </section>
+    <div class="flex justify-end"><button form="site-settings" class="primary">保存站点</button></div>
+    <section id="passwords" class="form-section">
       <h2>独立密码</h2>
       <p class="mode-off">在<a class="underline" href="#basic">基础信息</a>中选择非公开并启用独立密码，即可管理站点密码。</p>
       <div class="mode-settings grid gap-4">
@@ -75,4 +111,5 @@
   </div>
 </div>
 <script src="/assets/site-editor.js" defer></script>
+{% if passwords or has_identity_key %}<script src="/assets/password-actions.js" defer></script>{% endif %}
 {% endblock %}

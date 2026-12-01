@@ -68,6 +68,7 @@ func New(s *store.Store, publicURL string, providers []ExternalProvider) (http.H
 	mux.HandleFunc("POST /sites", c.managed("site.create", c.siteForm))
 	mux.HandleFunc("POST /sites/{id}", c.managed("site.update", c.siteForm))
 	mux.HandleFunc("POST /sites/{id}/delete", c.managed("site.delete", c.deleteSite))
+	mux.HandleFunc("POST /sites/{id}/identity-key/reveal", c.managed("site.identity_key.reveal", c.revealIdentityKey))
 	mux.HandleFunc("POST /sites/{id}/passwords", c.managed("password.create", c.createPassword))
 	mux.HandleFunc("POST /sites/{id}/passwords/{password}", c.managed("password.update", c.editPassword))
 	mux.HandleFunc("POST /sites/{id}/passwords/{password}/reveal", c.managed("password.reveal", c.revealPassword))
@@ -389,6 +390,9 @@ func formID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 }
 
 func formResult(err error) (status int, message string) {
+	if errors.Is(err, store.ErrBadInput) {
+		return http.StatusBadRequest, err.Error()
+	}
 	if errors.Is(err, store.ErrInvalidEmail) {
 		return 400, "请输入有效的邮箱地址，每行一个。"
 	}
@@ -478,6 +482,7 @@ func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.
 func submittedSite(form url.Values, id int64) (store.Site, error) {
 	v := store.Site{ID: id, Name: form.Get("name"), PublicURL: form.Get("public_url"), UpstreamURL: form.Get("upstream_url"), UpstreamHostMode: form.Get("upstream_host_mode"), UpstreamHost: form.Get("upstream_host"), Policy: form.Get("policy"), Enabled: form.Has("enabled"), InsecureSkipVerify: form.Has("insecure_skip_verify")}
 	v.AccessLogMode = form.Get("access_log_mode")
+	readIdentityHeaderForm(form, &v)
 	for line := range strings.SplitSeq(form.Get("aliases"), "\n") {
 		if origin := strings.TrimSpace(line); origin != "" {
 			v.Aliases = append(v.Aliases, origin)
@@ -550,7 +555,12 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 			}
 			status, msg = formResult(err)
 		}
-	} else if id > 0 {
+		if v.IdentityHeaderKey != "" {
+			msg += " 请在再次保存前重新填写加密密钥。"
+			v.IdentityHeaderKey = ""
+		}
+	}
+	if id > 0 {
 		// The administrator can edit disabled sites and their current grants.
 		all, err := c.store.Sites(r.Context())
 		if err != nil {
@@ -560,7 +570,13 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 		var found bool
 		for _, candidate := range all {
 			if candidate.ID == id {
-				v = candidate
+				if r.Method != http.MethodPost {
+					v = candidate
+				} else if v.IdentityHeaders == nil {
+					v.IdentityHeaders = candidate.IdentityHeaders
+				} else if candidate.IdentityHeaders != nil {
+					v.IdentityHeaders.HasKey = candidate.IdentityHeaders.HasKey
+				}
 				found = true
 				break
 			}
@@ -569,6 +585,10 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 			http.NotFound(w, r)
 			return
 		}
+	}
+	if v.IdentityHeaders == nil {
+		defaults := store.DefaultIdentityHeaders()
+		v.IdentityHeaders = &defaults
 	}
 	users, err := c.store.Users(r.Context())
 	if err != nil {
@@ -584,7 +604,7 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 		}
 		passwords = passwordRows(items)
 	}
-	c.render(w, r, status, "site.html", map[string]any{"title": title, "user": current, "site": v, "aliases": strings.Join(v.Aliases, "\n"), "users": users, "passwords": passwords, "action": action, "error": msg})
+	c.render(w, r, status, "site.html", map[string]any{"title": title, "user": current, "site": v, "aliases": strings.Join(v.Aliases, "\n"), "users": users, "passwords": passwords, "action": action, "error": msg, "identity_fields": identityHeaderFields(v.IdentityHeaders)})
 }
 
 func (c console) deleteSite(w http.ResponseWriter, r *http.Request, _ store.User) {
