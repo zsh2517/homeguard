@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -158,6 +159,34 @@ func TestSiteAccessLogModes(t *testing.T) {
 					t.Errorf("row %d: got %+v, want %+v", i, rows[i], want)
 				}
 			}
+			if mode == "detailed" {
+				checkAuditRequestFilters(t, admin, control, alias, path, query)
+			}
 		})
+	}
+}
+
+func checkAuditRequestFilters(t *testing.T, admin *http.Client, control, domain, path, query string) {
+	t.Helper()
+	filters := url.Values{
+		"kind": {"site_access"}, "site": {domain}, "method": {"public"},
+		"request_method": {"POST"}, "path": {"a%2Fb"}, "query": {query},
+	}
+	page := func() string {
+		t.Helper()
+		return string(request(t, admin, http.MethodGet, control+"/audit?"+filters.Encode(), nil, http.StatusOK).body)
+	}
+	// Check the result cell itself: the search form also echoes its filter values.
+	cell := "<code>" + html.EscapeString("POST "+path+"?"+query) + "</code>"
+	if strings.Count(page(), cell) != 1 {
+		t.Fatal("expected one matching, HTML-escaped HTTP request in the audit table")
+	}
+	for field, missing := range map[string]string{"request_method": "HEAD", "path": "/not-recorded", "query": "tag=absent"} {
+		actual := filters.Get(field)
+		filters.Set(field, missing)
+		if body := page(); strings.Contains(body, "<tbody>") || !strings.Contains(body, "没有匹配的审计记录") {
+			t.Errorf("non-matching %s filter returned an audit entry", field)
+		}
+		filters.Set(field, actual)
 	}
 }
