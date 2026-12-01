@@ -1,0 +1,188 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+type Site struct {
+	ID                 int64   `json:"id"`
+	Name               string  `json:"name"`
+	Domain             string  `json:"domain"`
+	PublicURL          string  `json:"public_url"`
+	UpstreamURL        string  `json:"upstream_url"`
+	Policy             string  `json:"policy"`
+	Enabled            bool    `json:"enabled"`
+	InsecureSkipVerify bool    `json:"insecure_skip_verify"`
+	AllowedUserIDs     []int64 `json:"allowed_user_ids"`
+}
+
+var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+func validHost(u *url.URL) bool {
+	if u.Hostname() == "" || u.User != nil || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	if p := u.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			return false
+		}
+	}
+	h := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if net.ParseIP(h) != nil {
+		return true
+	}
+	if len(h) > 253 {
+		return false
+	}
+	for _, l := range strings.Split(h, ".") {
+		if !dnsLabel.MatchString(l) {
+			return false
+		}
+	}
+	return true
+}
+
+func (v *Site) Normalize(controlDomain string) error {
+	v.Name = strings.TrimSpace(v.Name)
+	if v.Name == "" || len(v.Name) > 160 {
+		return errors.New("site name must contain 1 to 160 bytes")
+	}
+	u, err := url.Parse(v.PublicURL)
+	if err != nil || u.Scheme != "http" || !validHost(u) || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || (u.EscapedPath() != "" && u.EscapedPath() != "/") {
+		return errors.New("public_url must be an HTTP origin such as http://nas.home:8080")
+	}
+	h := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if h == strings.ToLower(strings.TrimSuffix(controlDomain, ".")) {
+		return errors.New("control plane domain is reserved")
+	}
+	v.Domain = h
+	if port := u.Port(); port != "" {
+		u.Host = net.JoinHostPort(h, port)
+	} else if strings.Contains(h, ":") {
+		u.Host = "[" + h + "]"
+	} else {
+		u.Host = h
+	}
+	u.Path = ""
+	u.RawPath = ""
+	v.PublicURL = u.String()
+	upstream, err := url.Parse(v.UpstreamURL)
+	if err != nil || (upstream.Scheme != "http" && upstream.Scheme != "https") || !validHost(upstream) || upstream.RawQuery != "" || upstream.ForceQuery || upstream.Fragment != "" {
+		return errors.New("upstream_url must be an HTTP or HTTPS URL with an optional base path")
+	}
+	if upstream.Scheme != "https" && v.InsecureSkipVerify {
+		return errors.New("certificate verification applies only to HTTPS upstreams")
+	}
+	if v.Policy == "" {
+		v.Policy = "allowlist"
+	}
+	if v.Policy != "allowlist" && v.Policy != "authenticated" && v.Policy != "public" {
+		return errors.New("unknown access policy")
+	}
+	seen := map[int64]bool{}
+	for _, id := range v.AllowedUserIDs {
+		if id < 1 || seen[id] {
+			return errors.New("allowed_user_ids must contain unique positive IDs")
+		}
+		seen[id] = true
+	}
+	if v.AllowedUserIDs == nil {
+		v.AllowedUserIDs = []int64{}
+	}
+	return nil
+}
+
+const siteColumns = "s.id,s.name,s.domain,s.public_url,s.upstream_url,s.policy,s.enabled,s.insecure_skip_verify"
+const grantIDs = "(SELECT COALESCE(json_agg(g.user_id ORDER BY g.user_id),'[]'::json) FROM site_grants g WHERE g.site_id=s.id)"
+
+func scanSite(row interface{ Scan(...any) error }, withGrants bool) (Site, error) {
+	var v Site
+	var ids []byte
+	dest := []any{&v.ID, &v.Name, &v.Domain, &v.PublicURL, &v.UpstreamURL, &v.Policy, &v.Enabled, &v.InsecureSkipVerify}
+	if withGrants {
+		dest = append(dest, &ids)
+	}
+	if err := row.Scan(dest...); err != nil {
+		return Site{}, err
+	}
+	if withGrants {
+		if err := json.Unmarshal(ids, &v.AllowedUserIDs); err != nil {
+			return Site{}, err
+		}
+	}
+	return v, nil
+}
+
+func (s *Store) Sites(ctx context.Context) ([]Site, error) {
+	rows, err := s.DB.QueryContext(ctx, "SELECT "+siteColumns+","+grantIDs+" FROM sites s ORDER BY s.id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Site{}
+	for rows.Next() {
+		v, err := scanSite(rows, true)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SiteByDomain(ctx context.Context, domain string) (Site, error) {
+	return scanSite(s.DB.QueryRowContext(ctx, "SELECT "+siteColumns+" FROM sites s WHERE domain=$1 AND enabled", strings.ToLower(strings.TrimSuffix(domain, "."))), false)
+}
+
+func (s *Store) SiteByID(ctx context.Context, id int64) (Site, error) {
+	return scanSite(s.DB.QueryRowContext(ctx, "SELECT "+siteColumns+" FROM sites s WHERE id=$1 AND enabled", id), false)
+}
+
+func (s *Store) SaveSite(ctx context.Context, v Site) (Site, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Site{}, err
+	}
+	defer tx.Rollback()
+	args := []any{v.Name, v.Domain, v.PublicURL, v.UpstreamURL, v.Policy, v.Enabled, v.InsecureSkipVerify}
+	query := "INSERT INTO sites(name,domain,public_url,upstream_url,policy,enabled,insecure_skip_verify) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id"
+	if v.ID != 0 {
+		query = "UPDATE sites SET name=$1,domain=$2,public_url=$3,upstream_url=$4,policy=$5,enabled=$6,insecure_skip_verify=$7 WHERE id=$8 RETURNING id"
+		args = append(args, v.ID)
+	}
+	if err = tx.QueryRowContext(ctx, query, args...).Scan(&v.ID); err != nil {
+		return Site{}, err
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM site_grants WHERE site_id=$1", v.ID); err != nil {
+		return Site{}, err
+	}
+	if len(v.AllowedUserIDs) > 0 {
+		_, err = tx.ExecContext(ctx, "INSERT INTO site_grants SELECT $1,unnest($2::bigint[])", v.ID, v.AllowedUserIDs)
+		if err != nil {
+			return Site{}, fmt.Errorf("store site grants: %w", err)
+		}
+	}
+	return v, tx.Commit()
+}
+
+func (s *Store) DeleteSite(ctx context.Context, id int64) error {
+	var deleted int64
+	return s.DB.QueryRowContext(ctx, "DELETE FROM sites WHERE id=$1 RETURNING id", id).Scan(&deleted)
+}
+
+func (s *Store) CanAccess(ctx context.Context, siteID, userID int64) (bool, error) {
+	var allowed bool
+	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM sites s JOIN users u ON u.id=$2 AND u.enabled
+        WHERE s.id=$1 AND s.enabled AND (s.policy IN ('public','authenticated')
+        OR EXISTS(SELECT FROM site_grants g WHERE g.site_id=s.id AND g.user_id=u.id)))`, siteID, userID).Scan(&allowed)
+	return allowed, err
+}

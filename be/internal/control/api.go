@@ -1,0 +1,264 @@
+package control
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"mime"
+	"net/http"
+	"strconv"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"homelab-gateway/internal/store"
+)
+
+type api struct {
+	store         *store.Store
+	controlDomain string
+}
+
+func New(s *store.Store, controlDomain string) http.Handler {
+	a := api{s, controlDomain}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/login", a.login)
+	mux.HandleFunc("POST /api/logout", a.logout)
+	mux.HandleFunc("GET /api/me", a.me)
+	mux.Handle("GET /api/users", a.admin(a.users))
+	mux.Handle("POST /api/users", a.admin(a.saveUser))
+	mux.Handle("PUT /api/users/{id}", a.admin(a.saveUser))
+	mux.Handle("GET /api/sites", a.admin(a.sites))
+	mux.Handle("POST /api/sites", a.admin(a.saveSite))
+	mux.Handle("PUT /api/sites/{id}", a.admin(a.saveSite))
+	mux.Handle("DELETE /api/sites/{id}", a.admin(a.deleteSite))
+	cross := http.NewCrossOriginProtection()
+	cross.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fail(w, 403, "cross-origin request rejected") }))
+	handler := cross.Handler(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		handler.ServeHTTP(w, r)
+	})
+}
+
+func result(w http.ResponseWriter, code int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(value)
+}
+func fail(w http.ResponseWriter, code int, msg string) {
+	result(w, code, map[string]string{"error": msg})
+}
+
+func storeError(w http.ResponseWriter, err error) {
+	var pg *pgconn.PgError
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		fail(w, 404, "resource not found")
+	case errors.Is(err, store.ErrLastAdmin):
+		fail(w, 409, err.Error())
+	case errors.As(err, &pg) && pg.Code == "23505":
+		fail(w, 409, "username or site domain is already in use")
+	case errors.As(err, &pg) && pg.Code == "23503":
+		fail(w, 400, "unknown user or site")
+	default:
+		log.Printf("control database operation failed: %T", err)
+		fail(w, 503, "database unavailable")
+	}
+}
+
+func decode(w http.ResponseWriter, r *http.Request, body any) bool {
+	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || contentType != "application/json" {
+		fail(w, 415, "expected application/json")
+		return false
+	}
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10))
+	d.DisallowUnknownFields()
+	if err = d.Decode(body); err != nil {
+		fail(w, 400, "invalid JSON body")
+		return false
+	}
+	if d.Decode(new(any)) != io.EOF {
+		fail(w, 400, "expected one JSON object")
+		return false
+	}
+	return true
+}
+func objectID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	if r.Method == http.MethodPost {
+		return 0, true
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		fail(w, 400, "invalid ID")
+		return 0, false
+	}
+	return id, true
+}
+func setSessionCookie(w http.ResponseWriter, raw string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{Name: store.ControlCookie, Value: raw, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: maxAge})
+}
+
+func (a api) login(w http.ResponseWriter, r *http.Request) {
+	var data struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if !decode(w, r, &data) {
+		return
+	}
+	if len(data.Password) > 72 || len(data.Password) < 8 {
+		fail(w, 401, store.ErrCredentials.Error())
+		return
+	}
+	u, raw, err := a.store.Login(r.Context(), data.Username, data.Password)
+	if errors.Is(err, store.ErrCredentials) {
+		fail(w, 401, err.Error())
+		return
+	}
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	setSessionCookie(w, raw, int(store.SessionLifetime.Seconds()))
+	result(w, 200, u)
+}
+func (a api) logout(w http.ResponseWriter, r *http.Request) {
+	var body struct{}
+	if !decode(w, r, &body) {
+		return
+	}
+	_, sid, err := a.store.ControlSession(r.Context(), r)
+	if err == nil {
+		_, err = a.store.DB.ExecContext(r.Context(), "DELETE FROM control_sessions WHERE id=$1", sid)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		storeError(w, err)
+		return
+	}
+	setSessionCookie(w, "", -1)
+	w.WriteHeader(204)
+}
+
+func (a api) session(w http.ResponseWriter, r *http.Request) (store.User, bool) {
+	u, _, err := a.store.ControlSession(r.Context(), r)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 401, "login required")
+		return store.User{}, false
+	}
+	if err != nil {
+		storeError(w, err)
+		return store.User{}, false
+	}
+	return u, true
+}
+func (a api) admin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		u, ok := a.session(w, r)
+		if !ok {
+			return
+		}
+		if u.Role != "admin" {
+			fail(w, 403, "administrator access required")
+			return
+		}
+		next(w, r)
+	}
+}
+func (a api) me(w http.ResponseWriter, r *http.Request) {
+	if u, ok := a.session(w, r); ok {
+		result(w, 200, u)
+	}
+}
+func (a api) users(w http.ResponseWriter, r *http.Request) {
+	users, err := a.store.Users(r.Context())
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	result(w, 200, users)
+}
+func (a api) saveUser(w http.ResponseWriter, r *http.Request) {
+	id, ok := objectID(w, r)
+	if !ok {
+		return
+	}
+	var data struct {
+		store.User
+		Password string `json:"password"`
+	}
+	data.Enabled = true
+	data.Role = "user"
+	if !decode(w, r, &data) {
+		return
+	}
+	data.ID = id
+	if !store.ValidUser(data.User) {
+		fail(w, 400, "expected a valid username and role")
+		return
+	}
+	var hash string
+	var err error
+	if data.Password != "" || id == 0 {
+		hash, err = store.HashPassword(data.Password)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+	}
+	u, err := a.store.SaveUser(r.Context(), data.User, hash)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	code := 200
+	if id == 0 {
+		code = 201
+	}
+	result(w, code, u)
+}
+func (a api) sites(w http.ResponseWriter, r *http.Request) {
+	sites, err := a.store.Sites(r.Context())
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	result(w, 200, sites)
+}
+func (a api) saveSite(w http.ResponseWriter, r *http.Request) {
+	id, ok := objectID(w, r)
+	if !ok {
+		return
+	}
+	v := store.Site{Enabled: true}
+	if !decode(w, r, &v) {
+		return
+	}
+	v.ID = id
+	if err := v.Normalize(a.controlDomain); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	v, err := a.store.SaveSite(r.Context(), v)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	code := 200
+	if id == 0 {
+		code = 201
+	}
+	result(w, code, v)
+}
+func (a api) deleteSite(w http.ResponseWriter, r *http.Request) {
+	id, ok := objectID(w, r)
+	if !ok {
+		return
+	}
+	if err := a.store.DeleteSite(r.Context(), id); err != nil {
+		storeError(w, err)
+		return
+	}
+	w.WriteHeader(204)
+}
