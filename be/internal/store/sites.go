@@ -18,6 +18,8 @@ type Site struct {
 	Domain             string  `json:"domain"`
 	PublicURL          string  `json:"public_url"`
 	UpstreamURL        string  `json:"upstream_url"`
+	UpstreamHostMode   string  `json:"upstream_host_mode"`
+	UpstreamHost       string  `json:"upstream_host"`
 	Policy             string  `json:"policy"`
 	Enabled            bool    `json:"enabled"`
 	InsecureSkipVerify bool    `json:"insecure_skip_verify"`
@@ -25,6 +27,15 @@ type Site struct {
 }
 
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+func validCustomHost(value string) bool {
+	u, err := url.Parse("http://" + value)
+	if err != nil || u.Host != value || !validHost(u) {
+		return false
+	}
+	// Brackets are required for IPv6 literals and invalid for DNS names.
+	return strings.HasPrefix(value, "[") == strings.Contains(u.Hostname(), ":")
+}
 
 func validHost(u *url.URL) bool {
 	if u.Hostname() == "" || u.User != nil || strings.HasSuffix(u.Host, ":") {
@@ -82,6 +93,19 @@ func (v *Site) Normalize(controlDomain string) error {
 	if upstream.Scheme != "https" && v.InsecureSkipVerify {
 		return errors.New("certificate verification applies only to HTTPS upstreams")
 	}
+	switch v.UpstreamHostMode {
+	case "":
+		v.UpstreamHostMode = "upstream"
+		fallthrough
+	case "upstream", "request":
+		v.UpstreamHost = ""
+	case "custom":
+		if !validCustomHost(v.UpstreamHost) {
+			return errors.New("upstream_host must be a hostname or IP with an optional port")
+		}
+	default:
+		return errors.New("upstream_host_mode must be upstream, request or custom")
+	}
 	if v.Policy == "" {
 		v.Policy = "allowlist"
 	}
@@ -101,13 +125,13 @@ func (v *Site) Normalize(controlDomain string) error {
 	return nil
 }
 
-const siteColumns = "s.id,s.name,s.domain,s.public_url,s.upstream_url,s.policy,s.enabled,s.insecure_skip_verify"
+const siteColumns = "s.id,s.name,s.domain,s.public_url,s.upstream_url,s.policy,s.enabled,s.insecure_skip_verify,s.upstream_host_mode,s.upstream_host"
 const grantIDs = "(SELECT COALESCE(json_agg(g.user_id ORDER BY g.user_id),'[]'::json) FROM site_grants g WHERE g.site_id=s.id)"
 
 func scanSite(row interface{ Scan(...any) error }, withGrants bool) (Site, error) {
 	var v Site
 	var ids []byte
-	dest := []any{&v.ID, &v.Name, &v.Domain, &v.PublicURL, &v.UpstreamURL, &v.Policy, &v.Enabled, &v.InsecureSkipVerify}
+	dest := []any{&v.ID, &v.Name, &v.Domain, &v.PublicURL, &v.UpstreamURL, &v.Policy, &v.Enabled, &v.InsecureSkipVerify, &v.UpstreamHostMode, &v.UpstreamHost}
 	if withGrants {
 		dest = append(dest, &ids)
 	}
@@ -153,10 +177,10 @@ func (s *Store) SaveSite(ctx context.Context, v Site) (Site, error) {
 		return Site{}, err
 	}
 	defer tx.Rollback()
-	args := []any{v.Name, v.Domain, v.PublicURL, v.UpstreamURL, v.Policy, v.Enabled, v.InsecureSkipVerify}
-	query := "INSERT INTO sites(name,domain,public_url,upstream_url,policy,enabled,insecure_skip_verify) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id"
+	args := []any{v.Name, v.Domain, v.PublicURL, v.UpstreamURL, v.Policy, v.Enabled, v.InsecureSkipVerify, v.UpstreamHostMode, v.UpstreamHost}
+	query := "INSERT INTO sites(name,domain,public_url,upstream_url,policy,enabled,insecure_skip_verify,upstream_host_mode,upstream_host) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id"
 	if v.ID != 0 {
-		query = "UPDATE sites SET name=$1,domain=$2,public_url=$3,upstream_url=$4,policy=$5,enabled=$6,insecure_skip_verify=$7 WHERE id=$8 RETURNING id"
+		query = "UPDATE sites SET name=$1,domain=$2,public_url=$3,upstream_url=$4,policy=$5,enabled=$6,insecure_skip_verify=$7,upstream_host_mode=$8,upstream_host=$9 WHERE id=$10 RETURNING id"
 		args = append(args, v.ID)
 	}
 	if err = tx.QueryRowContext(ctx, query, args...).Scan(&v.ID); err != nil {
