@@ -4,21 +4,28 @@
 
 ## 安装二进制
 
-同一份 Linux 二进制可用于两种角色，已包含管理页面、静态资源和 SQL 迁移。可以下载本项目 GitLab CI 的 `go` 作业产物 `gateway`，选择与服务器 CPU 架构匹配的版本。也可以在构建机上使用 Go 1.27.4，从仓库根目录编译 Linux x86-64 二进制。
+控制面和网关使用同一个可执行文件，包含管理页面、静态资源和 SQL 迁移。Linux x86-64 主机可以在 GitLab 成功流水线的 `package-linux-amd64` 作业下载产物。解开 GitLab 产物压缩包，进入其中的 `dist/` 目录，校验并解出 `homeguard`。
+
+```bash
+sha256sum -c SHA256SUMS
+tar -xzf homeguard-linux-amd64.tar.gz
+```
+
+也可以在构建机上使用 Go 1.27.4，从仓库根目录编译。
 
 ```bash
 mkdir -p build
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o build/gateway .
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o build/homeguard .
 ```
 
-编译 ARM64 版本时将 `GOARCH` 改为 `arm64`。把对应二进制传到目标主机，然后从含有 `gateway` 的目录创建服务用户并安装程序。
+自行编译 ARM64 版本时将 `GOARCH` 改为 `arm64`。把对应二进制传到目标主机，然后从含有 `homeguard` 可执行文件的目录创建服务用户并安装程序。
 
 ```bash
 id -u homeguard >/dev/null 2>&1 ||
   useradd --system --user-group --home-dir /opt/homeguard --no-create-home \
     --shell /usr/sbin/nologin homeguard
 install -d -o root -g homeguard -m 0750 /opt/homeguard
-install -o root -g root -m 0755 ./gateway /opt/homeguard/homeguard
+install -o root -g root -m 0755 ./homeguard /opt/homeguard/homeguard
 ```
 
 | 路径 | 所属与权限 | 用途 |

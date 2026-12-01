@@ -1,23 +1,26 @@
 workflow:
   rules:
+    - if: '$CI_COMMIT_TAG'
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
       when: never
     - if: '$CI_COMMIT_BRANCH'
 
-stages: [verify, integration]
+stages: [verify, integration, package]
 
 go:
   stage: verify
   image: mirror.gcr.io/library/golang:1.27.4-bookworm
   variables:
     CGO_ENABLED: "0"
+    GOPROXY: "https://goproxy.cn|https://proxy.golang.org|direct"
   script:
-    - go mod download
+    - test "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" = linux/amd64
+    - HTTPS_PROXY="${HTTPS_PROXY:-http://172.17.0.1:37890}" go mod download
     - go mod verify
     - go vet ./...
     - go test ./...
-    - go build -o gateway .
+    - go build -trimpath -o gateway .
     - go test -c -o gateway-integration ./integration
     - go test -c -o gateway-store-tests ./internal/store
   artifacts:
@@ -32,6 +35,7 @@ postgres:
     - name: mirror.gcr.io/library/postgres:18.7-alpine
       alias: postgres
   variables:
+    GIT_STRATEGY: empty
     POSTGRES_DB: gateway_ci
     POSTGRES_USER: postgres
     POSTGRES_PASSWORD: ci_admin
@@ -82,3 +86,26 @@ postgres:
       export GATEWAY_TEST_SINGLE_ADMIN=1
       GATEWAY_STORE_TEST_DATABASE_URL="$DATABASE_URL" ./gateway-store-tests -test.v -test.timeout 120s
       ./gateway-integration -test.v -test.timeout 120s
+
+package-linux-amd64:
+  stage: package
+  image: mirror.gcr.io/library/postgres:18.7-alpine
+  needs:
+    - job: go
+      artifacts: true
+    - job: postgres
+      artifacts: false
+  variables:
+    GIT_STRATEGY: empty
+  script:
+    - mkdir -p package dist
+    - cp gateway package/homeguard
+    - chmod 0755 package/homeguard
+    - tar -czf dist/homeguard-linux-amd64.tar.gz -C package homeguard
+    - cd dist && sha256sum homeguard-linux-amd64.tar.gz > SHA256SUMS
+  artifacts:
+    name: "homeguard-linux-amd64-${CI_COMMIT_SHORT_SHA}"
+    paths:
+      - dist/homeguard-linux-amd64.tar.gz
+      - dist/SHA256SUMS
+    expire_in: 30 days
