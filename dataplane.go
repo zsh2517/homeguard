@@ -41,11 +41,11 @@ func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	site, err := d.lookup(ctx, hostname(r.Host))
 	cancel()
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !site.Enabled) {
-		visitor.Error(w, http.StatusNotFound, "站点不存在", "这个域名没有对应的已启用站点，请确认访问地址。")
+		visitor.Error(w, store.Site{}, http.StatusNotFound, "站点不存在", "这个域名没有对应的已启用站点，请确认访问地址。")
 		return
 	}
 	if err != nil {
-		visitor.Error(w, http.StatusServiceUnavailable, "站点服务暂时不可用", "请稍后重试。")
+		visitor.Error(w, store.Site{}, http.StatusServiceUnavailable, "站点服务暂时不可用", "请稍后重试。")
 		return
 	}
 	authCtx, finishAuth := context.WithTimeout(r.Context(), 10*time.Second)
@@ -59,7 +59,7 @@ func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sharedKey, err = d.identityKey(authCtx, site)
 		if err != nil || sharedKey == "" {
 			finishAuth()
-			visitor.Error(w, http.StatusServiceUnavailable, "身份传递暂时不可用", "请联系站点管理员检查身份请求头密钥。")
+			visitor.Error(w, site, http.StatusServiceUnavailable, "身份传递暂时不可用", "请联系站点管理员检查身份请求头密钥。")
 			return
 		}
 	}
@@ -67,7 +67,7 @@ func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	upstream, err := url.Parse(site.UpstreamURL)
 	if err != nil || upstream.Host == "" || (upstream.Scheme != "http" && upstream.Scheme != "https") {
-		visitor.Error(w, http.StatusBadGateway, "上游地址无效", "请联系站点管理员检查回源设置。")
+		visitor.Error(w, site, http.StatusBadGateway, "上游地址无效", "请联系站点管理员检查回源设置。")
 		return
 	}
 	transport := d.verified
@@ -121,7 +121,7 @@ func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			visitor.Error(w, http.StatusBadGateway, "无法连接上游", "请稍后重试或联系站点管理员。")
+			visitor.Error(w, site, http.StatusBadGateway, "无法连接上游", "请稍后重试或联系站点管理员。")
 		},
 	}
 	proxy.ServeHTTP(w, r)

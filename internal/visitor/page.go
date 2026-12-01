@@ -12,6 +12,7 @@ import (
 	"github.com/nikolalohinski/gonja/v2/config"
 	"github.com/nikolalohinski/gonja/v2/exec"
 	"github.com/nikolalohinski/gonja/v2/loaders"
+	"homelab-gateway/internal/store"
 )
 
 //go:embed page.html
@@ -69,11 +70,15 @@ var template = sync.OnceValues(func() (*exec.Template, error) {
 	return exec.NewTemplate("/page.html", cfg, loader, gonja.DefaultEnvironment)
 })
 
-func Error(w http.ResponseWriter, status int, title, message string) {
-	Page(w, status, map[string]any{"title": title, "message": message})
+func Error(w http.ResponseWriter, site store.Site, status int, title, message string) {
+	Page(w, site, status, title, map[string]any{"message": message})
 }
 
-func Page(w http.ResponseWriter, status int, values map[string]any) {
+func Page(w http.ResponseWriter, site store.Site, status int, title string, values map[string]any) {
+	if site.Name != "" && (status < http.StatusBadRequest || site.ShowSiteNameOnError) {
+		title += " " + site.Name
+	}
+	values["title"] = title
 	values["problem"] = status >= 400
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")

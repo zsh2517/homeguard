@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"homelab-gateway/internal/store"
 )
 
 func TestSiteLoginPage(t *testing.T) {
@@ -26,8 +28,7 @@ func TestSiteLoginPage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			tc.values["title"] = "欢迎进入"
-			Page(w, tc.status, tc.values)
+			Page(w, store.Site{}, tc.status, "欢迎进入", tc.values)
 			html, csp := w.Body.String(), w.Header().Get("Content-Security-Policy")
 			if w.Code != tc.status {
 				t.Fatalf("wrong status %d", w.Code)

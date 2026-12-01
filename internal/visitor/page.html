@@ -32,7 +32,7 @@
     <h1>{{ title }}</h1>
     {% if message %}<p{% if problem %} role="alert"{% endif %}>{{ message }}</p>{% endif %}
     {% if checking %}
-    <p id="account-check" class="check" role="status" data-probe="{{ probe_url }}" data-silent="{{ silent_url }}">正在检查账户登录状态…</p>
+    <p id="account-check" class="check" role="status" data-probe="{{ probe_url }}" data-silent="{{ silent_url }}" data-denied="{{ denied_url }}">正在检查账户登录状态…</p>
     <noscript><style>#account-check { display:none }</style><p>展开下方登录方式即可继续。</p></noscript>
     <details id="manual-options"><summary>手动登录</summary>
     {% endif %}

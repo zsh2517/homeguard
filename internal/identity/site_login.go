@@ -102,7 +102,7 @@ func (state loginState) feedback() (int, string) {
 }
 
 func siteError(w http.ResponseWriter, site store.Site, path string, status int, title, message string) {
-	values := map[string]any{"title": title, "message": message}
+	values := map[string]any{"message": message}
 	if site.UserAuth {
 		values["account_url"] = loginURL(accountPath, path)
 	}
@@ -110,7 +110,7 @@ func siteError(w http.ResponseWriter, site store.Site, path string, status int, 
 		values["retry_url"] = loginURL(loginPath, path)
 		values["retry_label"] = "使用独立密码登录"
 	}
-	visitor.Page(w, status, values)
+	visitor.Page(w, site, status, title, values)
 }
 
 // Include both the site and the return target in the signature so a form from
@@ -135,12 +135,12 @@ func siteBrowser(r *http.Request) string {
 
 func (s *Service) loginForm(w http.ResponseWriter, r *http.Request, site store.Site, path string, state loginState) {
 	status, message := state.feedback()
-	data := map[string]any{"title": "登录 " + site.Name, "return_path": path, "password_form": site.PasswordAuth, "message": message, "checked": state.checked}
+	data := map[string]any{"return_path": path, "password_form": site.PasswordAuth, "message": message, "checked": state.checked}
 	if site.PasswordAuth {
 		if s.db.Store != nil {
 			settings, err := turnstile.Load(r.Context(), s.db.DB)
 			if err != nil {
-				unavailable(w, err)
+				unavailable(w, site, err)
 				return
 			}
 			settings.Widget(turnstile.SitePassword, data)
@@ -157,9 +157,11 @@ func (s *Service) loginForm(w http.ResponseWriter, r *http.Request, site store.S
 		if !state.checked {
 			data["probe_url"] = s.issuer + "/oidc/account-status?" + url.Values{"site_id": {strconv.FormatInt(site.ID, 10)}}.Encode()
 			data["silent_url"] = state.location(accountPath, path) + "&prompt=none"
+			denied := loginState{notice: state.notice, checked: true, outcome: "denied"}
+			data["denied_url"] = denied.location(loginPath, path)
 		}
 	}
-	visitor.Page(w, status, data)
+	visitor.Page(w, site, status, "登录", data)
 }
 
 // On password-enabled sites the visitor can authenticate without ever contacting the OP.
@@ -178,13 +180,13 @@ func (s *Service) siteLogin(w http.ResponseWriter, r *http.Request, site store.S
 			http.Redirect(w, r, site.PublicURL+state.location(loginPath, path), http.StatusSeeOther)
 			return
 		}
-		visitor.Error(w, 403, "登录地址不正确", "请从站点的访问地址重新登录。")
+		visitor.Error(w, site, 403, "登录地址不正确", "请从站点的访问地址重新登录。")
 		return
 	}
 	if r.URL.Path == accountPath {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", "GET")
-			visitor.Error(w, 405, "请求方式不支持", "请重新打开站点。")
+			visitor.Error(w, site, 405, "请求方式不支持", "请重新打开站点。")
 			return
 		}
 		if !site.UserAuth {
@@ -196,7 +198,7 @@ func (s *Service) siteLogin(w http.ResponseWriter, r *http.Request, site store.S
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		if !site.PasswordAuth && !site.UserAuth {
-			visitor.Error(w, 403, "站点无法登录", "此站点没有已启用的登录方式。")
+			visitor.Error(w, site, 403, "站点无法登录", "此站点没有已启用的登录方式。")
 			return
 		}
 		if c, err := r.Cookie(sessionCookie); err == nil && len(c.Value) == 43 {
@@ -210,7 +212,7 @@ func (s *Service) siteLogin(w http.ResponseWriter, r *http.Request, site store.S
 			case errors.Is(err, store.ErrSitePasswordDisabled):
 				state.notice = "password_disabled"
 			case err != nil && !errors.Is(err, sql.ErrNoRows):
-				unavailable(w, err)
+				unavailable(w, site, err)
 				return
 			}
 			if err != nil {
@@ -222,25 +224,25 @@ func (s *Service) siteLogin(w http.ResponseWriter, r *http.Request, site store.S
 	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "GET, HEAD, POST")
-		visitor.Error(w, 405, "请求方式不支持", "请使用站点登录表单。")
+		visitor.Error(w, site, 405, "请求方式不支持", "请使用站点登录表单。")
 		return
 	}
 	if !site.PasswordAuth {
-		visitor.Error(w, 403, "独立密码登录已关闭", "请重新打开站点，选择可用的登录方式。")
+		visitor.Error(w, site, 403, "独立密码登录已关闭", "请重新打开站点，选择可用的登录方式。")
 		return
 	}
 	if err := http.NewCrossOriginProtection().Check(r); err != nil {
-		visitor.Error(w, 403, "登录请求无效", "请在本站打开登录页后再试。")
+		visitor.Error(w, site, 403, "登录请求无效", "请在本站打开登录页后再试。")
 		return
 	}
 	content, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || content != "application/x-www-form-urlencoded" {
-		visitor.Error(w, 415, "表单格式错误", "请使用站点登录表单。")
+		visitor.Error(w, site, 415, "表单格式错误", "请使用站点登录表单。")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	if err = r.ParseForm(); err != nil {
-		visitor.Error(w, 400, "无法读取登录表单", "请重新打开站点登录页。")
+		visitor.Error(w, site, 400, "无法读取登录表单", "请重新打开站点登录页。")
 		return
 	}
 	path = returnPath(r.PostForm.Get("return"))
@@ -286,9 +288,9 @@ func (s *Service) siteLogin(w http.ResponseWriter, r *http.Request, site store.S
 	case errors.Is(err, store.ErrPasswordAuthOff):
 		event.Reason = "method_disabled"
 		s.record(r, site, event)
-		visitor.Error(w, 403, "独立密码登录已关闭", "请重新打开站点，选择可用的登录方式。")
+		visitor.Error(w, site, 403, "独立密码登录已关闭", "请重新打开站点，选择可用的登录方式。")
 	default:
-		unavailable(w, err)
+		unavailable(w, site, err)
 	}
 }
 

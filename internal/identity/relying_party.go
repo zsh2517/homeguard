@@ -27,9 +27,9 @@ func randomValue() string {
 func cookie(w http.ResponseWriter, name, value, path string, age int) {
 	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: path, MaxAge: age, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 }
-func unavailable(w http.ResponseWriter, err error) {
+func unavailable(w http.ResponseWriter, site store.Site, err error) {
 	log.Printf("gateway identity unavailable: %v", err)
-	visitor.Error(w, http.StatusServiceUnavailable, "登录服务暂时不可用", "请稍后重试。")
+	visitor.Error(w, site, http.StatusServiceUnavailable, "登录服务暂时不可用", "请稍后重试。")
 }
 func (s *Service) oauth(site store.Site) oauth2.Config {
 	return oauth2.Config{ClientID: strconv.FormatInt(site.ID, 10), RedirectURL: site.PublicURL + CallbackPath,
@@ -71,7 +71,7 @@ func (s *Service) Admit(w http.ResponseWriter, r *http.Request, site store.Site)
 				principal = verified
 				event.Method, event.Username = verified.Method, verified.Username
 			case err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, store.ErrSitePasswordDisabled) && !errors.Is(err, store.ErrSitePasswordExpired):
-				unavailable(w, err)
+				unavailable(w, site, err)
 				return nil
 			}
 		}
@@ -106,7 +106,7 @@ func (s *Service) Admit(w http.ResponseWriter, r *http.Request, site store.Site)
 			return nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			unavailable(w, err)
+			unavailable(w, site, err)
 			return nil
 		}
 		if principal.Method != "" {
@@ -119,14 +119,14 @@ func (s *Service) Admit(w http.ResponseWriter, r *http.Request, site store.Site)
 	s.recordAccess(r, site, missing)
 	// A redirected browser request can only safely resume a GET. Never replay a body.
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		visitor.Error(w, http.StatusUnauthorized, "需要登录", "请在浏览器中登录此站点后重新发送请求。")
+		visitor.Error(w, site, http.StatusUnauthorized, "需要登录", "请在浏览器中登录此站点后重新发送请求。")
 		return nil
 	}
 	path := returnPath(r.URL.RequestURI())
 	if site.PasswordAuth || site.UserAuth {
 		http.Redirect(w, r, site.PublicURL+loginURL(loginPath, path), http.StatusSeeOther)
 	} else {
-		visitor.Error(w, 403, "站点无法登录", "此站点没有已启用的登录方式。")
+		visitor.Error(w, site, 403, "站点无法登录", "此站点没有已启用的登录方式。")
 	}
 	return nil
 }
@@ -150,7 +150,7 @@ func (s *Service) begin(w http.ResponseWriter, r *http.Request, site store.Site,
         INSERT INTO oidc_requests(state_hash,browser_hash,site_id,nonce,verifier,return_path,silent,login_notice)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, digest(state), flowBinding(site, browser), site.ID, nonce, verifier, path, silent, passwordNotice(notice))
 	if err != nil {
-		unavailable(w, err)
+		unavailable(w, site, err)
 		return
 	}
 	cookie(w, "hg_flow_"+state, browser, CallbackPath, 300)
@@ -221,7 +221,7 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request, site store.Si
 		return
 	}
 	if err != nil {
-		unavailable(w, err)
+		unavailable(w, site, err)
 		return
 	}
 	if silent && q.Get("error") == "login_required" {
@@ -287,7 +287,7 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request, site store.Si
 		return
 	}
 	if err != nil {
-		unavailable(w, err)
+		unavailable(w, site, err)
 		return
 	}
 	if !allowed {

@@ -49,7 +49,7 @@ async function checkAccount() {
   }
   if (manualChoice) return
   if (state?.status === 'denied') {
-    showChoices('当前账户没有此站点的访问权限。')
+    location.replace(check.dataset.denied)
     return
   }
   if (state?.status === 'anonymous' && state.top_level_retry === false) {

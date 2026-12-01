@@ -3,6 +3,7 @@ package integration
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/url"
 	"os"
 	"regexp"
@@ -58,6 +59,7 @@ func TestSystemMiscErrorSiteName(t *testing.T) {
 	}
 	t.Cleanup(func() { request(t, admin, "DELETE", fmt.Sprintf("%s/api/sites/%d", control, siteRow.ID), nil, 204) })
 	heading := regexp.MustCompile(`<h1\b[^>]*>[^<]*` + regexp.QuoteMeta(name))
+	probeDeniedURL := regexp.MustCompile(`data-denied="([^"]+)"`)
 	checkError := func(page response, message string, enabled bool) {
 		t.Helper()
 		body := string(page.body)
@@ -70,6 +72,15 @@ func TestSystemMiscErrorSiteName(t *testing.T) {
 		first := request(t, member, "GET", origin+"/", nil, 200)
 		if !heading.Match(first.body) {
 			t.Fatal("normal login page lost its site name")
+		}
+		match := probeDeniedURL.FindSubmatch(first.body)
+		if match == nil {
+			t.Fatal("missing destination for a denied account probe")
+		}
+		probeDenied := request(t, member, "GET", origin+html.UnescapeString(string(match[1])), nil, 403)
+		checkError(probeDenied, "当前账户没有访问此站点的权限", enabled)
+		if strings.Contains(string(probeDenied.body), "data-probe=") {
+			t.Fatal("the denied page restarted the account probe")
 		}
 		denied := visitAccountWithStatus(t, member, first, true, 403)
 		checkError(denied, "当前账户没有访问此站点的权限", enabled)

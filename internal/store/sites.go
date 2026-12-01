@@ -35,6 +35,7 @@ type Site struct {
 	IdentityHeaders        *IdentityHeaders `json:"identity_headers,omitempty"`
 	IdentityHeaderKey      string           `json:"-"`
 	ClearIdentityHeaderKey bool             `json:"-"`
+	ShowSiteNameOnError    bool             `json:"-"`
 	identityKeyCipher      []byte
 }
 
@@ -192,13 +193,15 @@ func resolveAccessLogMode(value, fallback string) (string, error) {
 	}
 }
 
-const siteSettings = "s.upstream_url,s.policy,s.enabled,s.insecure_skip_verify,s.upstream_host_mode,s.upstream_host,s.user_auth,s.password_auth,s.access_log_mode,s.identity_headers,s.identity_key_cipher"
+const siteSettings = `s.upstream_url,s.policy,s.enabled,s.insecure_skip_verify,s.upstream_host_mode,s.upstream_host,
+	s.user_auth,s.password_auth,s.access_log_mode,s.identity_headers,s.identity_key_cipher,
+	COALESCE((SELECT show_site_name_on_error FROM system_misc WHERE singleton),false)`
 const siteColumns = "s.id,s.name,s.domain,s.public_url," + siteSettings
 
 func scanSite(row interface{ Scan(...any) error }, withAliases, withSummary bool) (Site, error) {
 	var v Site
 	var aliases, ids, usernames, identityHeaders []byte
-	dest := []any{&v.ID, &v.Name, &v.Domain, &v.PublicURL, &v.UpstreamURL, &v.Policy, &v.Enabled, &v.InsecureSkipVerify, &v.UpstreamHostMode, &v.UpstreamHost, &v.UserAuth, &v.PasswordAuth, &v.AccessLogMode, &identityHeaders, &v.identityKeyCipher}
+	dest := []any{&v.ID, &v.Name, &v.Domain, &v.PublicURL, &v.UpstreamURL, &v.Policy, &v.Enabled, &v.InsecureSkipVerify, &v.UpstreamHostMode, &v.UpstreamHost, &v.UserAuth, &v.PasswordAuth, &v.AccessLogMode, &identityHeaders, &v.identityKeyCipher, &v.ShowSiteNameOnError}
 	if withAliases {
 		dest = append(dest, &aliases)
 	}
