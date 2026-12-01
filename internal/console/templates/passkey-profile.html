@@ -1,0 +1,22 @@
+<section id="passkeys" class="editor" aria-labelledby="passkey-heading">
+  <h2 id="passkey-heading" class="text-xl font-semibold">Passkey</h2>
+  {% if passkeys %}
+  <ul>
+    {% for key in passkeys %}
+    <li class="flex items-center justify-between gap-3 py-2">
+      <div><strong>{{ key.Label }}</strong><div class="help">{% if key.Discoverable %}可免输用户名{% else %}需输入用户名{% endif %}</div></div>
+      <form method="post" action="/profile/passkeys/{{ key.ID }}/delete">{% include "/csrf.html" %}<button class="button" aria-label="移除 {{ key.Label }}">移除</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <form method="post" action="/profile/passkeys/begin" data-passkey="register" data-origin="{{ control_origin }}" class="grid gap-4">
+    {% include "/csrf.html" %}
+    <label>Passkey 名称<input name="label" maxlength="80" placeholder="例如：我的手机" required></label>
+    <label>登录方式<select name="mode"><option value="discoverable">可免输用户名</option><option value="named">需输入用户名</option></select></label>
+    <button class="button" data-passkey-submit disabled>添加 Passkey</button>
+    <p role="status" aria-live="polite" class="help" data-passkey-status></p>
+  </form>
+  <noscript>添加 Passkey 需要启用 JavaScript。</noscript>
+</section>
+<script defer src="/assets/passkeys.js"></script>
