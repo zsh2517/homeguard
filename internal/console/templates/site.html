@@ -5,9 +5,10 @@
 <div class="site-layout">
   <aside class="site-aside"><nav aria-label="页面目录">
     <a href="#basic" aria-current="location">基础信息</a>
-    <a href="#user-access">用户授权</a>
     <a href="#identity-headers">上游身份传递</a>
-    <a href="#passwords">独立密码</a>
+    <a href="#user-access">鉴权：用户授权</a>
+    <a href="#passwords">鉴权：独立密码</a>
+    <button type="submit" form="site-settings" class="primary">保存站点</button>
   </nav></aside>
   <div class="min-w-0 grid gap-5">
     <form id="site-settings" method="post" action="{{ action }}" class="grid gap-5">
@@ -54,21 +55,6 @@
           <option value="detailed" {% if site.AccessLogMode == "detailed" %}selected{% endif %}>详细</option>
         </select><span id="access-log-help" class="help">简略模式记录鉴权结果。详细模式还记录请求方法、路径和 URL 查询参数，省略请求正文。</span></label>
       </section>
-      <section id="user-access" class="form-section">
-        <h2>用户授权</h2>
-        <p class="mode-off">在<a class="underline" href="#basic">基础信息</a>中选择非公开并启用账户登录，即可配置用户授权。</p>
-        <div class="mode-settings grid gap-4">
-          <label>允许的用户<select name="policy">
-            <option value="allowlist" {% if site.Policy != "authenticated" %}selected{% endif %}>指定用户</option>
-            <option value="authenticated" {% if site.Policy == "authenticated" %}selected{% endif %}>所有已登录用户</option>
-          </select></label>
-          <fieldset class="user-list"><legend>授权名单</legend>
-            {% for member in users %}<label class="toggle"><input type="checkbox" name="allowed_user_ids" value="{{ member.ID }}" {% if member.ID in site.AllowedUserIDs %}checked{% endif %}>
-              {{ member.Username }}{% if not member.Enabled %}（已停用）{% endif %}</label>
-            {% else %}<p>暂无可选用户。</p>{% endfor %}
-          </fieldset>
-        </div>
-      </section>
     </form>
     <section id="identity-headers" class="form-section">
       <h2>上游身份传递</h2>
@@ -104,9 +90,23 @@
         {% endif %}
       </fieldset>
     </section>
-    <div class="flex justify-end"><button form="site-settings" class="primary">保存站点</button></div>
+    <section id="user-access" class="form-section">
+      <h2>鉴权：用户授权</h2>
+      <p class="mode-off">在<a class="underline" href="#basic">基础信息</a>中选择非公开并启用账户登录，即可配置用户授权。</p>
+      <div class="mode-settings grid gap-4">
+        <label>允许的用户<select form="site-settings" name="policy">
+          <option value="allowlist" {% if site.Policy != "authenticated" %}selected{% endif %}>指定用户</option>
+          <option value="authenticated" {% if site.Policy == "authenticated" %}selected{% endif %}>所有已登录用户</option>
+        </select></label>
+        <fieldset class="user-list"><legend>授权名单</legend>
+          {% for member in users %}<label class="toggle"><input type="checkbox" form="site-settings" name="allowed_user_ids" value="{{ member.ID }}" {% if member.ID in site.AllowedUserIDs %}checked{% endif %}>
+            {{ member.Username }}{% if not member.Enabled %}（已停用）{% endif %}</label>
+          {% else %}<p>暂无可选用户。</p>{% endfor %}
+        </fieldset>
+      </div>
+    </section>
     <section id="passwords" class="form-section">
-      <h2>独立密码</h2>
+      <h2>鉴权：独立密码</h2>
       <p class="mode-off">在<a class="underline" href="#basic">基础信息</a>中选择非公开并启用独立密码，即可管理站点密码。</p>
       <div class="mode-settings grid gap-4">
         {% if not site.ID %}<p>保存站点后即可在这里添加第一条密码。</p>

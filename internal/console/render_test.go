@@ -161,15 +161,23 @@ func TestSiteEditorSectionsAndHostModes(t *testing.T) {
 				t.Fatal(err)
 			}
 			html := out.Body.String()
-			for _, key := range []string{"basic", "user-access", "passwords"} {
-				if !strings.Contains(html, `href="#`+key+`"`) || !strings.Contains(html, `<section id="`+key+`"`) {
-					t.Errorf("missing section or navigation link %s", key)
+			_, sidebar, _ := strings.Cut(html, `<nav aria-label="页面目录">`)
+			nav, body, _ := strings.Cut(sidebar, "</nav>")
+			sections := make(map[string]string)
+			for _, key := range []string{"basic", "identity-headers", "user-access", "passwords"} {
+				var linkFound, sectionFound bool
+				_, nav, linkFound = strings.Cut(nav, `href="#`+key+`"`)
+				_, body, sectionFound = strings.Cut(body, `<section id="`+key+`"`)
+				if !linkFound || !sectionFound {
+					t.Fatalf("missing or out-of-order section or navigation link %s", key)
 				}
+				sections[key], body, _ = strings.Cut(body, "</section>")
 			}
-			_, afterStart, ok := strings.Cut(html, `<section id="basic"`)
-			basic, rest, okEnd := strings.Cut(afterStart, "</section>")
-			users, _, okUsers := strings.Cut(rest, "</section>")
-			if !ok || !okEnd || !okUsers || strings.Contains(basic, `name="policy"`) || !strings.Contains(users, `name="policy"`) {
+			if !strings.Contains(nav, `form="site-settings"`) || !strings.Contains(nav, ">保存站点</button>") || strings.Count(html, ">保存站点</button>") != 1 {
+				t.Fatal("expected one save button at the end of the sidebar")
+			}
+			basic := sections["basic"]
+			if strings.Contains(basic, `name="policy"`) || !strings.Contains(sections["user-access"], `form="site-settings" name="policy"`) {
 				t.Fatal("user authorization isn't in its own section")
 			}
 			for _, want := range []string{`name="visibility"`, `name="user_auth"`, `name="password_auth"`, `name="upstream_url"`, `value="` + tc.mode + `" selected>` + tc.label} {
