@@ -18,10 +18,13 @@ import (
 	"homelab-gateway/internal/store"
 )
 
-type siteverifyTransport struct{ calls int }
+type siteverifyTransport struct {
+	calls int
+	token string
+}
 
 func (m *siteverifyTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.URL.String() != "https://challenges.cloudflare.com/turnstile/v0/siteverify" || r.FormValue("secret") != "integration-key" || r.FormValue("response") != "integration-token" {
+	if r.URL.String() != "https://challenges.cloudflare.com/turnstile/v0/siteverify" || r.FormValue("secret") != "integration-key" || r.FormValue("response") != m.token {
 		return nil, fmt.Errorf("unexpected outgoing CAPTCHA request")
 	}
 	m.calls++
@@ -130,12 +133,12 @@ client_id="test"
 		t.Fatal(err)
 	}
 	defer db.Close()
-	transport := &siteverifyTransport{}
+	transport := &siteverifyTransport{token: fmt.Sprintf("integration-token-%d", time.Now().UnixNano())}
 	oldTransport := http.DefaultTransport
 	http.DefaultTransport = transport
 	defer func() { http.DefaultTransport = oldTransport }()
 	api := control.New(&store.Store{DB: db}, "localhost")
-	login["cf-turnstile-response"] = "integration-token"
+	login["cf-turnstile-response"] = transport.token
 	input, err := json.Marshal(login)
 	if err != nil {
 		t.Fatal(err)
