@@ -1,5 +1,6 @@
 {% extends "/base.html" %}
 {% block content %}
+<div class="grid gap-4">
 <form method="post" action="/login" class="editor">
   <h1>账户登录</h1>{% include "/csrf.html" %}
   <input type="hidden" name="continue" value="{{ continue_path }}">
@@ -7,4 +8,7 @@
   <label>密码<input required type="password" name="password" autocomplete="current-password"></label>
   <button class="primary">登录</button>
 </form>
+{% include "/passkey-login.html" %}
+{% include "/external-login.html" %}
+</div>
 {% endblock %}

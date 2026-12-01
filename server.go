@@ -49,7 +49,7 @@ func serve(db *sql.DB) error {
 		w.WriteHeader(200)
 	})
 	auth.Register(manager)
-	ui, err := console.New(s, host)
+	ui, err := console.New(s, cfg.Control.PublicURL, cfg.ExternalOIDC)
 	if err != nil {
 		return err
 	}

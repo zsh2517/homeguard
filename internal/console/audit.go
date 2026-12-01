@@ -21,9 +21,10 @@ type auditOption struct{ Value, Label string }
 
 var auditKinds = []auditOption{{"account_login", "账户登录"}, {"oidc_login", "OIDC 登录"}, {"site_password", "独立密码登录"}, {"site_access", "站点鉴权"}, {"management", "管理操作"}}
 var auditResults = []auditOption{{"success", "成功"}, {"failure", "失败"}}
-var auditMethods = []auditOption{{"account", "用户账户"}, {"password", "独立密码"}, {"session", "站点会话"}, {"public", "公开访问"}, {"console", "管理页面"}, {"api", "管理 API"}, {"cli", "命令行"}}
+var auditMethods = []auditOption{{"account", "账户密码"}, {"passkey", "Passkey"}, {"external_oidc", "外部 OIDC 登录"}, {"password", "独立密码"}, {"session", "站点会话"}, {"public", "公开访问"}, {"console", "管理页面"}, {"api", "管理 API"}, {"cli", "命令行"}}
 var auditOperations = []auditOption{
 	{"user.bootstrap", "初始化管理员"}, {"user.create", "创建用户"}, {"user.update", "修改用户"}, {"user.delete", "删除用户"},
+	{"user.emails", "修改账户邮箱"}, {"user.external_login", "设置外部登录方式"}, {"passkey.create", "添加 Passkey"}, {"passkey.delete", "移除 Passkey"},
 	{"site.create", "创建站点"}, {"site.update", "修改站点或授权"}, {"site.delete", "删除站点"},
 	{"password.create", "添加独立密码"}, {"password.update", "修改独立密码设置"},
 	{"password.reveal", "查看站点密码"}, {"password.copy", "请求复制站点密码"},
@@ -160,7 +161,7 @@ func (c console) auditPage(w http.ResponseWriter, r *http.Request, u store.User)
 	}
 	entries := make([]auditEntry, 0, len(rows))
 	for _, row := range rows {
-		masked := row.Result == "failure" && (row.Kind == "account_login" || row.Kind == "site_password")
+		masked := row.Result == "failure" && ((row.Kind == "account_login" && row.Method == "account") || row.Kind == "site_password")
 		row.Kind = auditLabel(auditKinds, row.Kind)
 		row.Operation = auditLabel(auditOperations, row.Operation)
 		row.Result = auditLabel(auditResults, row.Result)

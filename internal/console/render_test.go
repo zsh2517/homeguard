@@ -45,6 +45,29 @@ func TestEmbeddedTemplates(t *testing.T) {
 	}
 }
 
+func TestUsernameOpensProfileOutsideMainNavigation(t *testing.T) {
+	renderer, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []string{"admin", "user"} {
+		w := httptest.NewRecorder()
+		err := renderer.Render(w, 200, "profile.html", map[string]any{
+			"user": store.User{ID: 1, Username: "gateway-reader", Role: role, Enabled: true}, "section": "profile",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		header, _, ok := strings.Cut(w.Body.String(), "</header>")
+		if !ok || strings.Count(header, `href="/profile"`) != 1 || !strings.Contains(header, `aria-current="page">gateway-reader</a>`) {
+			t.Fatalf("%s must reach the profile through the username", role)
+		}
+		if before, _, ok := strings.Cut(header, "</nav>"); ok && strings.Contains(before, `href="/profile"`) {
+			t.Fatal("profile still appears in the main navigation")
+		}
+	}
+}
+
 func TestSiteListSummaries(t *testing.T) {
 	renderer, err := NewRenderer()
 	if err != nil {

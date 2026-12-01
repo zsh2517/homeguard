@@ -25,7 +25,7 @@ func TestContinuation(t *testing.T) {
 }
 
 func TestConsoleLoginForm(t *testing.T) {
-	handler, err := New(&store.Store{}, "home.test")
+	handler, err := New(&store.Store{}, "http://home.test", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

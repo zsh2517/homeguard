@@ -23,15 +23,32 @@ type console struct {
 	store    *store.Store
 	renderer *Renderer
 	domain   string
+	origin   string
+	external *ExternalLogin
 }
 
-func New(s *store.Store, controlDomain string) (http.Handler, error) {
+func New(s *store.Store, publicURL string, providers []ExternalProvider) (http.Handler, error) {
+	origin, err := url.Parse(publicURL)
+	if err != nil || origin.Hostname() == "" {
+		return nil, errors.New("invalid control origin")
+	}
+	external, err := NewExternalLogin(publicURL, providers)
+	if err != nil {
+		return nil, err
+	}
 	renderer, err := NewRenderer()
 	if err != nil {
 		return nil, err
 	}
-	c := console{s, renderer, controlDomain}
+	c := console{
+		store: s, renderer: renderer, external: external, origin: publicURL,
+		domain: strings.ToLower(strings.TrimSuffix(origin.Hostname(), ".")),
+	}
 	mux := http.NewServeMux()
+	if err := c.registerPasskeys(mux, publicURL); err != nil {
+		return nil, err
+	}
+	c.registerExternal(mux)
 	c.registerAudit(mux)
 	mux.HandleFunc("GET /audit/cleanup", c.authorized(true, c.auditCleanup))
 	mux.HandleFunc("GET /assets/console.css", renderer.Styles)
@@ -42,6 +59,7 @@ func New(s *store.Store, controlDomain string) (http.Handler, error) {
 	mux.HandleFunc("POST /logout", checkedForm(c.logout))
 	mux.HandleFunc("GET /{$}", c.authorized(false, c.home))
 	mux.HandleFunc("GET /profile", c.authorized(false, c.profile))
+	mux.HandleFunc("POST /profile/emails", audit.Manage(s.DB, "console", "user.emails", checkedForm(c.authorized(false, c.saveProfileEmails))))
 	mux.HandleFunc("GET /sites", c.authorized(true, c.sites))
 	mux.HandleFunc("GET /sites/new", c.authorized(true, c.siteForm))
 	mux.HandleFunc("GET /sites/{id}/edit", c.authorized(true, c.siteForm))
@@ -148,7 +166,7 @@ func (c console) login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "无效的登录返回地址", 400)
 		return
 	}
-	data := map[string]any{"title": "登录", "continue_path": next}
+	data := map[string]any{"title": "登录", "continue_path": next, "external_providers": c.external.loginOptions(), "control_origin": c.origin}
 	destination := next
 	if destination == "" {
 		destination = "/"
@@ -178,8 +196,12 @@ func (c console) login(w http.ResponseWriter, r *http.Request) {
 		dbFailure(w, err)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: store.ControlCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(store.SessionLifetime.Seconds())})
+	setControlCookie(w, token)
 	http.Redirect(w, r, destination, 303)
+}
+
+func setControlCookie(w http.ResponseWriter, token string) {
+	http.SetCookie(w, &http.Cookie{Name: store.ControlCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(store.SessionLifetime.Seconds())})
 }
 
 func (c console) logout(w http.ResponseWriter, r *http.Request) {
@@ -213,7 +235,7 @@ func (c console) managed(operation string, next userHandler) http.HandlerFunc {
 
 func (c console) authorized(admin bool, next userHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		user, _, err := c.store.ControlSession(r.Context(), r)
+		user, session, err := c.store.ControlSession(r.Context(), r)
 		if errors.Is(err, sql.ErrNoRows) {
 			audit.ManagementFailed(r, "login_required")
 			http.Redirect(w, r, "/login", 303)
@@ -229,7 +251,7 @@ func (c console) authorized(admin bool, next userHandler) http.HandlerFunc {
 			http.Error(w, "仅管理员可访问", 403)
 			return
 		}
-		next(w, r, user)
+		next(w, r.WithContext(store.WithControlSession(r.Context(), session)), user)
 	}
 }
 
@@ -247,7 +269,34 @@ func (c console) home(w http.ResponseWriter, r *http.Request, u store.User) {
 }
 
 func (c console) profile(w http.ResponseWriter, r *http.Request, u store.User) {
-	c.render(w, r, 200, "profile.html", map[string]any{"title": "个人信息", "user": u})
+	c.renderProfile(w, r, u, http.StatusOK, "", nil)
+}
+
+func (c console) renderProfile(w http.ResponseWriter, r *http.Request, u store.User, status int, message string, overrides map[string]any) {
+	emails, err := c.store.UserEmails(r.Context(), u.ID)
+	if err != nil {
+		dbFailure(w, err)
+		return
+	}
+	keys, err := c.passkeyRows(r.Context(), u.ID)
+	if err != nil {
+		dbFailure(w, err)
+		return
+	}
+	providers, err := c.external.profileOptions(r.Context(), c.store, u.ID)
+	if err != nil {
+		dbFailure(w, err)
+		return
+	}
+	data := map[string]any{
+		"title": "我的账户", "user": u, "error": message,
+		"user_emails": emails, "email_lines": strings.Join(emails, "\n"),
+		"passkeys": keys, "control_origin": c.origin, "external_providers": providers,
+	}
+	for k, v := range overrides {
+		data[k] = v
+	}
+	c.render(w, r, status, "profile.html", data)
 }
 
 func (c console) sites(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -313,6 +362,12 @@ func formID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 }
 
 func formResult(err error) (status int, message string) {
+	if errors.Is(err, store.ErrInvalidEmail) {
+		return 400, "请输入有效的邮箱地址，每行一个。"
+	}
+	if errors.Is(err, store.ErrEmailInUse) {
+		return 409, "邮箱已被其他账户使用。"
+	}
 	if errors.Is(err, store.ErrLastAdmin) {
 		return 409, "至少需要一名启用的管理员。"
 	}
@@ -344,12 +399,17 @@ func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.
 		title = "编辑用户"
 	}
 	account := store.User{ID: id, Enabled: true, Role: "user"}
+	emailLines := ""
 	status := 200
 	msg := ""
 	if r.Method == http.MethodPost {
 		account.Username = r.PostForm.Get("username")
 		account.Role = r.PostForm.Get("role")
 		account.Enabled = r.PostForm.Has("enabled")
+		if r.PostForm.Has("emails") {
+			emailLines = r.PostForm.Get("emails")
+			account.Emails = submittedEmails(emailLines)
+		}
 		hash := ""
 		if !store.ValidUser(account) {
 			status, msg = 400, "用户名或角色无效。"
@@ -378,8 +438,14 @@ func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.
 			dbFailure(w, err)
 			return
 		}
+		emails, err := c.store.UserEmails(r.Context(), id)
+		if err != nil {
+			dbFailure(w, err)
+			return
+		}
+		emailLines = strings.Join(emails, "\n")
 	}
-	c.render(w, r, status, "user.html", map[string]any{"title": title, "user": current, "account": account, "action": action, "error": msg})
+	c.render(w, r, status, "user.html", map[string]any{"title": title, "user": current, "account": account, "action": action, "error": msg, "email_lines": emailLines})
 }
 
 func submittedSite(form url.Values, id int64) (store.Site, error) {

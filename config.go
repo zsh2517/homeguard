@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+	"homelab-gateway/internal/console"
 )
 
 type gatewayConfig struct {
@@ -19,7 +20,8 @@ type gatewayConfig struct {
 		PublicURL   string `toml:"public_url"`
 		LegacyUIDir string `toml:"ui_dir"` // Accepted for configurations written before the console was embedded.
 	}
-	Data struct{ Listen string }
+	Data         struct{ Listen string }
+	ExternalOIDC []console.ExternalProvider `toml:"external_oidc"`
 }
 
 func loadConfig() (gatewayConfig, error) {

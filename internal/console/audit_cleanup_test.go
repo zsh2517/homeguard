@@ -85,7 +85,7 @@ func TestCleanupPageGeneratesTextWithoutStore(t *testing.T) {
 			t.Errorf("unexpected guide for %s, status %d", tc.query, w.Code)
 		}
 	}
-	h, err := New(&store.Store{}, "home.test")
+	h, err := New(&store.Store{}, "http://home.test", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
