@@ -1,0 +1,10 @@
+{% if turnstile_key %}
+<div class="cf-turnstile" data-sitekey="{{ turnstile_key }}" data-action="{{ turnstile_action }}" data-size="flexible"></div>
+<noscript>请启用 JavaScript 以完成人机验证。</noscript>
+{% if turnstile_action == "login" %}
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" defer></script>
+<script src="/assets/login-captcha.js" defer></script>
+{% else %}
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+{% endif %}
+{% endif %}

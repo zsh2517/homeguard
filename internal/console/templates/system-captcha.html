@@ -1,0 +1,16 @@
+{% extends "/system-base.html" %}
+{% block settings %}
+<form method="post" action="/system/captcha" class="editor">
+  {% include "/csrf.html" %}
+  <h2 class="text-xl font-semibold">Cloudflare Turnstile</h2>
+  <label>Site Key<input name="site_key" value="{{ captcha.SiteKey }}" maxlength="256" autocomplete="off" spellcheck="false"></label>
+  <label>Secret Key<input name="secret_key" type="password" maxlength="256" autocomplete="new-password"{% if captcha.HasSecret %} placeholder="已配置，留空保留"{% endif %}></label>
+  <fieldset class="grid gap-3"><legend class="font-semibold">需要人机验证的操作</legend>
+    <label class="flex items-center gap-2"><input type="checkbox" name="registration"{% if captcha.Registration %} checked{% endif %}>注册（含邀请注册）</label>
+    <label class="flex items-center gap-2"><input type="checkbox" name="login"{% if captcha.Login %} checked{% endif %}>控制平面登录</label>
+    <label class="flex items-center gap-2"><input type="checkbox" name="site_password"{% if captcha.SitePassword %} checked{% endif %}>站点独立密码验证</label>
+  </fieldset>
+  <p class="help">三项共用一组密钥。请在 Cloudflare 中将控制平面及使用独立密码的站点域名加入允许列表。</p>
+  <div class="actions"><button class="primary">保存验证码设置</button></div>
+</form>
+{% endblock %}

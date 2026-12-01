@@ -16,6 +16,7 @@ import (
 
 	"homelab-gateway/internal/audit"
 	"homelab-gateway/internal/store"
+	"homelab-gateway/internal/turnstile"
 	"homelab-gateway/internal/visitor"
 )
 
@@ -136,6 +137,14 @@ func (s *Service) loginForm(w http.ResponseWriter, r *http.Request, site store.S
 	status, message := state.feedback()
 	data := map[string]any{"title": "登录 " + site.Name, "return_path": path, "password_form": site.PasswordAuth, "message": message, "checked": state.checked}
 	if site.PasswordAuth {
+		if s.db.Store != nil {
+			settings, err := turnstile.Load(r.Context(), s.db.DB)
+			if err != nil {
+				unavailable(w, err)
+				return
+			}
+			settings.Widget(turnstile.SitePassword, data)
+		}
 		browser := siteBrowser(r)
 		if browser == "" {
 			browser = randomValue()
@@ -239,6 +248,12 @@ func (s *Service) siteLogin(w http.ResponseWriter, r *http.Request, site store.S
 	browser := siteBrowser(r)
 	if browser == "" || !hmac.Equal([]byte(s.formToken(browser, site, path)), []byte(r.PostForm.Get("csrf_token"))) {
 		siteError(w, site, path, 403, "登录表单已失效", "请重新打开登录页后再试。")
+		return
+	}
+	if err := turnstile.Check(r, s.db.DB, turnstile.SitePassword, r.PostForm.Get(turnstile.Field)); err != nil {
+		status, reason, message := turnstile.Failure(err)
+		s.record(r, site, audit.Event{Kind: "site_password", Method: "password", Result: "failure", Reason: reason})
+		siteError(w, site, path, status, "人机验证", message)
 		return
 	}
 	session := randomValue()

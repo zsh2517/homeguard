@@ -80,10 +80,17 @@ func Page(w http.ResponseWriter, status int, values map[string]any) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	policy := "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 	checked, _ := values["checked"].(bool)
-	if origin := probeOrigin(values); origin != "" && !checked {
+	key, _ := values["turnstile_key"].(string)
+	origin := probeOrigin(values)
+	if origin != "" && !checked {
 		values["checking"] = true
 		values["script_path"] = ScriptPath
-		policy += "; script-src 'self'; connect-src " + origin
+		policy += "; connect-src " + origin
+	}
+	if key != "" {
+		policy += "; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com"
+	} else if origin != "" && !checked {
+		policy += "; script-src 'self'"
 	}
 	w.Header().Set("Content-Security-Policy", policy)
 	page, err := template()

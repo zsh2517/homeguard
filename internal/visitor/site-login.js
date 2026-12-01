@@ -5,6 +5,21 @@ const manual = document.getElementById('manual-options')
 const controller = new AbortController()
 let manualChoice = false
 
+// Load the widget only when the password form is opened. A successful
+// automatic local account check should not contact a third party.
+if (manual.querySelector('.cf-turnstile')) {
+  function loadPasswordWidget() {
+    if (!manual.open) return
+    manual.removeEventListener('toggle', loadPasswordWidget)
+    const script = document.createElement('script')
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js'
+    script.async = true
+    document.head.appendChild(script)
+  }
+  manual.addEventListener('toggle', loadPasswordWidget)
+  loadPasswordWidget()
+}
+
 function showChoices(message) {
   check.classList.remove('check')
   check.textContent = message

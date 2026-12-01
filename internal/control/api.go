@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"homelab-gateway/internal/audit"
 	"homelab-gateway/internal/store"
+	"homelab-gateway/internal/turnstile"
 )
 
 type api struct {
@@ -110,8 +111,15 @@ func (a api) login(w http.ResponseWriter, r *http.Request) {
 	var data struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		Captcha  string `json:"cf-turnstile-response"`
 	}
 	if !decode(w, r, &data) {
+		return
+	}
+	if err := turnstile.Check(r, a.store.DB, turnstile.Login, data.Captcha); err != nil {
+		status, reason, message := turnstile.Failure(err)
+		audit.Write(a.store.DB, r, audit.Event{Kind: "account_login", Method: "account", Result: "failure", Reason: reason, Username: data.Username})
+		fail(w, status, message)
 		return
 	}
 	u, raw, err := a.store.LoginRequest(r, data.Username, data.Password)

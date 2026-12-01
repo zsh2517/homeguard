@@ -20,6 +20,7 @@ import (
 	"golang.org/x/oauth2"
 	"homelab-gateway/internal/audit"
 	"homelab-gateway/internal/store"
+	"homelab-gateway/internal/turnstile"
 )
 
 // ExternalProvider contains deployment configuration, never identity-provider
@@ -217,6 +218,9 @@ func (c console) startExternal(w http.ResponseWriter, r *http.Request, p Externa
 			path += "?" + url.Values{"continue": {next}}.Encode()
 		}
 		http.Redirect(w, r, path, 303)
+		return
+	}
+	if !c.checkCaptcha(w, r, turnstile.Login, "external_oidc", "") {
 		return
 	}
 	ctx, cancel := context.WithTimeout(oidc.ClientContext(r.Context(), externalClient), 12*time.Second)

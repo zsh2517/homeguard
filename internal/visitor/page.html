@@ -45,6 +45,11 @@
       {% if checked %}<input type="hidden" name="checked" value="1">{% endif %}
       <label for="password">独立密码</label>
       <input id="password" name="password" type="password" autocomplete="current-password" required>
+      {% if turnstile_key %}
+      <div class="cf-turnstile" data-sitekey="{{ turnstile_key }}" data-action="site_password" data-size="flexible"></div>
+      {% if not checking %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endif %}
+      <noscript>请启用 JavaScript 以完成人机验证。</noscript>
+      {% endif %}
       <button type="submit">使用独立密码登录</button>
     </form>
     {% endif %}

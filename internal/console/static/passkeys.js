@@ -80,6 +80,7 @@
       } catch (error) {
         status.textContent = error.name === "NotAllowedError" ? "已取消或等待超时，您可以重试。" : error.message;
       } finally {
+        if (!register && window.turnstile && document.querySelector(".cf-turnstile")) window.turnstile.reset();
         button.disabled = false;
       }
     });

@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"homelab-gateway/internal/audit"
 	"homelab-gateway/internal/store"
+	"homelab-gateway/internal/turnstile"
 )
 
 //go:embed static/passkeys.js
@@ -201,6 +202,9 @@ func (p passkeyService) beginLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if destination == "" {
 		destination = "/"
+	}
+	if !p.c.checkCaptcha(w, r, turnstile.Login, "passkey", r.PostForm.Get("username")) {
+		return
 	}
 	state := passkeyChallenge{Continue: destination, Discoverable: mode == "discoverable"}
 	var options *protocol.CredentialAssertion
