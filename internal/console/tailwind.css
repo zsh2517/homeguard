@@ -6,8 +6,8 @@
   body { @apply min-h-screen bg-slate-50 font-sans text-slate-800 antialiased; }
   h1 { @apply text-2xl font-semibold tracking-tight sm:text-3xl; }
   :focus-visible { @apply outline outline-2 outline-offset-2 outline-teal-700; }
-  input:not([type=checkbox]):not([type=hidden]), select { @apply mt-1 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-normal; }
-  input[type=checkbox] { @apply h-4 w-4 accent-teal-700; }
+  input:not([type=checkbox]):not([type=radio]):not([type=hidden]), textarea, select { @apply mt-1 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-normal; }
+  input[type=checkbox], input[type=radio] { @apply h-4 w-4 accent-teal-700; }
   label { @apply block text-sm font-medium; }
   th { @apply whitespace-nowrap bg-slate-100 text-left text-sm font-medium text-slate-600; }
   td, th { @apply border-b border-slate-200 px-4 py-3; }
@@ -25,8 +25,31 @@
   .help { @apply mt-1 block text-xs font-normal leading-relaxed text-slate-600; }
   .actions { @apply flex items-center justify-end gap-2 border-t border-slate-200 pt-4; }
   .heading { @apply mb-5 flex items-center justify-between gap-3; }
-  .tab { @apply border-b-2 border-transparent py-3 text-sm font-medium; }
-  .tab[aria-current="page"] { @apply border-teal-700 text-teal-800; }
+  .main-link { @apply rounded-lg px-3 py-2 font-semibold text-slate-200 hover:bg-slate-800; }
+  .main-link[aria-current="page"] { @apply bg-teal-800 text-white; }
   .error { @apply mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-900; }
   .sheet { @apply card overflow-x-auto; }
+  .site-list { @apply lg:overflow-visible; }
+  .user-tip { @apply relative inline-block; }
+  .tip-trigger { @apply whitespace-nowrap text-left underline decoration-dotted underline-offset-4; }
+  .tip-body { @apply hidden w-max max-w-48 break-all rounded-md bg-slate-900 px-3 py-2 text-xs text-white shadow-lg lg:absolute lg:left-0 lg:top-full lg:z-20; }
+  .user-tip:hover .tip-body, .user-tip:focus-within .tip-body { @apply block; }
+}
+
+@layer components {
+  .site-layout { @apply grid items-start gap-5 lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-8; }
+  .site-aside { @apply sticky top-0 z-10 border-b border-slate-200 bg-slate-50 py-2 lg:top-5 lg:border-b-0 lg:p-0; }
+  .site-aside nav { @apply flex flex-wrap gap-1 lg:flex-col; }
+  .site-aside a { @apply rounded-md px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100; }
+  .site-aside a[aria-current] { @apply bg-teal-100 text-teal-900; }
+  .form-section { @apply card grid min-w-0 scroll-mt-16 gap-5 p-4 sm:p-7 lg:scroll-mt-5; }
+  .form-section h2 { @apply border-b border-slate-200 pb-4 text-xl font-semibold; }
+  .permissions legend, .user-list legend { @apply mb-2 text-sm font-semibold; }
+  .private-settings { @apply mt-4 grid gap-4 rounded-lg bg-slate-50 p-4; }
+  .user-settings { @apply ml-2 grid gap-3 border-l-2 border-slate-200 pl-4; }
+  .user-list { @apply grid gap-2; }
+  .permissions:has(input[value="public"]:checked) .private-settings,
+  .private-settings:not(:has(input[name="user_auth"]:checked)) .user-settings,
+  .user-settings:has(option[value="authenticated"]:checked) .user-list,
+  #upstream:not(:has(option[value="custom"]:checked)) .custom-host { display: none; }
 }

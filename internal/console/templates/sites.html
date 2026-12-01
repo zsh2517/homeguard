@@ -2,11 +2,26 @@
 {% block content %}
 <div class="heading"><h1>站点管理</h1><a class="primary" href="/sites/new">新建站点</a></div>
 {% if sites %}
-<div class="sheet"><table class="w-full text-left text-sm"><thead><tr><th>站点</th><th>上游地址</th><th>访问权限</th><th>状态</th><th>操作</th></tr></thead><tbody>
+<div class="sheet site-list"><table class="w-full text-left text-sm"><thead><tr><th>站点</th><th>上游地址</th><th>访问权限</th><th>访问记录</th><th>状态</th><th>操作</th></tr></thead><tbody>
 {% for site in sites %}
-  <tr><td><strong>{{ site.Name }}</strong><span class="help">{{ site.PublicURL }}</span></td>
-    <td class="break-all">{{ site.UpstreamURL }}</td>
-    <td>{% if site.Policy == "public" %}公开访问{% elif site.Policy == "authenticated" %}已登录用户{% else %}指定用户{% endif %}</td>
+  <tr><td><strong>{{ site.Name }}</strong><ul class="mt-1 break-all text-xs text-slate-600"><li>{{ site.PublicURL }}</li>
+    {% for alias in site.Aliases %}<li>{{ alias }}</li>{% endfor %}</ul></td>
+    <td class="break-all">{{ site.UpstreamURL }}<span class="help">Host: {{ site.HostLabel }}</span></td>
+    <td>
+      {% if site.Policy == "public" %}公开
+      {% else %}
+        {% if site.UserAuth %}
+          {% if site.Policy == "authenticated" %}<span class="block">所有已登录用户</span>
+          {% else %}<span class="user-tip"><button type="button" class="tip-trigger" aria-describedby="grants-{{ site.ID }}">指定用户（{{ site.AllowedUsernames|length }}）</button>
+            <span role="tooltip" id="grants-{{ site.ID }}" class="tip-body">
+              {% for name in site.AllowedUsernames %}<span class="block">{{ name }}</span>{% else %}暂无授权用户{% endfor %}
+            </span></span>
+          {% endif %}
+        {% endif %}
+        {% if site.PasswordAuth %}<span class="block whitespace-nowrap">有效独立密码（{{ site.ActivePasswordCount }}）</span>{% endif %}
+      {% endif %}
+    </td>
+    <td class="whitespace-nowrap">{% if site.AccessLogMode == "brief" %}简略{% elif site.AccessLogMode == "detailed" %}详细{% else %}关闭{% endif %}</td>
     <td class="whitespace-nowrap">{% if site.Enabled %}已启用{% else %}已停用{% endif %}</td>
     <td><div class="flex flex-wrap items-start gap-2">
       <a class="button" href="/sites/{{ site.ID }}/edit">编辑</a>

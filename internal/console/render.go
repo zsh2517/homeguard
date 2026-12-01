@@ -17,6 +17,9 @@ var templates embed.FS
 //go:embed static/console.css
 var stylesheet []byte
 
+//go:embed static/site-editor.js
+var siteScript []byte
+
 type Renderer struct {
 	pages map[string]*exec.Template
 }
@@ -41,7 +44,7 @@ func NewRenderer() (*Renderer, error) {
 	cfg := config.New()
 	cfg.AutoEscape = true
 	r := &Renderer{pages: make(map[string]*exec.Template)}
-	for _, name := range []string{"login.html", "sites.html", "site.html", "users.html", "user.html", "profile.html"} {
+	for _, name := range []string{"login.html", "sites.html", "site.html", "users.html", "user.html", "profile.html", "password.html", "audit.html"} {
 		page, err := exec.NewTemplate("/"+name, cfg, loader, gonja.DefaultEnvironment)
 		if err != nil {
 			return nil, fmt.Errorf("compile %s: %w", name, err)
@@ -64,6 +67,9 @@ func (r *Renderer) Render(w http.ResponseWriter, status int, page string, ctx ma
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "same-origin")
 	policy := "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+	if page == "site.html" {
+		policy += "; script-src 'self'; connect-src 'self'"
+	}
 	if page != "login.html" {
 		policy += "; form-action 'self'"
 	}
@@ -79,5 +85,13 @@ func (r *Renderer) Styles(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	if req.Method != http.MethodHead {
 		_, _ = w.Write(stylesheet)
+	}
+}
+func (r *Renderer) SiteScript(w http.ResponseWriter, req *http.Request) {
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-cache")
+	if req.Method != http.MethodHead {
+		_, _ = w.Write(siteScript)
 	}
 }

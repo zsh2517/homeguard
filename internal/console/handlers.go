@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"homelab-gateway/internal/store"
@@ -30,7 +31,9 @@ func New(s *store.Store, controlDomain string) (http.Handler, error) {
 	}
 	c := console{s, renderer, controlDomain}
 	mux := http.NewServeMux()
+	c.registerAudit(mux)
 	mux.HandleFunc("GET /assets/console.css", renderer.Styles)
+	mux.HandleFunc("GET /assets/site-editor.js", renderer.SiteScript)
 	mux.HandleFunc("GET /login", c.login)
 	mux.HandleFunc("POST /login", c.login)
 	mux.HandleFunc("POST /logout", c.logout)
@@ -42,11 +45,16 @@ func New(s *store.Store, controlDomain string) (http.Handler, error) {
 	mux.HandleFunc("POST /sites", c.authorized(true, c.siteForm))
 	mux.HandleFunc("POST /sites/{id}", c.authorized(true, c.siteForm))
 	mux.HandleFunc("POST /sites/{id}/delete", c.authorized(true, c.deleteSite))
+	mux.HandleFunc("POST /sites/{id}/passwords", c.authorized(true, c.createPassword))
+	mux.HandleFunc("POST /sites/{id}/passwords/{password}", c.authorized(true, c.editPassword))
+	mux.HandleFunc("POST /sites/{id}/passwords/{password}/reveal", c.authorized(true, c.revealPassword))
 	mux.HandleFunc("GET /users", c.authorized(true, c.users))
 	mux.HandleFunc("GET /users/new", c.authorized(true, c.userForm))
 	mux.HandleFunc("GET /users/{id}/edit", c.authorized(true, c.userForm))
 	mux.HandleFunc("POST /users", c.authorized(true, c.userForm))
 	mux.HandleFunc("POST /users/{id}", c.authorized(true, c.userForm))
+	mux.HandleFunc("GET /users/{id}/delete", c.authorized(true, c.deleteUser))
+	mux.HandleFunc("POST /users/{id}/delete", c.authorized(true, c.deleteUser))
 	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/assets/console.css" {
 			w.Header().Set("Cache-Control", "no-store")
@@ -103,8 +111,10 @@ func (c console) render(w http.ResponseWriter, r *http.Request, status int, page
 	}
 	data["csrf_token"] = token
 	switch page {
-	case "site.html", "sites.html":
+	case "site.html", "sites.html", "password.html":
 		data["section"] = "sites"
+	case "audit.html":
+		data["section"] = "audit"
 	case "user.html", "users.html":
 		data["section"] = "users"
 	case "profile.html":
@@ -158,13 +168,7 @@ func (c console) login(w http.ResponseWriter, r *http.Request) {
 	}
 	username, password := r.PostForm.Get("username"), r.PostForm.Get("password")
 	data["username"] = username
-	var err error
-	var token string
-	if len(password) < 8 || len(password) > 72 {
-		err = store.ErrCredentials
-	} else {
-		_, token, err = c.store.Login(r.Context(), username, password)
-	}
+	_, token, err := c.store.LoginRequest(r, username, password)
 	if errors.Is(err, store.ErrCredentials) {
 		data["error"] = "用户名或密码不正确。"
 		c.render(w, r, 401, "login.html", data)
@@ -237,7 +241,32 @@ func (c console) sites(w http.ResponseWriter, r *http.Request, u store.User) {
 		dbFailure(w, err)
 		return
 	}
-	c.render(w, r, 200, "sites.html", map[string]any{"title": "站点管理", "user": u, "sites": sites})
+	c.render(w, r, 200, "sites.html", map[string]any{"title": "站点管理", "user": u, "sites": siteRows(sites)})
+}
+
+type siteRow struct {
+	store.Site
+	HostLabel string
+}
+
+func siteRows(sites []store.Site) []siteRow {
+	rows := make([]siteRow, 0, len(sites))
+	for _, site := range sites {
+		var host string
+		switch site.UpstreamHostMode {
+		case "custom":
+			host = site.UpstreamHost
+		case "request":
+			host = "跟随请求域名"
+		default:
+			upstream, err := url.Parse(site.UpstreamURL)
+			if err == nil {
+				host = upstream.Host
+			}
+		}
+		rows = append(rows, siteRow{Site: site, HostLabel: host})
+	}
+	return rows
 }
 
 func (c console) users(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -335,6 +364,33 @@ func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.
 
 func submittedSite(form url.Values, id int64) (store.Site, error) {
 	v := store.Site{ID: id, Name: form.Get("name"), PublicURL: form.Get("public_url"), UpstreamURL: form.Get("upstream_url"), UpstreamHostMode: form.Get("upstream_host_mode"), UpstreamHost: form.Get("upstream_host"), Policy: form.Get("policy"), Enabled: form.Has("enabled"), InsecureSkipVerify: form.Has("insecure_skip_verify")}
+	v.AccessLogMode = form.Get("access_log_mode")
+	for line := range strings.SplitSeq(form.Get("aliases"), "\n") {
+		if origin := strings.TrimSpace(line); origin != "" {
+			v.Aliases = append(v.Aliases, origin)
+		}
+	}
+	switch form.Get("visibility") {
+	case "public":
+		v.Policy = "public"
+		return v, nil
+	case "private":
+		v.UserAuth, v.PasswordAuth = form.Has("user_auth"), form.Has("password_auth")
+		if !v.UserAuth && !v.PasswordAuth {
+			return v, errors.New("请选择至少一种访问方式。")
+		}
+		if v.Policy != "authenticated" && v.Policy != "allowlist" {
+			return v, errors.New("请选择有效的用户范围。")
+		}
+	case "":
+		// A form opened before the permissions update used only policy.
+		v.UserAuth = v.Policy != "public"
+	default:
+		return v, errors.New("请选择公开或非公开。")
+	}
+	if !v.UserAuth || v.Policy == "authenticated" {
+		return v, nil
+	}
 	for _, raw := range form["allowed_user_ids"] {
 		n, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || n <= 0 {
@@ -356,7 +412,7 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 		action = fmt.Sprintf("/sites/%d", id)
 		title = "编辑站点"
 	}
-	v := store.Site{ID: id, Enabled: true, Policy: "allowlist", UpstreamHostMode: "upstream"}
+	v := store.Site{ID: id, Enabled: true, UserAuth: true, Policy: "allowlist", UpstreamHostMode: "upstream", AccessLogMode: "off"}
 	status := 200
 	msg := ""
 	if r.Method == http.MethodPost {
@@ -369,8 +425,13 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 		if err != nil {
 			status, msg = 400, err.Error()
 		} else {
-			_, err = c.store.SaveSite(r.Context(), normalized)
+			var saved store.Site
+			saved, err = c.store.SaveSite(r.Context(), normalized)
 			if err == nil {
+				if id == 0 && normalized.PasswordAuth {
+					http.Redirect(w, r, passwordAnchor(saved.ID), http.StatusSeeOther)
+					return
+				}
 				http.Redirect(w, r, "/sites", 303)
 				return
 			}
@@ -401,7 +462,16 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 		dbFailure(w, err)
 		return
 	}
-	c.render(w, r, status, "site.html", map[string]any{"title": title, "user": current, "site": v, "users": users, "action": action, "error": msg})
+	var passwords []passwordRow
+	if id > 0 {
+		items, err := c.store.SitePasswords(r.Context(), id)
+		if err != nil {
+			dbFailure(w, err)
+			return
+		}
+		passwords = passwordRows(items)
+	}
+	c.render(w, r, status, "site.html", map[string]any{"title": title, "user": current, "site": v, "aliases": strings.Join(v.Aliases, "\n"), "users": users, "passwords": passwords, "action": action, "error": msg})
 }
 
 func (c console) deleteSite(w http.ResponseWriter, r *http.Request, _ store.User) {

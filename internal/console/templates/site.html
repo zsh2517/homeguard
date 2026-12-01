@@ -1,31 +1,73 @@
 {% extends "/base.html" %}
 {% block content %}
-<h1 class="mb-5">{% if site.ID %}编辑站点{% else %}新建站点{% endif %}</h1>
-<form class="editor" method="post" action="{{ action }}">
-  {% include "/csrf.html" %}
-  <label>站点名称<input autofocus required name="name" value="{{ site.Name }}"></label>
-  <label>入口地址<input type="url" required name="public_url" placeholder="http://app.home.arpa" value="{{ site.PublicURL }}"></label>
-  <label>上游地址<input type="url" required name="upstream_url" placeholder="https://server:8443" value="{{ site.UpstreamURL }}"></label>
-  <label>回源 Host<select name="upstream_host_mode" aria-describedby="host-help">
-    <option value="upstream" {% if site.UpstreamHostMode == "upstream" %}selected{% endif %}>回源域名</option>
-    <option value="request" {% if site.UpstreamHostMode == "request" %}selected{% endif %}>请求域名（保留原始 Host 和端口）</option>
-    <option value="custom" {% if site.UpstreamHostMode == "custom" %}selected{% endif %}>自定义 Host</option>
-  </select><span id="host-help" class="help">此选项控制转发给上游的 Host 请求头，连接地址和证书校验域名取自上游地址。</span></label>
-  <label>自定义 Host<input name="upstream_host" placeholder="app.internal:8443" value="{{ site.UpstreamHost }}">
-    <span class="help">选择「自定义 Host」时填写，可包含端口。</span></label>
-  <label class="toggle"><input type="checkbox" name="insecure_skip_verify" {% if site.InsecureSkipVerify %}checked{% endif %}>跳过上游 HTTPS 证书校验</label>
-  <label>访问权限<select name="policy">
-    <option value="allowlist" {% if site.Policy == "allowlist" %}selected{% endif %}>指定用户</option>
-    <option value="authenticated" {% if site.Policy == "authenticated" %}selected{% endif %}>已登录用户</option>
-    <option value="public" {% if site.Policy == "public" %}selected{% endif %}>公开访问</option>
-  </select></label>
-  <fieldset class="grid gap-2 rounded-md border border-slate-200 p-3"><legend>指定用户的访问名单</legend>
-    {% for member in users %}
-      <label class="toggle"><input type="checkbox" name="allowed_user_ids" value="{{ member.ID }}" {% if member.ID in site.AllowedUserIDs %}checked{% endif %}>
-        {{ member.Username }}{% if not member.Enabled %}（已停用）{% endif %}</label>
-    {% else %}<p>暂无可选用户。</p>{% endfor %}
-  </fieldset>
-  <label class="toggle"><input type="checkbox" name="enabled" {% if site.Enabled %}checked{% endif %}>启用站点</label>
-  <div class="actions"><a class="button" href="/sites">取消</a><button class="primary">保存</button></div>
-</form>
+<div class="heading"><h1>{{ title }}</h1><a class="button" href="/sites">返回站点列表</a></div>
+<div class="site-layout">
+  <aside class="site-aside"><nav aria-label="页面目录">
+    <a href="#basic" aria-current="location">基础信息</a>
+    <a href="#upstream">回源设置</a>
+    <a href="#passwords">独立密码</a>
+  </nav></aside>
+  <div class="min-w-0">
+    <form method="post" action="{{ action }}" class="grid gap-5">
+      {% include "/csrf.html" %}
+      <section id="basic" class="form-section">
+        <h2>基础信息</h2>
+        <label>站点名称<input required name="name" value="{{ site.Name }}"></label>
+        <label>主入口地址<input type="url" required name="public_url" placeholder="http://app.home.arpa" value="{{ site.PublicURL }}"></label>
+        <label>附加入口地址<textarea rows="3" name="aliases" aria-describedby="aliases-help" placeholder="http://alias.home.arpa">{{ aliases }}</textarea>
+          <span class="help" id="aliases-help">每行填写一个完整的 HTTP 入口地址，可包含端口。</span></label>
+        <label class="toggle"><input type="checkbox" name="enabled" {% if site.Enabled %}checked{% endif %}>启用站点</label>
+        <fieldset class="permissions">
+          <legend>访问权限</legend>
+          <div class="flex flex-wrap gap-5">
+            <label class="toggle"><input type="radio" name="visibility" value="public" {% if site.Policy == "public" %}checked{% endif %}>公开</label>
+            <label class="toggle"><input type="radio" name="visibility" value="private" {% if site.Policy != "public" %}checked{% endif %}>非公开</label>
+          </div>
+          <div class="private-settings">
+            <p class="text-sm text-slate-600">访客可通过任一已勾选的方式进入站点。</p>
+            <label class="toggle"><input type="checkbox" name="user_auth" {% if site.UserAuth %}checked{% endif %}>用户登录</label>
+            <div class="user-settings">
+              <label>允许的用户<select name="policy">
+                <option value="allowlist" {% if site.Policy != "authenticated" %}selected{% endif %}>指定用户</option>
+                <option value="authenticated" {% if site.Policy == "authenticated" %}selected{% endif %}>所有已登录用户</option>
+              </select></label>
+              <fieldset class="user-list"><legend>授权名单</legend>
+                {% for member in users %}<label class="toggle"><input type="checkbox" name="allowed_user_ids" value="{{ member.ID }}" {% if member.ID in site.AllowedUserIDs %}checked{% endif %}>
+                  {{ member.Username }}{% if not member.Enabled %}（已停用）{% endif %}</label>
+                {% else %}<p>暂无可选用户。</p>{% endfor %}
+              </fieldset>
+            </div>
+            <label class="toggle"><input type="checkbox" name="password_auth" {% if site.PasswordAuth %}checked{% endif %}>站点密码</label>
+            {% if not site.ID %}<p class="help">保存启用站点密码的新站点后，即可添加第一条密码。</p>{% endif %}
+          </div>
+        </fieldset>
+        <label>访问记录<select name="access_log_mode" aria-describedby="access-log-help">
+          <option value="off" {% if not site.AccessLogMode or site.AccessLogMode == "off" %}selected{% endif %}>关闭</option>
+          <option value="brief" {% if site.AccessLogMode == "brief" %}selected{% endif %}>简略</option>
+          <option value="detailed" {% if site.AccessLogMode == "detailed" %}selected{% endif %}>详细</option>
+        </select><span id="access-log-help" class="help">简略模式记录鉴权结果。详细模式还记录请求方法、路径和 URL 查询参数，省略请求正文。</span></label>
+      </section>
+      <section id="upstream" class="form-section">
+        <h2>回源设置</h2>
+        <label>上游地址<input type="url" required name="upstream_url" placeholder="https://server:8443" value="{{ site.UpstreamURL }}"></label>
+        <label>回源 Host<select name="upstream_host_mode" aria-describedby="host-help">
+          <option value="upstream" {% if site.UpstreamHostMode == "upstream" %}selected{% endif %}>回源域名</option>
+          <option value="request" {% if site.UpstreamHostMode == "request" %}selected{% endif %}>请求域名（保留原始 Host 和端口）</option>
+          <option value="custom" {% if site.UpstreamHostMode == "custom" %}selected{% endif %}>自定义 Host</option>
+        </select><span id="host-help" class="help">此选项控制发给上游的 Host 请求头。连接地址与证书校验域名取自上游地址。</span></label>
+        <label class="custom-host">自定义 Host<input name="upstream_host" placeholder="app.internal:8443" value="{{ site.UpstreamHost }}"></label>
+        <label class="toggle"><input type="checkbox" name="insecure_skip_verify" {% if site.InsecureSkipVerify %}checked{% endif %}>跳过上游 HTTPS 证书校验</label>
+      </section>
+      <div class="flex justify-end"><button class="primary">保存站点</button></div>
+    </form>
+    <section id="passwords" class="form-section mt-8">
+      <h2>独立密码</h2>
+      {% if not site.ID %}<p>创建站点后可在这里添加和管理密码。</p>
+      {% else %}
+        {% include "/password-table.html" %}
+      {% endif %}
+    </section>
+  </div>
+</div>
+<script src="/assets/site-editor.js" defer></script>
 {% endblock %}

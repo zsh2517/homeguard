@@ -85,3 +85,90 @@ func TestSiteFormValues(t *testing.T) {
 		t.Error("accepted invalid user ID")
 	}
 }
+
+func TestPrivateSiteAccessMethods(t *testing.T) {
+	for _, tc := range []struct {
+		mode       string
+		user, pass bool
+		wantErr    bool
+	}{
+		{"private", false, false, true},
+		{"private", true, false, false},
+		{"private", false, true, false},
+		{"private", true, true, false},
+		{"public", true, true, false},
+	} {
+		form := url.Values{"visibility": {tc.mode}, "policy": {"allowlist"}, "allowed_user_ids": {"9"}}
+		if tc.user {
+			form.Set("user_auth", "on")
+		}
+		if tc.pass {
+			form.Set("password_auth", "on")
+		}
+		got, err := submittedSite(form, 5)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("methods %+v: %v", tc, err)
+			continue
+		}
+		if tc.mode == "public" {
+			if got.Policy != "public" || got.UserAuth || got.PasswordAuth || len(got.AllowedUserIDs) > 0 {
+				t.Errorf("public site kept inactive access methods: %+v", got)
+			}
+		} else if !tc.wantErr && (got.UserAuth != tc.user || got.PasswordAuth != tc.pass || (len(got.AllowedUserIDs) > 0) != tc.user) {
+			t.Errorf("incorrect access methods: %+v", got)
+		}
+	}
+}
+
+func TestPasswordExpiry(t *testing.T) {
+	expiry, err := passwordExpiry("2026-12-01T15:32:03.125")
+	if err != nil || expiry.UTC().Hour() != 7 || expiry.Nanosecond() != 125000000 {
+		t.Fatalf("expiry roundtrip: %v, %v", expiry, err)
+	}
+	if _, err := passwordExpiry("invalid"); err == nil {
+		t.Error("accepted invalid expiry")
+	}
+	if value, err := passwordExpiry(""); err != nil || value != nil {
+		t.Error("empty expiry must be unlimited")
+	}
+}
+
+func TestSiteFormAliases(t *testing.T) {
+	form := url.Values{"visibility": {"public"}, "aliases": {" http://nas.home:8081\r\n\nhttp://backup.home \n"}}
+	site, err := submittedSite(form, 1)
+	if err != nil || strings.Join(site.Aliases, ",") != "http://nas.home:8081,http://backup.home" {
+		t.Fatalf("parsing alternate origins: %+v, %v", site.Aliases, err)
+	}
+}
+
+func TestSiteAccessLogMode(t *testing.T) {
+	renderer, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, visibility := range []string{"public", "private"} {
+		for _, mode := range []struct{ value, label string }{{"off", "关闭"}, {"brief", "简略"}, {"detailed", "详细"}} {
+			t.Run(visibility+"_"+mode.value, func(t *testing.T) {
+				site, err := submittedSite(url.Values{"visibility": {visibility}, "policy": {"authenticated"}, "user_auth": {"on"}, "access_log_mode": {mode.value}}, 10)
+				if err != nil || site.AccessLogMode != mode.value {
+					t.Fatalf("wrong form mode %q: %v", site.AccessLogMode, err)
+				}
+				data := map[string]any{"site": site, "sites": siteRows([]store.Site{site})}
+				for page, want := range map[string]string{"sites.html": ">" + mode.label + "</td>", "site.html": `value="` + mode.value + `" selected`} {
+					w := httptest.NewRecorder()
+					if err := renderer.Render(w, 200, page, data); err != nil {
+						t.Fatal(err)
+					}
+					if !strings.Contains(w.Body.String(), want) {
+						t.Errorf("%s: missing %s", page, want)
+					}
+				}
+			})
+		}
+	}
+	// Older forms omit mode entirely. The store preserves the current mode on update.
+	old, err := submittedSite(url.Values{"visibility": {"public"}}, 10)
+	if err != nil || old.AccessLogMode != "" {
+		t.Fatalf("omitted field overwritten: %q, %v", old.AccessLogMode, err)
+	}
+}
