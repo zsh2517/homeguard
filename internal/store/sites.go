@@ -13,19 +13,22 @@ import (
 )
 
 type Site struct {
-	ID                 int64   `json:"id"`
-	Name               string  `json:"name"`
-	Domain             string  `json:"domain"`
-	PublicURL          string  `json:"public_url"`
-	UpstreamURL        string  `json:"upstream_url"`
-	UpstreamHostMode   string  `json:"upstream_host_mode"`
-	UpstreamHost       string  `json:"upstream_host"`
-	Policy             string  `json:"policy"`
-	UserAuth           bool    `json:"user_auth"`
-	PasswordAuth       bool    `json:"password_auth"`
-	Enabled            bool    `json:"enabled"`
-	InsecureSkipVerify bool    `json:"insecure_skip_verify"`
-	AllowedUserIDs     []int64 `json:"allowed_user_ids"`
+	ID                  int64    `json:"id"`
+	Name                string   `json:"name"`
+	Domain              string   `json:"domain"`
+	PublicURL           string   `json:"public_url"`
+	Aliases             []string `json:"aliases"`
+	UpstreamURL         string   `json:"upstream_url"`
+	UpstreamHostMode    string   `json:"upstream_host_mode"`
+	UpstreamHost        string   `json:"upstream_host"`
+	Policy              string   `json:"policy"`
+	UserAuth            bool     `json:"user_auth"`
+	PasswordAuth        bool     `json:"password_auth"`
+	Enabled             bool     `json:"enabled"`
+	InsecureSkipVerify  bool     `json:"insecure_skip_verify"`
+	AllowedUserIDs      []int64  `json:"allowed_user_ids"`
+	AllowedUsernames    []string `json:"allowed_usernames"`
+	ActivePasswordCount int      `json:"active_password_count"`
 }
 
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -64,20 +67,15 @@ func validHost(u *url.URL) bool {
 	return true
 }
 
-func (v *Site) Normalize(controlDomain string) error {
-	v.Name = strings.TrimSpace(v.Name)
-	if v.Name == "" || len(v.Name) > 160 {
-		return errors.New("site name must contain 1 to 160 bytes")
-	}
-	u, err := url.Parse(v.PublicURL)
-	if err != nil || u.Scheme != "http" || !validHost(u) || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || (u.EscapedPath() != "" && u.EscapedPath() != "/") {
-		return errors.New("public_url must be an HTTP origin such as http://nas.home:8080")
+func normalizeOrigin(raw, controlDomain string) (domain, origin string, err error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || !validHost(u) || u.ForceQuery || u.RawQuery != "" || strings.Contains(raw, "#") || (u.EscapedPath() != "" && u.EscapedPath() != "/") {
+		return "", "", errors.New("site address must be an HTTP origin such as http://nas.home:8080")
 	}
 	h := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	if h == strings.ToLower(strings.TrimSuffix(controlDomain, ".")) {
-		return errors.New("control plane domain is reserved")
+		return "", "", errors.New("control plane domain is reserved")
 	}
-	v.Domain = h
 	if port := u.Port(); port != "" {
 		u.Host = net.JoinHostPort(h, port)
 	} else if strings.Contains(h, ":") {
@@ -87,7 +85,35 @@ func (v *Site) Normalize(controlDomain string) error {
 	}
 	u.Path = ""
 	u.RawPath = ""
-	v.PublicURL = u.String()
+	return h, u.String(), nil
+}
+
+func (v *Site) Normalize(controlDomain string) error {
+	v.Name = strings.TrimSpace(v.Name)
+	if v.Name == "" || len(v.Name) > 160 {
+		return errors.New("site name must contain 1 to 160 bytes")
+	}
+	var err error
+	v.Domain, v.PublicURL, err = normalizeOrigin(v.PublicURL, controlDomain)
+	if err != nil {
+		return err
+	}
+	if v.Aliases != nil {
+		seenDomains := map[string]bool{v.Domain: true}
+		aliases := make([]string, 0, len(v.Aliases))
+		for _, raw := range v.Aliases {
+			domain, origin, err := normalizeOrigin(raw, controlDomain)
+			if err != nil {
+				return err
+			}
+			if seenDomains[domain] {
+				return fmt.Errorf("duplicate site hostname %q", domain)
+			}
+			seenDomains[domain] = true
+			aliases = append(aliases, origin)
+		}
+		v.Aliases = aliases
+	}
 	upstream, err := url.Parse(v.UpstreamURL)
 	if err != nil || (upstream.Scheme != "http" && upstream.Scheme != "https") || !validHost(upstream) || upstream.RawQuery != "" || upstream.ForceQuery || upstream.Fragment != "" {
 		return errors.New("upstream_url must be an HTTP or HTTPS URL with an optional base path")
@@ -134,21 +160,32 @@ func (v Site) ValidateAuth() error {
 	return nil
 }
 
-const siteColumns = "s.id,s.name,s.domain,s.public_url,s.upstream_url,s.policy,s.enabled,s.insecure_skip_verify,s.upstream_host_mode,s.upstream_host,s.user_auth,s.password_auth"
-const grantIDs = "(SELECT COALESCE(json_agg(g.user_id ORDER BY g.user_id),'[]'::json) FROM site_grants g WHERE g.site_id=s.id)"
+const siteSettings = "s.upstream_url,s.policy,s.enabled,s.insecure_skip_verify,s.upstream_host_mode,s.upstream_host,s.user_auth,s.password_auth"
+const siteColumns = "s.id,s.name,s.domain,s.public_url," + siteSettings
 
-func scanSite(row interface{ Scan(...any) error }, withGrants bool) (Site, error) {
+func scanSite(row interface{ Scan(...any) error }, withAliases, withSummary bool) (Site, error) {
 	var v Site
-	var ids []byte
+	var aliases, ids, usernames []byte
 	dest := []any{&v.ID, &v.Name, &v.Domain, &v.PublicURL, &v.UpstreamURL, &v.Policy, &v.Enabled, &v.InsecureSkipVerify, &v.UpstreamHostMode, &v.UpstreamHost, &v.UserAuth, &v.PasswordAuth}
-	if withGrants {
-		dest = append(dest, &ids)
+	if withAliases {
+		dest = append(dest, &aliases)
+	}
+	if withSummary {
+		dest = append(dest, &ids, &usernames, &v.ActivePasswordCount)
 	}
 	if err := row.Scan(dest...); err != nil {
 		return Site{}, err
 	}
-	if withGrants {
+	if withAliases {
+		if err := json.Unmarshal(aliases, &v.Aliases); err != nil {
+			return Site{}, err
+		}
+	}
+	if withSummary {
 		if err := json.Unmarshal(ids, &v.AllowedUserIDs); err != nil {
+			return Site{}, err
+		}
+		if err := json.Unmarshal(usernames, &v.AllowedUsernames); err != nil {
 			return Site{}, err
 		}
 	}
@@ -156,14 +193,23 @@ func scanSite(row interface{ Scan(...any) error }, withGrants bool) (Site, error
 }
 
 func (s *Store) Sites(ctx context.Context) ([]Site, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT "+siteColumns+","+grantIDs+" FROM sites s ORDER BY s.id")
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+siteColumns+`,
+		COALESCE(o.aliases,'[]'::json), COALESCE(g.ids,'[]'::json), COALESCE(g.names,'[]'::json), COALESCE(p.active,0)
+		FROM sites s
+		LEFT JOIN (SELECT site_id,json_agg(origin ORDER BY position) AS aliases
+			FROM site_origins WHERE position>0 GROUP BY site_id) o ON o.site_id=s.id
+		LEFT JOIN (SELECT a.site_id,json_agg(u.id ORDER BY u.id) AS ids,json_agg(u.username ORDER BY u.id) AS names
+			FROM site_grants a JOIN users u ON u.id=a.user_id GROUP BY a.site_id) g ON g.site_id=s.id
+		LEFT JOIN (SELECT site_id,count(*) AS active FROM site_passwords
+			WHERE enabled AND (expires_at IS NULL OR expires_at>now()) GROUP BY site_id) p ON p.site_id=s.id
+		ORDER BY s.id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []Site{}
 	for rows.Next() {
-		v, err := scanSite(rows, true)
+		v, err := scanSite(rows, true, true)
 		if err != nil {
 			return nil, err
 		}
@@ -173,14 +219,20 @@ func (s *Store) Sites(ctx context.Context) ([]Site, error) {
 }
 
 func (s *Store) SiteByDomain(ctx context.Context, domain string) (Site, error) {
-	return scanSite(s.DB.QueryRowContext(ctx, "SELECT "+siteColumns+" FROM sites s WHERE domain=$1 AND enabled", strings.ToLower(strings.TrimSuffix(domain, "."))), false)
+	return scanSite(s.DB.QueryRowContext(ctx, `SELECT s.id,s.name,o.domain,o.origin,`+siteSettings+`
+		FROM site_origins o JOIN sites s ON s.id=o.site_id WHERE o.domain=$1 AND s.enabled`, strings.ToLower(strings.TrimSuffix(domain, "."))), false, false)
 }
 
 func (s *Store) SiteByID(ctx context.Context, id int64) (Site, error) {
-	return scanSite(s.DB.QueryRowContext(ctx, "SELECT "+siteColumns+" FROM sites s WHERE id=$1 AND enabled", id), false)
+	return scanSite(s.DB.QueryRowContext(ctx, `SELECT `+siteColumns+`,
+		(SELECT COALESCE(json_agg(origin ORDER BY position),'[]'::json) FROM site_origins WHERE site_id=s.id AND position>0)
+		FROM sites s WHERE id=$1 AND enabled`, id), true, false)
 }
 
 func (s *Store) SaveSite(ctx context.Context, v Site) (Site, error) {
+	if v.Aliases == nil {
+		v.Aliases = []string{}
+	}
 	return s.SaveSiteAPI(ctx, v, &v.UserAuth, &v.PasswordAuth)
 }
 
@@ -197,6 +249,17 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 		err = tx.QueryRowContext(ctx, "SELECT user_auth, password_auth FROM sites WHERE id=$1 FOR UPDATE", v.ID).Scan(&oldUser, &oldPassword)
 		if err != nil {
 			return Site{}, err
+		}
+		if v.Aliases == nil {
+			var raw []byte
+			err = tx.QueryRowContext(ctx, `SELECT COALESCE(json_agg(origin ORDER BY position),'[]'::json)
+				FROM site_origins WHERE site_id=$1 AND position>0`, v.ID).Scan(&raw)
+			if err != nil {
+				return Site{}, err
+			}
+			if err = json.Unmarshal(raw, &v.Aliases); err != nil {
+				return Site{}, err
+			}
 		}
 	}
 	v.UserAuth, v.PasswordAuth = oldUser, oldPassword
@@ -224,6 +287,26 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 		}
 	}
 	if err = tx.QueryRowContext(ctx, query, args...).Scan(&v.ID); err != nil {
+		return Site{}, err
+	}
+	if v.Aliases == nil {
+		v.Aliases = []string{}
+	}
+	origins := append([]string{v.PublicURL}, v.Aliases...)
+	domains := make([]string, 0, len(origins))
+	for _, origin := range origins {
+		u, err := url.Parse(origin)
+		if err != nil {
+			return Site{}, err
+		}
+		domains = append(domains, u.Hostname())
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM site_origins WHERE site_id=$1", v.ID); err != nil {
+		return Site{}, err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO site_origins(site_id,domain,origin,position)
+		SELECT $1,o.domain,o.origin,o.n-1 FROM unnest($2::text[], $3::text[]) WITH ORDINALITY o(domain,origin,n)`,
+		v.ID, domains, origins); err != nil {
 		return Site{}, err
 	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM site_grants WHERE site_id=$1", v.ID); err != nil {
