@@ -106,7 +106,7 @@ IPv6 地址去除端口后保留方括号。五种模式均按上游 URL 连接�
 
 点击顶部的用户名进入「我的账户」，可以查看账户信息、编辑邮箱和管理登录方式。管理员也可以在「用户管理」中编辑他人的邮箱。每个账户可以保存多个邮箱，保存时无需收取验证码。邮箱按大小写无关的方式匹配，同一个地址只能分配给一个未删除的账户。
 
-在「我的账户」中添加 Passkey 时，可选择先输入用户名，或让浏览器直接选择账户。登录页提供相应入口。免输用户名需要支持可发现凭据的验证器。Passkey 绑定到控制面的访问域名，开发环境请使用 `http://localhost:18447`。浏览器将 localhost 作为可信来源；普通局域网域名的明文 HTTP 页面无法使用 WebAuthn。[WebAuthn 规范](https://www.w3.org/TR/webauthn-3/) · [安全上下文规范](https://www.w3.org/TR/secure-contexts/)
+在「我的账户」中添加 Passkey 时，可选择先输入用户名，或让浏览器直接选择账户。登录时可直接点击「免用户名 Passkey 登录」，也可在用户名框输入账号，再点击右侧的钥匙图标。免输用户名需要支持可发现凭据的验证器。Passkey 绑定到控制面的访问域名，开发环境请使用 `http://localhost:18447`。浏览器将 localhost 作为可信来源；普通局域网域名的明文 HTTP 页面无法使用 WebAuthn。[WebAuthn 规范](https://www.w3.org/TR/webauthn-3/) · [安全上下文规范](https://www.w3.org/TR/secure-contexts/)
 
 ### 配置第三方登录
 

@@ -38,21 +38,20 @@
     return result.json();
   }
 
+  function loginParameters(form, mode) {
+    // Constructing FormData lets the login widget attach its Turnstile token.
+    // Copy only the fields needed to start a Passkey login.
+    const fields = new FormData(form);
+    const params = new URLSearchParams({mode, csrf_token: fields.get("csrf_token"), continue: fields.get("continue")});
+    if (mode === "named") params.set("username", fields.get("username").trim());
+    if (fields.has("cf-turnstile-response")) params.set("cf-turnstile-response", fields.get("cf-turnstile-response"));
+    return params;
+  }
+
   for (const form of document.querySelectorAll("form[data-passkey]")) {
     const register = form.dataset.passkey === "register";
-    const button = form.querySelector("[data-passkey-submit]");
+    const buttons = form.querySelectorAll("[data-passkey-submit], [data-passkey-mode]");
     const status = form.querySelector("[data-passkey-status]");
-    const username = form.querySelector("[data-passkey-username]");
-    if (username) {
-      const update = () => {
-        const named = form.elements.mode.value === "named";
-        username.hidden = !named;
-        form.elements.username.required = named;
-        form.elements.username.disabled = !named;
-      };
-      form.elements.mode.addEventListener("change", update);
-      update();
-    }
     if (form.dataset.origin && location.origin !== new URL(form.dataset.origin).origin) {
       status.textContent = "请从控制平面地址 " + form.dataset.origin + " 打开此页以使用 Passkey。";
       continue;
@@ -62,27 +61,46 @@
       status.textContent = "当前浏览器或地址无法使用 Passkey。请使用支持 Passkey 的浏览器，并通过 HTTPS 域名或本机 localhost 访问。";
       continue;
     }
-    button.disabled = false;
-    form.addEventListener("submit", async event => {
-      event.preventDefault();
-      button.disabled = true;
+    const beginURL = register ? form.action : form.dataset.passkeyBegin;
+    let busy = false;
+    async function authenticate(mode) {
+      if (busy) return;
+      if (mode === "named" && !form.elements.username.value.trim()) {
+        status.textContent = "请输入用户名。";
+        form.elements.username.focus();
+        return;
+      }
+      busy = true;
+      for (const button of buttons) button.disabled = true;
       status.textContent = "请按浏览器提示验证身份。";
       try {
-        const body = new URLSearchParams(new FormData(form));
-        const begin = await post(form.action, body);
+        const body = register ? new URLSearchParams(new FormData(form)) : loginParameters(form, mode);
+        const begin = await post(beginURL, body);
         const options = {publicKey: publicKeyOptions(begin.options.publicKey, register)};
         const credential = register ? await navigator.credentials.create(options) : await navigator.credentials.get(options);
         if (!credential) throw new Error("没有选择 Passkey。");
-        const result = await post(form.action.replace(/\/begin$/, "/finish"), new URLSearchParams({
+        const result = await post(beginURL.replace(/\/begin$/, "/finish"), new URLSearchParams({
           csrf_token: body.get("csrf_token"), ceremony: begin.ceremony, credential: JSON.stringify(credentialJSON(credential))
         }));
         location.assign(result.redirect);
       } catch (error) {
         status.textContent = error.name === "NotAllowedError" ? "已取消或等待超时，您可以重试。" : error.message;
       } finally {
+        busy = false;
+        for (const button of buttons) button.disabled = false;
         if (!register && window.turnstile && document.querySelector(".cf-turnstile")) window.turnstile.reset();
-        button.disabled = false;
       }
-    });
+    }
+
+    for (const button of buttons) {
+      button.disabled = false;
+      if (!register) button.addEventListener("click", () => authenticate(button.dataset.passkeyMode));
+    }
+    if (register) {
+      form.addEventListener("submit", event => {
+        event.preventDefault();
+        authenticate();
+      });
+    }
   }
 })();
