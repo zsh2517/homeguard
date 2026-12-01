@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"homelab-gateway/internal/audit"
 	"homelab-gateway/internal/store"
 )
 
@@ -85,11 +86,12 @@ func (c console) createPassword(w http.ResponseWriter, r *http.Request, user sto
 		c.passwordError(w, r, user, id, store.ErrBadInput)
 		return
 	}
-	_, err = c.store.CreateSitePassword(r.Context(), id, r.PostForm.Get("name"), r.PostForm.Get("password"), expiry)
+	password, err := c.store.CreateSitePassword(r.Context(), id, r.PostForm.Get("name"), r.PostForm.Get("password"), expiry)
 	if err != nil {
 		c.passwordError(w, r, user, id, err)
 		return
 	}
+	audit.ManagementTarget(r, password.ID, id, "")
 	http.Redirect(w, r, passwordAnchor(id), http.StatusSeeOther)
 }
 
@@ -130,9 +132,15 @@ func (c console) revealPassword(w http.ResponseWriter, r *http.Request, user sto
 		return
 	}
 	if r.Header.Get("Accept") == "text/plain" {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = io.WriteString(w, secret)
+		plaintextPassword(w, secret)
 		return
 	}
-	c.render(w, r, 200, "password.html", map[string]any{"user": user, "title": "查看站点密码", "secret": secret, "back": passwordAnchor(siteID)})
+	c.render(w, r, 200, "password.html", map[string]any{"user": user, "title": "查看站点密码", "secret": secret, "reveal_url": r.URL.Path, "back": passwordAnchor(siteID)})
+}
+
+func plaintextPassword(w http.ResponseWriter, secret string) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = io.WriteString(w, secret)
 }

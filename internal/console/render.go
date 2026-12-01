@@ -20,6 +20,9 @@ var stylesheet []byte
 //go:embed static/site-editor.js
 var siteScript []byte
 
+//go:embed static/password-actions.js
+var passwordScript []byte
+
 type Renderer struct {
 	pages map[string]*exec.Template
 }
@@ -67,7 +70,7 @@ func (r *Renderer) Render(w http.ResponseWriter, status int, page string, ctx ma
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "same-origin")
 	policy := "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'"
-	if page == "site.html" {
+	if page == "site.html" || page == "audit.html" || page == "password.html" {
 		policy += "; script-src 'self'; connect-src 'self'"
 	}
 	if page != "login.html" {
@@ -88,10 +91,16 @@ func (r *Renderer) Styles(w http.ResponseWriter, req *http.Request) {
 	}
 }
 func (r *Renderer) SiteScript(w http.ResponseWriter, req *http.Request) {
+	serveScript(w, req, siteScript)
+}
+func (r *Renderer) PasswordScript(w http.ResponseWriter, req *http.Request) {
+	serveScript(w, req, passwordScript)
+}
+func serveScript(w http.ResponseWriter, req *http.Request, script []byte) {
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-cache")
 	if req.Method != http.MethodHead {
-		_, _ = w.Write(siteScript)
+		_, _ = w.Write(script)
 	}
 }

@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"html"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"homelab-gateway/internal/audit"
 )
 
 func formValue(t *testing.T, page response, name string) string {
@@ -36,6 +39,92 @@ func sitePasswordAction(t *testing.T, sitePath string, editor response) string {
 	return action
 }
 
+func copyCredential(t *testing.T, client *http.Client, endpoint, csrf, auditID string, want int, secret string) {
+	t.Helper()
+	fields := url.Values{"credential_action": {"copy"}, "csrf_token": {csrf}}
+	if auditID != "" {
+		fields.Set("audit_id", auditID)
+	}
+	r, err := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(fields.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Header.Set("Accept", "text/plain")
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := client.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != want {
+		t.Fatalf("copy credential status %d, expected %d", resp.StatusCode, want)
+	}
+	if want == http.StatusOK {
+		if string(body) != secret || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") || !strings.Contains(resp.Header.Get("Cache-Control"), "no-store") {
+			t.Fatal("selected credential response or cache headers incorrect")
+		}
+	} else if strings.Contains(string(body), secret) {
+		t.Fatal("denied copy request disclosed a credential")
+	}
+}
+
+func verifyAuditPageBoundary(t *testing.T, db *sql.DB, admin, visitor *http.Client, control, domain, upstreamPage, password string) {
+	t.Helper()
+	listURL := control + "/audit?" + url.Values{"site": {domain}}.Encode()
+	first := request(t, admin, "GET", listURL, nil, 200)
+	id := formValue(t, first, "audit_id")
+	eventID, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		t.Fatal("invalid audit id")
+	}
+	var newer int
+	if err := db.QueryRow("SELECT count(*) FROM audit_events WHERE site_domain=$1 AND id>$2", domain, eventID).Scan(&newer); err != nil {
+		t.Fatal(err)
+	}
+	if newer >= audit.PageSize {
+		t.Fatal("credential already outside the test's first page")
+	}
+	for i := newer; i < audit.PageSize-1; i++ {
+		request(t, visitor, "GET", upstreamPage, nil, 200)
+	}
+	page := request(t, admin, "GET", listURL, nil, 200)
+	if formValue(t, page, "audit_id") != id {
+		t.Fatal("missing credential at the audit page boundary")
+	}
+	m := regexp.MustCompile(`action="([^"]+)" data-password-actions`).FindSubmatch(page.body)
+	if m == nil {
+		t.Fatal("missing audit action")
+	}
+	postURL, err := url.Parse(html.UnescapeString(string(m[1])))
+	if err != nil || postURL.Path != "/audit" || postURL.Query().Get("through") == "" {
+		t.Fatal("audit form lacks a fixed upper bound")
+	}
+	// A real site access pushes the credential to position 51 in a fresh view.
+	request(t, visitor, "GET", upstreamPage, nil, 200)
+	fresh := request(t, admin, "GET", listURL, nil, 200)
+	needle := `name="audit_id" value="` + id + `"`
+	if strings.Contains(string(fresh.body), needle) {
+		t.Fatal("new query did not refresh the audit window")
+	}
+	copyCredential(t, admin, control+postURL.RequestURI(), formValue(t, page, "csrf_token"), id, 200, password)
+	next := regexp.MustCompile(`href="([^"]+)">下一页`).FindSubmatch(page.body)
+	if next == nil {
+		t.Fatal("missing second page")
+	}
+	nextURL, err := url.Parse(html.UnescapeString(string(next[1])))
+	if err != nil || nextURL.Query().Get("through") != postURL.Query().Get("through") {
+		t.Fatal("pagination changed the audit window")
+	}
+	second := request(t, admin, "GET", control+nextURL.RequestURI(), nil, 200)
+	if strings.Contains(string(second.body), needle) {
+		t.Fatal("credential duplicated across pages")
+	}
+}
+
 func TestSitePasswordAudit(t *testing.T) {
 	exe := os.Getenv("GATEWAY_TEST_BINARY")
 	if exe == "" {
@@ -46,6 +135,11 @@ func TestSitePasswordAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	control, port := startServer(t, binary, true)
+	db, err := sql.Open("pgx", os.Getenv("DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
 	admin, visitor := browser(t), browser(t)
 	request(t, admin, "POST", control+"/api/login", map[string]string{"username": "admin", "password": os.Getenv("GATEWAY_TEST_ADMIN_PASSWORD")}, 200)
 
@@ -55,7 +149,7 @@ func TestSitePasswordAudit(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, r.URL.RequestURI()) }))
 	defer upstream.Close()
 	created := request(t, admin, "POST", control+"/api/sites", map[string]any{"name": "Audit fixture " + tag, "public_url": origin,
-		"upstream_url": upstream.URL, "enabled": true, "policy": "allowlist", "user_auth": false, "password_auth": true}, 201)
+		"upstream_url": upstream.URL, "enabled": true, "policy": "allowlist", "user_auth": false, "password_auth": true, "access_log_mode": "brief"}, 201)
 	var row site
 	if json.Unmarshal(created.body, &row) != nil || row.ID == 0 {
 		t.Fatal("missing new site ID")
@@ -70,6 +164,17 @@ func TestSitePasswordAudit(t *testing.T) {
 	editor = submitForm(t, admin, editor, passwordForm, url.Values{"name": {"Active fixture"}, "password": {password}})
 	action := sitePasswordAction(t, sitePath, editor)
 	editor = submitForm(t, admin, editor, passwordForm, url.Values{"name": {"Expired fixture"}, "password": {expired}, "expires_at": {"2000-01-01T00:00"}})
+	if strings.Contains(string(editor.body), password) || strings.Contains(string(editor.body), expired) {
+		t.Fatal("initial password table contains plaintext")
+	}
+	revealURL := control + action + "/reveal"
+	csrf := formValue(t, editor, "csrf_token")
+	copyCredential(t, admin, revealURL, csrf, "", 200, password)
+	copyCredential(t, admin, revealURL, "", "", 403, password)
+	fallback := submitForm(t, admin, editor, revealURL, url.Values{})
+	if !strings.Contains(string(fallback.body), password) || !strings.Contains(string(fallback.body), "data-password-actions") || strings.Contains(string(fallback.body), expired) {
+		t.Fatal("site password fallback did not show only the selected credential")
+	}
 	dest := "/photos?id=7"
 	attempt := func(input string, want int) response {
 		t.Helper()
@@ -88,6 +193,7 @@ func TestSitePasswordAudit(t *testing.T) {
 	if res := attempt(password, 200); res.url.String() != origin+dest || string(res.body) != dest {
 		t.Fatal("password login did not restore upstream path")
 	}
+	verifyAuditPageBoundary(t, db, admin, visitor, control, domain, origin+dest, password)
 	submitForm(t, admin, editor, control+action, url.Values{"name": {"Active fixture"}})
 	if res := request(t, visitor, "GET", origin+dest, nil, 403); !strings.Contains(string(res.body), "已停用") {
 		t.Fatal("revocation did not terminate existing session")
@@ -103,6 +209,8 @@ func TestSitePasswordAudit(t *testing.T) {
 		t.Fatal("successful audit row should mask the secret by default")
 	}
 	auditID := formValue(t, okPage, "audit_id")
+	copyCredential(t, admin, okURL, formValue(t, okPage, "csrf_token"), auditID, 200, password)
+	copyCredential(t, admin, okURL, "", auditID, 403, password)
 	revealed := submitForm(t, admin, okPage, okURL, url.Values{"audit_id": {auditID}})
 	if !strings.Contains(string(revealed.body), password) {
 		t.Fatal("successful row did not reveal its configured credential")
@@ -118,15 +226,12 @@ func TestSitePasswordAudit(t *testing.T) {
 	}
 	// Failed rows deliberately have no reveal form or ID in the HTML. Obtain the
 	// ID of our own fixture to verify the POST handler also enforces the rule.
-	db, err := sql.Open("pgx", os.Getenv("DATABASE_URL"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
 	var failed int64
 	if err = db.QueryRow(`SELECT id FROM audit_events WHERE site_id=$1 AND reason='invalid_password' AND kind='site_password' ORDER BY id DESC LIMIT 1`, row.ID).Scan(&failed); err != nil {
 		t.Fatal(err)
 	}
+	copyCredential(t, admin, badURL, formValue(t, failure, "csrf_token"), strconv.FormatInt(failed, 10), 404, password)
+	copyCredential(t, admin, badURL, formValue(t, failure, "csrf_token"), auditID, 404, password)
 	denied := submitForm(t, admin, failure, badURL, url.Values{"audit_id": {strconv.FormatInt(failed, 10)}})
 	if !strings.Contains(string(denied.body), "无可查看") || strings.Contains(string(denied.body), password) || strings.Contains(string(denied.body), wrong) {
 		t.Fatal("failed audit row returned sensitive data")
@@ -145,5 +250,7 @@ func TestSitePasswordAudit(t *testing.T) {
 	request(t, ordinary, "POST", control+"/api/login", map[string]string{"username": u.Username, "password": u.Password}, 200)
 	request(t, ordinary, "GET", okURL, nil, 403)
 	profile := request(t, ordinary, "GET", control+"/profile", nil, 200)
+	copyCredential(t, ordinary, revealURL, formValue(t, profile, "csrf_token"), "", 403, password)
+	copyCredential(t, ordinary, okURL, formValue(t, profile, "csrf_token"), auditID, 403, password)
 	request(t, ordinary, "POST", okURL, url.Values{"audit_id": {auditID}, "csrf_token": {formValue(t, profile, "csrf_token")}}, 403)
 }
