@@ -192,11 +192,10 @@ func (s *Service) record(r *http.Request, site store.Site, event audit.Event) {
 // Access decisions and authentication events have separate lifecycles. No
 // request body, parsed form or header is consulted to produce an access event.
 func (s *Service) recordAccess(r *http.Request, site store.Site, event audit.Event) {
-	if strings.HasPrefix(r.URL.Path, "/_gateway/") {
-		return
-	}
 	switch site.AccessLogMode {
 	case "detailed":
+		// The gateway's own login routes have already been dispatched. Other
+		// paths, including upstream routes under /_gateway/, are site requests.
 		event.RequestMethod = r.Method
 		event.RequestPath = r.URL.EscapedPath()
 		event.RequestQuery = r.URL.RawQuery

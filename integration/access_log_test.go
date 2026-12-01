@@ -101,6 +101,7 @@ func TestSiteAccessLogModes(t *testing.T) {
 			sendPost(200)
 			handshake := "handshake-only-" + tag
 			request(t, v, "GET", entry+"/_gateway/oidc/callback?code="+handshake, nil, 400)
+			request(t, v, "GET", entry+"/_gateway/upstream-resource?view=calendar", nil, 200)
 
 			siteInput["policy"] = "allowlist"
 			request(t, admin, "PUT", control+"/api"+sitePath, siteInput, 200)
@@ -138,6 +139,7 @@ func TestSiteAccessLogModes(t *testing.T) {
 			}
 			expected := []accessRow{
 				{method: "public", result: "success", verb: "POST"},
+				{method: "public", result: "success", verb: "GET", path: "/_gateway/upstream-resource", query: "view=calendar"},
 				{result: "failure", reason: "authentication_required", verb: "POST"},
 				{result: "failure", reason: "authentication_required", verb: "GET"},
 				{method: "password", result: "success", verb: "GET"},
@@ -149,11 +151,14 @@ func TestSiteAccessLogModes(t *testing.T) {
 			}
 			for i, want := range expected {
 				want.domain = alias
-				if mode == "detailed" {
+				if want.path == "" {
 					want.path = path
 					want.query = query
-				} else {
+				}
+				if mode != "detailed" {
 					want.verb = ""
+					want.path = ""
+					want.query = ""
 				}
 				if rows[i] != want {
 					t.Errorf("row %d: got %+v, want %+v", i, rows[i], want)
