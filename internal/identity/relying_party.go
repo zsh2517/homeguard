@@ -87,6 +87,11 @@ func (s *Service) Allow(w http.ResponseWriter, r *http.Request, site store.Site)
 			unavailable(w, err)
 			return false
 		}
+		if method != "" {
+			// A known session expired, as distinct from an anonymous request or unknown cookie.
+			event.Reason = "session_expired"
+			s.record(r, site, event)
+		}
 		cookie(w, sessionCookie, "", "/", -1)
 	}
 	// A redirected browser request can only safely resume a GET. Never replay a body.

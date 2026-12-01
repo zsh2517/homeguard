@@ -64,8 +64,12 @@ func (p repository) Client(ctx context.Context, clientID string) (*goidc.Client,
 	if !site.Enabled || !site.UserAuth {
 		return nil, goidc.ErrNotFound
 	}
+	redirects := []string{site.PublicURL + CallbackPath}
+	for _, origin := range site.Aliases {
+		redirects = append(redirects, origin + CallbackPath)
+	}
 	return &goidc.Client{ID: clientID, ClientMeta: goidc.ClientMeta{Name: site.Name, ApplicationType: goidc.ApplicationTypeWeb,
-		RedirectURIs: []string{site.PublicURL + CallbackPath}, GrantTypes: []goidc.GrantType{goidc.GrantAuthorizationCode},
+		RedirectURIs: redirects, GrantTypes: []goidc.GrantType{goidc.GrantAuthorizationCode},
 		ResponseTypes: []goidc.ResponseType{goidc.ResponseTypeCode}, TokenAuthnMethod: goidc.AuthnMethodNone, ScopeIDs: "openid"}}, nil
 }
 
