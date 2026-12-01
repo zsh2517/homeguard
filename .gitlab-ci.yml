@@ -1,0 +1,87 @@
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
+      when: never
+    - if: '$CI_COMMIT_BRANCH'
+
+stages: [verify, integration]
+
+backend:
+  stage: verify
+  image: mirror.gcr.io/library/golang:1.27.4-bookworm
+  variables:
+    CGO_ENABLED: "0"
+  script:
+    - cd be
+    - go mod download
+    - go mod verify
+    - go test ./...
+    - go build -o ../gateway .
+  artifacts:
+    paths: [gateway]
+    expire_in: 1 day
+
+frontend:
+  stage: verify
+  image: mirror.gcr.io/library/node:26.13.1-bookworm-slim
+  script:
+    - cd fe
+    - npm install --global pnpm@12.21.0
+    - pnpm install --frozen-lockfile
+    - pnpm test
+    - pnpm build
+
+postgres:
+  stage: integration
+  needs: [backend]
+  image: mirror.gcr.io/library/postgres:18.7-alpine
+  services:
+    - name: mirror.gcr.io/library/postgres:18.7-alpine
+      alias: postgres
+  variables:
+    POSTGRES_DB: gateway_ci
+    POSTGRES_USER: postgres
+    POSTGRES_PASSWORD: ci_admin
+    PGHOST: postgres
+    PGDATABASE: gateway_ci
+    PGUSER: postgres
+    PGPASSWORD: ci_admin
+    MIGRATION_DATABASE_URL: postgres://gateway_migrator:ci_migrator@postgres:5432/gateway_ci?sslmode=disable
+    DATABASE_URL: postgres://gateway_app:ci_app@postgres:5432/gateway_ci?sslmode=disable
+    LISTEN_ADDR: 127.0.0.1:18447
+  script:
+    - |
+      for i in $(seq 1 30); do
+        if psql -X -Atqc 'SELECT 1' >/dev/null 2>&1; then break; fi
+        sleep 1
+      done
+      psql -X -v ON_ERROR_STOP=1 <<'SQL'
+      CREATE ROLE gateway_migrator LOGIN PASSWORD 'ci_migrator';
+      CREATE ROLE gateway_app LOGIN PASSWORD 'ci_app';
+      REVOKE ALL ON DATABASE gateway_ci FROM PUBLIC;
+      GRANT CONNECT ON DATABASE gateway_ci TO gateway_migrator, gateway_app;
+      ALTER SCHEMA public OWNER TO gateway_migrator;
+      REVOKE ALL ON SCHEMA public FROM PUBLIC;
+      GRANT USAGE ON SCHEMA public TO gateway_app;
+      SQL
+    - ./gateway migrate status
+    - test "$(psql -XAtqc "SELECT to_regclass('public.schema_migrations') IS NULL")" = t
+    - ./gateway migrate up
+    - ./gateway migrate up
+    - test "$(./gateway migrate status)" = 'version=1 dirty=false'
+    - ./gateway migrate down 1
+    - test "$(./gateway migrate status)" = 'version=none dirty=false'
+    - ./gateway migrate up
+    - psql "$MIGRATION_DATABASE_URL" -Xv ON_ERROR_STOP=1 -c 'GRANT SELECT ON public.schema_migrations TO gateway_app'
+    - |
+      unset MIGRATION_DATABASE_URL PGPASSWORD PGUSER
+      ./gateway serve &
+      server_pid=$!
+      trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+      for i in $(seq 1 15); do
+        if wget -q -O /dev/null http://127.0.0.1:18447/healthz; then break; fi
+        kill -0 "$server_pid"
+        sleep 1
+      done
+      wget -O /dev/null http://127.0.0.1:18447/healthz
