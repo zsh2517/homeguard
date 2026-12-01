@@ -27,6 +27,15 @@ func formValue(t *testing.T, page response, name string) string {
 	return string(match[1])
 }
 
+func sitePasswordAction(t *testing.T, sitePath string, editor response) string {
+	t.Helper()
+	action := regexp.MustCompile(regexp.QuoteMeta(sitePath) + `/passwords/[0-9]+`).FindString(string(editor.body))
+	if action == "" {
+		t.Fatal("missing site-password edit action")
+	}
+	return action
+}
+
 func TestSitePasswordAudit(t *testing.T) {
 	exe := os.Getenv("GATEWAY_TEST_BINARY")
 	if exe == "" {
@@ -59,10 +68,7 @@ func TestSitePasswordAudit(t *testing.T) {
 	wrong := "typo-" + tag
 	passwordForm := control + sitePath + "/passwords"
 	editor = submitForm(t, admin, editor, passwordForm, url.Values{"name": {"Active fixture"}, "password": {password}})
-	action := regexp.MustCompile(regexp.QuoteMeta(sitePath) + `/passwords/[0-9]+`).FindString(string(editor.body))
-	if action == "" {
-		t.Fatal("missing site-password edit action")
-	}
+	action := sitePasswordAction(t, sitePath, editor)
 	editor = submitForm(t, admin, editor, passwordForm, url.Values{"name": {"Expired fixture"}, "password": {expired}, "expires_at": {"2000-01-01T00:00"}})
 	dest := "/photos?id=7"
 	attempt := func(input string, want int) response {
@@ -134,8 +140,7 @@ func TestSitePasswordAudit(t *testing.T) {
 		t.Fatal("invalid user fixture")
 	}
 	t.Cleanup(func() {
-		user.Enabled = false
-		request(t, admin, "PUT", fmt.Sprintf("%s/api/users/%d", control, user.ID), user, 200)
+		request(t, admin, "DELETE", fmt.Sprintf("%s/api/users/%d", control, user.ID), nil, 204)
 	})
 	request(t, ordinary, "POST", control+"/api/login", map[string]string{"username": u.Username, "password": u.Password}, 200)
 	request(t, ordinary, "GET", okURL, nil, 403)

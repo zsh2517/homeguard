@@ -188,3 +188,22 @@ func (s *Service) record(r *http.Request, site store.Site, event audit.Event) {
 		audit.Write(s.db.DB, r, event)
 	}
 }
+
+// Access decisions and authentication events have separate lifecycles. No
+// request body, parsed form or header is consulted to produce an access event.
+func (s *Service) recordAccess(r *http.Request, site store.Site, event audit.Event) {
+	if strings.HasPrefix(r.URL.Path, "/_gateway/") {
+		return
+	}
+	switch site.AccessLogMode {
+	case "detailed":
+		event.RequestMethod = r.Method
+		event.RequestPath = r.URL.EscapedPath()
+		event.RequestQuery = r.URL.RawQuery
+	case "brief":
+	default:
+		return
+	}
+	event.Kind = "site_access"
+	s.record(r, site, event)
+}

@@ -56,12 +56,14 @@ func (s *Service) Allow(w http.ResponseWriter, r *http.Request, site store.Site)
 		return false
 	}
 	if site.Policy == "public" {
+		s.recordAccess(r, site, audit.Event{Result: "success", Method: "public"})
 		return true
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
+	missing := audit.Event{Result: "failure", Reason: "authentication_required"}
 	if c, err := r.Cookie(sessionCookie); err == nil && len(c.Value) == 43 {
 		allowed, username, method, err := s.db.CheckSiteSession(r.Context(), site.ID, digest(c.Value))
-		event := audit.Event{Kind: "site_access", Result: "failure", Method: method, Username: username}
+		event := audit.Event{Result: "failure", Method: method, Username: username}
 		if err == nil {
 			if allowed {
 				event.Result = "success"
@@ -69,7 +71,7 @@ func (s *Service) Allow(w http.ResponseWriter, r *http.Request, site store.Site)
 				event.Reason = "access_denied"
 				siteError(w, site, r.URL.RequestURI(), 403, "没有站点访问权限", "当前凭据没有访问此站点的权限，请联系站点管理员。")
 			}
-			s.record(r, site, event)
+			s.recordAccess(r, site, event)
 			return allowed
 		}
 		if errors.Is(err, store.ErrSitePasswordDisabled) || errors.Is(err, store.ErrSitePasswordExpired) {
@@ -79,7 +81,7 @@ func (s *Service) Allow(w http.ResponseWriter, r *http.Request, site store.Site)
 				reason, title = "password_expired", "独立密码已过期"
 			}
 			event.Reason = reason
-			s.record(r, site, event)
+			s.recordAccess(r, site, event)
 			siteError(w, site, r.URL.RequestURI(), 403, title, "请重新登录，或联系站点管理员。")
 			return false
 		}
@@ -90,10 +92,11 @@ func (s *Service) Allow(w http.ResponseWriter, r *http.Request, site store.Site)
 		if method != "" {
 			// A known session expired, as distinct from an anonymous request or unknown cookie.
 			event.Reason = "session_expired"
-			s.record(r, site, event)
+			missing = event
 		}
 		cookie(w, sessionCookie, "", "/", -1)
 	}
+	s.recordAccess(r, site, missing)
 	// A redirected browser request can only safely resume a GET. Never replay a body.
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		visitor.Error(w, http.StatusUnauthorized, "需要登录", "请在浏览器中登录此站点后重新发送请求。")
@@ -210,12 +213,12 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request, site store.Si
 	var allowed bool
 	err = s.db.DB.QueryRowContext(ctx, `WITH actor AS (
         SELECT c.id,c.expires_at,u.username,u.id AS user_id FROM control_sessions c JOIN users u ON u.id=c.user_id
-        WHERE c.id=$3 AND u.id=$4 AND u.enabled AND c.expires_at>now()
+        WHERE c.id=$3 AND u.id=$4 AND u.enabled AND u.deleted_at IS NULL AND c.expires_at>now()
     ), issued AS (
         INSERT INTO site_sessions(id,site_id,control_id,expires_at)
         SELECT $1,s.id,a.id,a.expires_at FROM sites s, actor a
-        WHERE s.id=$2 AND s.user_auth AND s.enabled AND (s.policy IN ('public','authenticated')
-        OR EXISTS (SELECT FROM site_grants g WHERE g.site_id=s.id AND g.user_id=a.user_id))
+        WHERE s.id=$2 AND s.user_auth AND s.enabled AND s.deleted_at IS NULL AND (s.policy IN ('public','authenticated')
+        OR EXISTS (SELECT FROM site_grants g WHERE g.site_id=s.id AND g.user_id=a.user_id AND g.deleted_at IS NULL))
         FOR SHARE OF s RETURNING 1)
     SELECT username,EXISTS(SELECT FROM issued) FROM actor`, digest(session), site.ID, claims.SID, userID).Scan(&event.Username, &allowed)
 	if errors.Is(err, sql.ErrNoRows) {
