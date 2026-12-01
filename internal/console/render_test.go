@@ -16,13 +16,15 @@ func TestEmbeddedTemplates(t *testing.T) {
 	user := store.User{ID: 4, Username: "owner", Role: "admin", Enabled: true}
 	site := store.Site{ID: 7, Name: "<unsafe>", AllowedUserIDs: []int64{4}, AllowedUsernames: []string{"reader"}, Aliases: []string{"http://alias.home:8080"}, UserAuth: true, PasswordAuth: true, Policy: "allowlist", ActivePasswordCount: 2, UpstreamHostMode: "custom", UpstreamHost: "service:8443", Enabled: true}
 	ctx := map[string]any{"user": user, "users": []store.User{user}, "account": user, "sites": siteRows([]store.Site{site}), "site": site, "passwords": []passwordRow{{ID: 19, Name: "family"}}, "secret": "not-sent-on-edit", "action": "/sites/7", "csrf_token": "form-proof", "continue_path": "/oidc/authorize?state=abc&scope=openid"}
+	ctx["misc"] = store.MiscSettings{}
 	for page, parts := range map[string][]string{
-		"login.html":   {`action="/login"`, "state=abc&amp;scope=openid"},
-		"site.html":    {`name="allowed_user_ids" value="4" checked`, `value="custom" selected`, `value="service:8443"`, "/sites/7/passwords/19/reveal", "href=\"#user-access\"", "&lt;unsafe&gt;"},
-		"sites.html":   {"/sites/7/edit", "/sites/7/delete", "&lt;unsafe&gt;", "<li>http://alias.home:8080</li>", "Host: service:8443", "指定用户（1）", "reader", "有效独立密码（2）"},
-		"profile.html": {"我的账户", "owner"},
-		"users.html":   {"/users/4/edit", "管理员"},
-		"user.html":    {`value="owner"`, "新密码"},
+		"login.html":       {`action="/login"`, "state=abc&amp;scope=openid"},
+		"site.html":        {`name="allowed_user_ids" value="4" checked`, `value="custom" selected`, `value="service:8443"`, "/sites/7/passwords/19/reveal", "href=\"#user-access\"", "&lt;unsafe&gt;"},
+		"sites.html":       {"/sites/7/edit", "/sites/7/delete", "&lt;unsafe&gt;", "<li>http://alias.home:8080</li>", "Host: service:8443", "指定用户（1）", "reader", "有效独立密码（2）"},
+		"profile.html":     {"我的账户", "owner"},
+		"users.html":       {"/users/4/edit", "管理员"},
+		"user.html":        {`value="owner"`, "新密码"},
+		"system-misc.html": {`action="/system/misc"`, `name="show_site_name_on_error">`, "错误页面显示站点名称"},
 	} {
 		t.Run(page, func(t *testing.T) {
 			w := httptest.NewRecorder()

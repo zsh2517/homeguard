@@ -49,7 +49,7 @@ func NewRenderer() (*Renderer, error) {
 	r := &Renderer{pages: make(map[string]*exec.Template)}
 	for _, name := range []string{
 		"login.html", "external-error.html", "sites.html", "site.html", "users.html", "user.html", "profile.html", "password.html", "audit.html", "audit-cleanup.html", "user-delete.html",
-		"register.html", "system-registration.html", "system-invitations.html", "system-filing.html", "system-proxy.html", "system-captcha.html", "system-mail.html",
+		"register.html", "system-registration.html", "system-invitations.html", "system-filing.html", "system-proxy.html", "system-captcha.html", "system-mail.html", "system-misc.html",
 	} {
 		page, err := exec.NewTemplate("/"+name, cfg, loader, gonja.DefaultEnvironment)
 		if err != nil {
