@@ -6,6 +6,8 @@ export type SiteInput = {
   name: string
   public_url: string
   upstream_url: string
+  upstream_host_mode: 'upstream' | 'request' | 'custom'
+  upstream_host: string
   enabled: boolean
   policy: Policy
   allowed_user_ids: number[]

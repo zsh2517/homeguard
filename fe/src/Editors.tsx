@@ -40,6 +40,7 @@ export function SiteEditor({ site, users, busy, save, close }: Actions & {
 }) {
   const [policy, setPolicy] = useState<Policy>(site?.policy ?? 'allowlist')
   const [upstream, setUpstream] = useState(site?.upstream_url ?? '')
+  const [hostMode, setHostMode] = useState<SiteInput['upstream_host_mode']>(site?.upstream_host_mode ?? 'upstream')
   const https = /^https:\/\//i.test(upstream.trim())
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -48,6 +49,8 @@ export function SiteEditor({ site, users, busy, save, close }: Actions & {
       name: String(data.get('name')).trim(),
       public_url: String(data.get('public_url')).trim(),
       upstream_url: upstream.trim(),
+      upstream_host_mode: hostMode,
+      upstream_host: hostMode === 'custom' ? String(data.get('upstream_host')).trim() : '',
       policy,
       enabled: data.has('enabled'),
       insecure_skip_verify: https && data.has('insecure_skip_verify'),
@@ -59,6 +62,11 @@ export function SiteEditor({ site, users, busy, save, close }: Actions & {
     <label>站点名称<input autoFocus name="name" required defaultValue={site?.name} /></label>
     <label>入口地址<input type="url" name="public_url" required placeholder="http://app.home.arpa" defaultValue={site?.public_url} /></label>
     <label>上游地址<input type="url" name="upstream_url" required placeholder="http://server:8080" value={upstream} onChange={e => setUpstream(e.target.value)} /></label>
+    <label>回源 Host<select value={hostMode} onChange={e => setHostMode(e.target.value as SiteInput['upstream_host_mode'])} aria-describedby="host-mode-help">
+      <option value="upstream">回源域名</option><option value="request">请求域名（保留原始 Host 和端口）</option><option value="custom">自定义 Host</option>
+    </select></label>
+    {hostMode === 'custom' && <label>自定义 Host<input required name="upstream_host" placeholder="app.internal:8443" defaultValue={site?.upstream_host} /></label>}
+    <small id="host-mode-help">此设置控制转发给上游的 Host 请求头。连接地址和 HTTPS 证书校验域名均取自上游地址。</small>
     {https && <label className="toggle"><input type="checkbox" name="insecure_skip_verify" defaultChecked={site?.insecure_skip_verify} />跳过上游 TLS 证书校验</label>}
     <label>访问权限<select value={policy} onChange={e => setPolicy(e.target.value as Policy)}>
       {Object.entries(policyLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}

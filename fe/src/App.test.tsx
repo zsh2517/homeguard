@@ -47,6 +47,9 @@ test('管理员保存站点 ACL 与 HTTPS 证书校验选项', async () => {
   fireEvent.change(screen.getByLabelText('站点名称'), { target: { value: 'Docs' } })
   fireEvent.change(screen.getByLabelText('入口地址'), { target: { value: 'http://docs.home.arpa' } })
   fireEvent.change(screen.getByLabelText('上游地址'), { target: { value: 'https://docs.internal' } })
+  const hostMode = screen.getByLabelText('回源 Host') as HTMLSelectElement
+  expect(hostMode.value).toBe('upstream')
+  fireEvent.change(hostMode, { target: { value: 'request' } })
   const tls = screen.getByLabelText('跳过上游 TLS 证书校验') as HTMLInputElement
   expect(tls.checked).toBe(false)
   fireEvent.click(tls)
@@ -54,7 +57,37 @@ test('管理员保存站点 ACL 与 HTTPS 证书校验选项', async () => {
   fireEvent.click(screen.getByLabelText('reader'))
   fireEvent.click(screen.getByRole('button', { name: '保存' }))
   await waitFor(() => expect(saved).toEqual({ name: 'Docs', public_url: 'http://docs.home.arpa', upstream_url: 'https://docs.internal',
-    allowed_user_ids: [9], enabled: true, policy: 'allowlist', insecure_skip_verify: true }))
+    allowed_user_ids: [9], enabled: true, policy: 'allowlist', insecure_skip_verify: true, upstream_host_mode: 'request', upstream_host: '' }))
+})
+
+test.each([
+  { mode: 'request', host: '', nextMode: 'custom', nextHost: 'origin.internal:8443' },
+  { mode: 'custom', host: 'legacy.internal', nextMode: 'upstream', nextHost: '' },
+])('编辑站点从 $mode 切换到 $nextMode 并保存', async ({ mode, host, nextMode, nextHost }) => {
+  const site = { id: 5, name: 'Docs', domain: 'docs.home.arpa', public_url: 'http://docs.home.arpa:8080',
+    upstream_url: 'https://docs.internal', policy: 'public', enabled: true, insecure_skip_verify: false,
+    allowed_user_ids: [], upstream_host_mode: mode, upstream_host: host }
+  let saved: unknown
+  vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+    if (url === '/api/me') return response(admin)
+    if (url === '/api/users') return response([admin])
+    if (url === '/api/sites/5' && options.method === 'PUT') {
+      saved = JSON.parse(String(options.body))
+      return response(saved)
+    }
+    return response([site])
+  })
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: '编辑' }))
+  const hostMode = screen.getByLabelText('回源 Host') as HTMLSelectElement
+  expect(hostMode.value).toBe(mode)
+  if (mode === 'custom') expect((screen.getByLabelText('自定义 Host') as HTMLInputElement).value).toBe(host)
+  fireEvent.change(hostMode, { target: { value: nextMode } })
+  if (nextMode === 'custom') fireEvent.change(screen.getByLabelText('自定义 Host'), { target: { value: nextHost } })
+  fireEvent.click(screen.getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(saved).toMatchObject({
+    upstream_host_mode: nextMode, upstream_host: nextHost, upstream_url: 'https://docs.internal', insecure_skip_verify: false,
+  }))
 })
 
 test('编辑用户时留空密码不会覆盖原密码', async () => {
