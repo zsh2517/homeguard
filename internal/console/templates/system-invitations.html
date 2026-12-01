@@ -1,0 +1,32 @@
+{% extends "/system-base.html" %}
+{% block settings %}
+<div class="grid gap-5">
+{% if issued_code %}
+<section class="editor" aria-label="新建的邀请码">
+  <h2 class="text-xl font-semibold">邀请码已创建</h2>
+  <label>一次性邀请码<input readonly value="{{ issued_code }}"></label>
+  <label>邀请链接<input readonly value="{{ issued_link }}"></label>
+  <p class="help">请保存邀请码或链接，离开此页后仅能查看使用状态。</p>
+</section>
+{% endif %}
+<form class="editor" method="post" action="/system/invitations">
+  {% include "/csrf.html" %}
+  <h2 class="text-xl font-semibold">创建邀请码</h2>
+  <label>到期时间（UTC+8）<input type="datetime-local" name="expires_at" step="any"><span class="help">留空时自创建时起 7 天有效。每个邀请码可注册一个普通账户。</span></label>
+  <div class="actions"><button class="primary">创建邀请码</button></div>
+</form>
+{% if invites %}
+<div class="sheet"><table class="w-full text-sm">
+  <thead><tr><th>编号</th><th>创建时间（UTC+8）</th><th>状态</th><th>注册用户</th><th>到期时间（UTC+8）</th><th>操作</th></tr></thead>
+  <tbody>{% for item in invites %}<tr>
+    <td>#{{ item.ID }}</td><td>{{ item.Created }}</td><td>{{ item.Status }}</td><td>{% if item.Username %}{{ item.Username }}{% else %}—{% endif %}</td>
+    <td>{% if item.Editable %}<input form="expiry-{{ item.ID }}" aria-label="邀请码 {{ item.ID }} 到期时间" type="datetime-local" step="any" name="expires_at" value="{{ item.Expiry }}" required>{% else %}{{ item.Expiry }}{% endif %}</td>
+    <td>{% if item.Editable %}<div class="flex gap-2">
+      <form id="expiry-{{ item.ID }}" action="/system/invitations/{{ item.ID }}/expiry" method="post">{% include "/csrf.html" %}<button class="button whitespace-nowrap">保存时间</button></form>
+      <form action="/system/invitations/{{ item.ID }}/disable" method="post">{% include "/csrf.html" %}<button class="button">停用</button></form>
+    </div>{% else %}—{% endif %}</td>
+  </tr>{% endfor %}</tbody>
+</table></div>
+{% else %}<p class="card p-5">暂无邀请码。</p>{% endif %}
+</div>
+{% endblock %}

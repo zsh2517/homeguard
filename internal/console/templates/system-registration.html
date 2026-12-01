@@ -1,0 +1,17 @@
+{% extends "/system-base.html" %}
+{% block settings %}
+<form method="post" action="/system/registration" class="editor">
+  {% include "/csrf.html" %}
+  <fieldset class="grid gap-3">
+    <legend class="mb-3 text-xl font-semibold">开放注册</legend>
+    <label class="toggle"><input type="radio" name="mode" value="closed"{% if mode == "closed" %} checked{% endif %} required>不开放</label>
+    <label class="toggle"><input type="radio" name="mode" value="domains"{% if mode == "domains" %} checked{% endif %}>限制邮箱后缀</label>
+    <label class="toggle"><input type="radio" name="mode" value="open"{% if mode == "open" %} checked{% endif %}>完全开放</label>
+  </fieldset>
+  <label>允许注册的邮箱域名<textarea name="domains" rows="3" placeholder="example.com" spellcheck="false">{{ domains }}</textarea>
+    <span class="help">每行一个域名，按完整邮箱域名匹配。注册时使用用户填写的地址。</span>
+  </label>
+  <p class="help">现有用户可继续登录。持有有效邀请码的用户在三种模式下均可注册。</p>
+  <div class="actions"><button class="primary">保存注册设置</button></div>
+</form>
+{% endblock %}
