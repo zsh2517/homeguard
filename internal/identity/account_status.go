@@ -65,24 +65,27 @@ func accountPolicy(db accountDirectory, issuer string) goidc.AuthnFunc {
 
 // Browsers serialize an HTTP origin without its default port. All other
 // port numbers, the scheme and the full hostname remain significant.
-func registeredOrigin(origin string, site store.Site) bool {
-	matches := func(registered string) bool {
-		if registered == origin {
-			return true
-		}
-		u, err := url.Parse(registered)
-		if err != nil || u.Scheme != "http" {
-			return false
-		}
-		switch u.Port() {
-		case "80":
-			return origin == strings.TrimSuffix(registered, ":80")
-		case "":
-			return origin == registered+":80"
-		}
+func matchesHTTPOrigin(registered, origin string) bool {
+	if registered == origin {
+		return true
+	}
+	u, err := url.Parse(registered)
+	if err != nil || u.Scheme != "http" {
 		return false
 	}
-	return matches(site.PublicURL) || slices.ContainsFunc(site.Aliases, matches)
+	switch u.Port() {
+	case "80":
+		return origin == strings.TrimSuffix(registered, ":80")
+	case "":
+		return origin == registered+":80"
+	}
+	return false
+}
+
+func registeredOrigin(origin string, site store.Site) bool {
+	return matchesHTTPOrigin(site.PublicURL, origin) || slices.ContainsFunc(site.Aliases, func(alias string) bool {
+		return matchesHTTPOrigin(alias, origin)
+	})
 }
 
 // Lax cookies can be withheld on a cross-site subresource request. A top-level
