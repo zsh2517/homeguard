@@ -9,7 +9,7 @@ import (
 )
 
 type Filter struct {
-	Operation, Target                                string
+	Operation, Target, App                           string
 	Kind, Result, Method, Site, Username, IP, Reason string
 	RequestMethod, RequestPath, RequestQuery         string
 	From, Until                                      time.Time
@@ -57,6 +57,13 @@ func List(ctx context.Context, db *sql.DB, f Filter) ([]Row, bool, error) {
 		args = append(args, f.Target)
 		n := len(args)
 		predicates = append(predicates, fmt.Sprintf("(target_id::text=$%[1]d OR strpos(target_name,$%[1]d)>0)", n))
+	}
+	if f.App != "" {
+		// Match the recorded name even after a rename. The stable client ID
+		// still resolves through a soft-deleted application.
+		add(`((kind='external_authorization' OR (kind='management' AND starts_with(operation,'external_app.')))
+			AND (target_id::text=$%[1]d OR strpos(lower(target_name),lower($%[1]d))>0 OR
+			target_id=(SELECT id FROM external_apps WHERE client_id=$%[1]d)))`, f.App)
 	}
 	if f.RequestQuery != "" {
 		add("strpos(request_query, $%d) > 0", f.RequestQuery)

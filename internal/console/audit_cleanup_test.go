@@ -13,7 +13,7 @@ import (
 func TestCleanupScopesShareSnapshotAndPredicate(t *testing.T) {
 	for _, tc := range []struct{ scope, want string }{
 		{"all", ""}, {"access", "kind = 'site_access'"}, {"access_path", "kind = 'site_access'\n  AND request_path <> ''"},
-		{"login", "kind IN ('account_login', 'oidc_login', 'site_password')"},
+		{"login", "kind IN ('account_login', 'oidc_login', 'site_password', 'external_authorization')"}, {"external_authorization", "kind = 'external_authorization'"},
 		{"account_login", "kind = 'account_login'"}, {"oidc_login", "kind = 'oidc_login'"}, {"site_password", "kind = 'site_password'"},
 		{"registration", "kind = 'registration'"},
 	} {

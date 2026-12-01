@@ -56,7 +56,7 @@ func fail(w http.ResponseWriter, code int, msg string) {
 func storeError(w http.ResponseWriter, err error) {
 	var pg *pgconn.PgError
 	switch {
-	case errors.Is(err, store.ErrInvalidEmail):
+	case errors.Is(err, store.ErrInvalidEmail), errors.Is(err, store.ErrPrimaryRequired), errors.Is(err, store.ErrImmutableUsername):
 		fail(w, 400, err.Error())
 	case errors.Is(err, store.ErrEmailInUse):
 		fail(w, 409, err.Error())
@@ -185,12 +185,6 @@ func (a api) admin(next http.HandlerFunc) http.HandlerFunc {
 }
 func (a api) me(w http.ResponseWriter, r *http.Request) {
 	if u, ok := a.session(w, r); ok {
-		emails, err := a.store.UserEmails(r.Context(), u.ID)
-		if err != nil {
-			storeError(w, err)
-			return
-		}
-		u.Emails = emails
 		result(w, 200, u)
 	}
 }
@@ -209,7 +203,9 @@ func (a api) saveUser(w http.ResponseWriter, r *http.Request) {
 	}
 	var data struct {
 		store.User
-		Password string `json:"password"`
+		Password     string  `json:"password"`
+		Nickname     *string `json:"nickname"`
+		PrimaryEmail *string `json:"primary_email"`
 	}
 	data.Enabled = true
 	data.Role = "user"
@@ -230,7 +226,7 @@ func (a api) saveUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	u, err := a.store.SaveUser(r.Context(), data.User, hash)
+	u, err := a.store.SaveUserProfile(r.Context(), data.User, hash, data.Nickname, data.PrimaryEmail)
 	if err != nil {
 		storeError(w, err)
 		return

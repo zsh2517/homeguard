@@ -6,9 +6,10 @@
   <input type="hidden" name="continue" value="{{ continue_path }}">
   {% if mode == "closed" %}<p class="text-sm">当前仅接受邀请码注册。</p>{% endif %}
   {% if mode == "domains" %}<p class="text-sm">开放注册的邮箱域名为 {{ domains }}。使用有效邀请码可直接注册。</p>{% endif %}
-  <label>用户名<input name="username" autocomplete="username" maxlength="64" value="{{ username }}" required autofocus></label>
+  <label>用户名<input name="username" autocomplete="username" maxlength="64" value="{{ username }}" required autofocus><span class="help">创建后不可修改。</span></label>
+  <label>昵称（选填）<input name="nickname" autocomplete="nickname" value="{{ nickname }}"></label>
   <label>密码<input name="password" type="password" autocomplete="new-password" minlength="8" required><span class="help">8 至 72 字节。</span></label>
-  <label>邮箱地址<input name="email" type="email" autocomplete="email" value="{{ email }}">{% if mode != "domains" %}<span class="help">选填，可在注册后设置。</span>{% endif %}</label>
+  <label>主邮箱<input name="email" type="email" autocomplete="email" value="{{ email }}">{% if mode != "domains" %}<span class="help">选填，可在注册后设置。</span>{% endif %}</label>
   <label>邀请码<input name="invite" autocomplete="off" value="{{ invite }}"{% if mode == "closed" %} required{% endif %}></label>
   {% include "/turnstile.html" %}
   <div class="actions"><a class="button" href="{{ login_url }}">返回登录</a><button class="primary">注册</button></div>

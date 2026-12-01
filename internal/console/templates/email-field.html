@@ -1,4 +1,7 @@
-<label>邮箱地址
+<label>主邮箱<input name="primary_email" type="email" autocomplete="email" value="{{ primary_email }}">
+  <span class="help">向获准读取邮箱的外部应用提供此地址。</span>
+</label>
+<label>其他邮箱
   <textarea name="emails" rows="3" autocomplete="off" spellcheck="false" autocapitalize="none">{{ email_lines }}</textarea>
-  <span class="help">每行一个地址。外部登录时，网关会用这些地址匹配账户。</span>
+  <span class="help">每行一个地址。使用第三方登录网关时，可匹配主邮箱或其他邮箱。</span>
 </label>

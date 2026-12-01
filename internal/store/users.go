@@ -24,11 +24,13 @@ type Store struct {
 }
 
 type User struct {
-	ID       int64    `json:"id"`
-	Username string   `json:"username"`
-	Role     string   `json:"role"`
-	Enabled  bool     `json:"enabled"`
-	Emails   []string `json:"emails,omitempty"`
+	ID           int64    `json:"id"`
+	Username     string   `json:"username"`
+	Nickname     string   `json:"nickname"`
+	PrimaryEmail string   `json:"primary_email"`
+	Role         string   `json:"role"`
+	Enabled      bool     `json:"enabled"`
+	Emails       []string `json:"emails,omitempty"`
 }
 
 const ControlCookie = "gw_control"
@@ -36,6 +38,7 @@ const SessionLifetime = 12 * time.Hour
 
 var usernamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._@-]{0,63}$`)
 var ErrBadInput = errors.New("invalid request")
+var ErrImmutableUsername = errors.New("username cannot be changed")
 var ErrLastAdmin = errors.New("at least one enabled administrator is required")
 var ErrCredentials = errors.New("invalid username or password")
 
@@ -80,20 +83,32 @@ func (s *Store) BootstrapAdmin(ctx context.Context, username, password string) e
 	return audit.CommitManagement(audit.BootstrapContext(ctx), tx, id, 0, username)
 }
 
+const profileColumns = "u.id,u.username,u.nickname,u.role,u.enabled," + primaryEmailSQL + "," + emailListSQL
+
+func scanProfile(row interface{ Scan(...any) error }) (User, error) {
+	var u User
+	var raw []byte
+	err := row.Scan(&u.ID, &u.Username, &u.Nickname, &u.Role, &u.Enabled, &u.PrimaryEmail, &raw)
+	if err == nil {
+		err = json.Unmarshal(raw, &u.Emails)
+	}
+	return u, err
+}
+
+func (s *Store) UserByID(ctx context.Context, id int64) (User, error) {
+	return scanProfile(s.DB.QueryRowContext(ctx, "SELECT "+profileColumns+" FROM users u WHERE u.id=$1 AND u.deleted_at IS NULL", id))
+}
+
 func (s *Store) Users(ctx context.Context) ([]User, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT u.id,u.username,u.role,u.enabled,"+emailListSQL+" FROM users u WHERE u.deleted_at IS NULL ORDER BY u.id")
+	rows, err := s.DB.QueryContext(ctx, "SELECT "+profileColumns+" FROM users u WHERE u.deleted_at IS NULL ORDER BY u.id")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	users := []User{}
 	for rows.Next() {
-		var u User
-		var rawEmails []byte
-		if err = rows.Scan(&u.ID, &u.Username, &u.Role, &u.Enabled, &rawEmails); err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal(rawEmails, &u.Emails); err != nil {
+		u, err := scanProfile(rows)
+		if err != nil {
 			return nil, err
 		}
 		users = append(users, u)
@@ -101,8 +116,19 @@ func (s *Store) Users(ctx context.Context) ([]User, error) {
 	return users, rows.Err()
 }
 
-// SaveUser serializes role changes so concurrent demotions cannot remove the last administrator.
 func (s *Store) SaveUser(ctx context.Context, u User, newHash string) (User, error) {
+	var nickname, primary *string
+	if u.Nickname != "" {
+		nickname = &u.Nickname
+	}
+	if u.PrimaryEmail != "" {
+		primary = &u.PrimaryEmail
+	}
+	return s.SaveUserProfile(ctx, u, newHash, nickname, primary)
+}
+
+// Omitted fields from existing API clients preserve profile information.
+func (s *Store) SaveUserProfile(ctx context.Context, u User, newHash string, nickname, primary *string) (User, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return User{}, err
@@ -112,11 +138,15 @@ func (s *Store) SaveUser(ctx context.Context, u User, newHash string) (User, err
 		return User{}, err
 	}
 	if u.ID == 0 {
-		err = tx.QueryRowContext(ctx, `INSERT INTO users(username,role,enabled,password_hash)
-            VALUES($1,$2,$3,$4) RETURNING id`, u.Username, u.Role, u.Enabled, newHash).Scan(&u.ID)
+		err = tx.QueryRowContext(ctx, `INSERT INTO users(username,role,enabled,password_hash,nickname)
+            VALUES($1,$2,$3,$4,COALESCE($5,'')) RETURNING id,nickname`, u.Username, u.Role, u.Enabled, newHash, nickname).Scan(&u.ID, &u.Nickname)
 	} else {
-		err = tx.QueryRowContext(ctx, `UPDATE users SET username=$2,role=$3,enabled=$4,
-            password_hash=COALESCE(NULLIF($5,''),password_hash) WHERE id=$1 AND deleted_at IS NULL RETURNING id`, u.ID, u.Username, u.Role, u.Enabled, newHash).Scan(&u.ID)
+		var username string
+		err = tx.QueryRowContext(ctx, `UPDATE users SET role=$2,enabled=$3,nickname=COALESCE($4,nickname),
+            password_hash=COALESCE(NULLIF($5,''),password_hash) WHERE id=$1 AND deleted_at IS NULL RETURNING username,nickname`, u.ID, u.Role, u.Enabled, nickname, newHash).Scan(&username, &u.Nickname)
+		if err == nil && username != u.Username {
+			return User{}, ErrImmutableUsername
+		}
 	}
 	if err != nil {
 		return User{}, err
@@ -130,12 +160,12 @@ func (s *Store) SaveUser(ctx context.Context, u User, newHash string) (User, err
 		}
 	}
 	summary := fmt.Sprintf("role=%s enabled=%t password_set=%t", u.Role, u.Enabled, newHash != "")
-	if u.Emails != nil {
-		u.Emails, err = replaceEmails(ctx, tx, u.ID, u.Emails)
+	if u.Emails != nil || primary != nil {
+		u.Emails, u.PrimaryEmail, err = replaceEmails(ctx, tx, u.ID, u.Emails, primary)
 		summary += fmt.Sprintf(" emails=%d", len(u.Emails))
 	} else {
 		// Existing API clients may update a user without sending emails.
-		u.Emails, err = readEmails(ctx, tx, u.ID)
+		u.Emails, u.PrimaryEmail, err = readEmails(ctx, tx, u.ID)
 	}
 	if err != nil {
 		return User{}, err
@@ -210,7 +240,7 @@ func (s *Store) Login(ctx context.Context, username, password string) (User, str
 	defer tx.Rollback()
 	// Lock the account through insertion; a concurrent disable or password reset
 	// then either cancels this login or deletes its newly created session.
-	err = tx.QueryRowContext(ctx, "SELECT role FROM users WHERE id=$1 AND deleted_at IS NULL AND enabled AND password_hash=$2 FOR SHARE", u.ID, hash).Scan(&u.Role)
+	u, err = scanProfile(tx.QueryRowContext(ctx, "SELECT "+profileColumns+" FROM users u WHERE u.id=$1 AND u.deleted_at IS NULL AND u.enabled AND u.password_hash=$2 FOR SHARE OF u", u.ID, hash))
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, "", ErrCredentials
 	}
@@ -243,8 +273,10 @@ func (s *Store) ControlSession(ctx context.Context, r *http.Request) (User, stri
 		return User{}, "", sql.ErrNoRows
 	}
 	id := sessionID(cookie.Value)
-	var u User
-	err = s.DB.QueryRowContext(ctx, `SELECT u.id,u.username,u.role,u.enabled FROM users u JOIN control_sessions c ON u.id=c.user_id
-        WHERE c.id=$1 AND c.expires_at>now() AND u.deleted_at IS NULL AND u.enabled`, id).Scan(&u.ID, &u.Username, &u.Role, &u.Enabled)
-	return u, id, err
+	u, err := scanProfile(s.DB.QueryRowContext(ctx, "SELECT "+profileColumns+` FROM users u JOIN control_sessions c ON u.id=c.user_id
+        WHERE c.id=$1 AND c.expires_at>now() AND u.deleted_at IS NULL AND u.enabled`, id))
+	if err != nil {
+		return User{}, "", err
+	}
+	return u, id, nil
 }

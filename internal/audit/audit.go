@@ -19,6 +19,8 @@ import (
 type Event struct {
 	Kind, Result, Method                     string
 	SiteID, PasswordID                       int64
+	ActorID, TargetID                        int64
+	TargetName                               string
 	Site, Username, Reason                   string
 	RequestMethod, RequestPath, RequestQuery string
 	// Attempt is transient and is never inserted into the database or application log.
@@ -56,8 +58,8 @@ func record(ctx context.Context, db *sql.DB, remote netip.Addr, e Event) error {
 		}
 		tag = fingerprint(key, e)
 	}
-	_, err := db.ExecContext(ctx, `INSERT INTO audit_events(kind,result,method,site_id,site_domain,username,source_ip,reason,attempt_tag,password_id,request_method,request_path,request_query)
-        VALUES($1,$2,$3,NULLIF($4::bigint,0),$5,$6,$7,$8,$9,NULLIF($10::bigint,0),$11,$12,$13)`, e.Kind, e.Result, e.Method, e.SiteID, e.Site, e.Username, sourceIP(remote), e.Reason, tag, e.PasswordID, e.RequestMethod, e.RequestPath, strings.ToValidUTF8(e.RequestQuery, "�"))
+	_, err := db.ExecContext(ctx, `INSERT INTO audit_events(kind,result,method,site_id,site_domain,username,source_ip,reason,attempt_tag,password_id,request_method,request_path,request_query,actor_id,target_id,target_name)
+        VALUES($1,$2,$3,NULLIF($4::bigint,0),$5,$6,$7,$8,$9,NULLIF($10::bigint,0),$11,$12,$13,NULLIF($14::bigint,0),NULLIF($15::bigint,0),$16)`, e.Kind, e.Result, e.Method, e.SiteID, e.Site, e.Username, sourceIP(remote), e.Reason, tag, e.PasswordID, e.RequestMethod, e.RequestPath, strings.ToValidUTF8(e.RequestQuery, "�"), e.ActorID, e.TargetID, e.TargetName)
 	return err
 }
 

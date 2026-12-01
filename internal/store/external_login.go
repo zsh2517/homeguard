@@ -71,9 +71,8 @@ func (s *Store) LoginExternal(ctx context.Context, provider, issuer, email strin
 		return User{}, "", err
 	}
 	defer tx.Rollback()
-	var u User
-	err = tx.QueryRowContext(ctx, `SELECT u.id,u.username,u.role,u.enabled FROM users u JOIN user_emails e ON e.user_id=u.id
-		WHERE u.enabled AND u.deleted_at IS NULL AND e.email=$1 AND e.deleted_at IS NULL FOR SHARE OF u`, email).Scan(&u.ID, &u.Username, &u.Role, &u.Enabled)
+	u, err := scanProfile(tx.QueryRowContext(ctx, "SELECT "+profileColumns+` FROM users u JOIN user_emails e ON e.user_id=u.id
+		WHERE u.enabled AND u.deleted_at IS NULL AND e.email=$1 AND e.deleted_at IS NULL FOR SHARE OF u`, email))
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, "", ErrCredentials
 	}

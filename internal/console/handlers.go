@@ -51,6 +51,7 @@ func New(s *store.Store, publicURL string, providers []ExternalProvider) (http.H
 		return nil, err
 	}
 	c.registerExternal(mux)
+	c.registerExternalApps(mux)
 	c.registerAudit(mux)
 	mux.HandleFunc("GET /audit/cleanup", c.authorized(true, c.auditCleanup))
 	mux.HandleFunc("GET /assets/console.css", renderer.Styles)
@@ -61,6 +62,7 @@ func New(s *store.Store, publicURL string, providers []ExternalProvider) (http.H
 	mux.HandleFunc("POST /logout", checkedForm(c.logout))
 	mux.HandleFunc("GET /{$}", c.authorized(false, c.home))
 	mux.HandleFunc("GET /profile", c.authorized(false, c.profile))
+	mux.HandleFunc("POST /profile/nickname", audit.Manage(s.DB, "console", "user.nickname", checkedForm(c.authorized(false, c.saveProfileNickname))))
 	mux.HandleFunc("POST /profile/emails", audit.Manage(s.DB, "console", "user.emails", checkedForm(c.authorized(false, c.saveProfileEmails))))
 	mux.HandleFunc("GET /sites", c.authorized(true, c.sites))
 	mux.HandleFunc("GET /sites/new", c.authorized(true, c.siteForm))
@@ -197,6 +199,10 @@ func (c console) login(w http.ResponseWriter, r *http.Request) {
 		destination = "/"
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		if next != "" && r.URL.Query().Get("reauth") == "1" {
+			c.render(w, r, 200, "login.html", data)
+			return
+		}
 		_, _, err := c.store.ControlSession(r.Context(), r)
 		if err == nil {
 			http.Redirect(w, r, destination, 303)
@@ -301,11 +307,6 @@ func (c console) profile(w http.ResponseWriter, r *http.Request, u store.User) {
 }
 
 func (c console) renderProfile(w http.ResponseWriter, r *http.Request, u store.User, status int, message string, overrides map[string]any) {
-	emails, err := c.store.UserEmails(r.Context(), u.ID)
-	if err != nil {
-		dbFailure(w, err)
-		return
-	}
 	keys, err := c.passkeyRows(r.Context(), u.ID)
 	if err != nil {
 		dbFailure(w, err)
@@ -318,7 +319,7 @@ func (c console) renderProfile(w http.ResponseWriter, r *http.Request, u store.U
 	}
 	data := map[string]any{
 		"title": "我的账户", "user": u, "error": message,
-		"user_emails": emails, "email_lines": strings.Join(emails, "\n"),
+		"user_emails": u.Emails, "primary_email": u.PrimaryEmail, "email_lines": secondaryEmailLines(u),
 		"passkeys": keys, "control_origin": c.origin, "external_providers": providers,
 	}
 	for k, v := range overrides {
@@ -390,6 +391,12 @@ func formID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 }
 
 func formResult(err error) (status int, message string) {
+	if errors.Is(err, store.ErrImmutableUsername) {
+		return 400, "用户名创建后不可修改。"
+	}
+	if errors.Is(err, store.ErrPrimaryRequired) {
+		return 400, "设置其他邮箱时，请同时指定主邮箱。"
+	}
 	if errors.Is(err, store.ErrBadInput) {
 		return http.StatusBadRequest, err.Error()
 	}
@@ -435,6 +442,8 @@ func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.
 	msg := ""
 	if r.Method == http.MethodPost {
 		account.Username = r.PostForm.Get("username")
+		account.Nickname = r.PostForm.Get("nickname")
+		account.PrimaryEmail = r.PostForm.Get("primary_email")
 		account.Role = r.PostForm.Get("role")
 		account.Enabled = r.PostForm.Has("enabled")
 		if r.PostForm.Has("emails") {
@@ -452,7 +461,7 @@ func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.
 			}
 		}
 		if msg == "" {
-			_, err := c.store.SaveUser(r.Context(), account, hash)
+			_, err := c.store.SaveUserProfile(r.Context(), account, hash, optionalField(r, "nickname"), optionalField(r, "primary_email"))
 			if err == nil {
 				http.Redirect(w, r, "/users", 303)
 				return
@@ -460,7 +469,8 @@ func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.
 			status, msg = formResult(err)
 		}
 	} else if id > 0 {
-		err := c.store.DB.QueryRowContext(r.Context(), "SELECT username, role, enabled FROM users WHERE id=$1 AND deleted_at IS NULL", id).Scan(&account.Username, &account.Role, &account.Enabled)
+		var err error
+		account, err = c.store.UserByID(r.Context(), id)
 		if errors.Is(err, sql.ErrNoRows) {
 			http.NotFound(w, r)
 			return
@@ -469,14 +479,9 @@ func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.
 			dbFailure(w, err)
 			return
 		}
-		emails, err := c.store.UserEmails(r.Context(), id)
-		if err != nil {
-			dbFailure(w, err)
-			return
-		}
-		emailLines = strings.Join(emails, "\n")
+		emailLines = secondaryEmailLines(account)
 	}
-	c.render(w, r, status, "user.html", map[string]any{"title": title, "user": current, "account": account, "action": action, "error": msg, "email_lines": emailLines})
+	c.render(w, r, status, "user.html", map[string]any{"title": title, "user": current, "account": account, "action": action, "error": msg, "primary_email": account.PrimaryEmail, "email_lines": emailLines})
 }
 
 func submittedSite(form url.Values, id int64) (store.Site, error) {

@@ -3,7 +3,8 @@
 <h1 class="mb-5">{% if account.ID %}编辑用户{% else %}新建用户{% endif %}</h1>
 <form class="editor" method="post" action="{{ action }}">
   {% include "/csrf.html" %}
-  <label>用户名<input autofocus required name="username" autocomplete="off" value="{{ account.Username }}"></label>
+  <label>用户名<input required name="username" autocomplete="off" value="{{ account.Username }}" {% if account.ID %}readonly{% else %}autofocus{% endif %}><span class="help">创建后不可修改。</span></label>
+  <label>昵称<input name="nickname" autocomplete="nickname" value="{{ account.Nickname }}"></label>
   <label>{% if account.ID %}新密码（留空保留现有密码）{% else %}密码{% endif %}
     <input type="password" name="password" autocomplete="new-password" {% if not account.ID %}required{% endif %}></label>
   {% include "/email-field.html" %}

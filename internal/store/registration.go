@@ -157,7 +157,7 @@ func (s *Store) UpdateInvitation(ctx context.Context, id int64, expiry *time.Tim
 // A registration, the associated email and consumption of an invite commit as
 // one unit. Locking the policy/invite serializes submissions against changes
 // by the administrator. An invalid supplied code never falls back to open mode.
-func (s *Store) Register(ctx context.Context, username, password, email, invite string) (int64, error) {
+func (s *Store) Register(ctx context.Context, username, nickname, password, email, invite string) (int64, error) {
 	if !ValidUser(User{Username: username, Role: "user"}) || len(password) < 8 || len(password) > 72 {
 		return 0, ErrRegistrationInput
 	}
@@ -205,7 +205,7 @@ func (s *Store) Register(ctx context.Context, username, password, email, invite 
 		return 0, err
 	}
 	var id int64
-	err = tx.QueryRowContext(ctx, `INSERT INTO users(username,password_hash,role,enabled) VALUES($1,$2,'user',true) RETURNING id`, username, hash).Scan(&id)
+	err = tx.QueryRowContext(ctx, `INSERT INTO users(username,nickname,password_hash,role,enabled) VALUES($1,$2,$3,'user',true) RETURNING id`, username, nickname, hash).Scan(&id)
 	if err != nil {
 		var pg *pgconn.PgError
 		if errors.As(err, &pg) && pg.Code == "23505" {
@@ -214,7 +214,7 @@ func (s *Store) Register(ctx context.Context, username, password, email, invite 
 		return 0, err
 	}
 	if email != "" {
-		if _, err = replaceEmails(ctx, tx, id, []string{email}); err != nil {
+		if _, _, err = replaceEmails(ctx, tx, id, []string{email}, &email); err != nil {
 			return 0, err
 		}
 	}

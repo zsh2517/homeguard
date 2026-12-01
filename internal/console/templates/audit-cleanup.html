@@ -16,6 +16,7 @@
     <option value="login" {% if form.Scope == "login" %}selected{% endif %}>全部登录事件</option>
     <option value="account_login" {% if form.Scope == "account_login" %}selected{% endif %}>账户登录</option>
     <option value="oidc_login" {% if form.Scope == "oidc_login" %}selected{% endif %}>OIDC 登录</option>
+    <option value="external_authorization" {% if form.Scope == "external_authorization" %}selected{% endif %}>外部应用授权</option>
     <option value="site_password" {% if form.Scope == "site_password" %}selected{% endif %}>独立密码登录</option>
     <option value="management" {% if form.Scope == "management" %}selected{% endif %}>仅管理操作</option>
     <option value="registration" {% if form.Scope == "registration" %}selected{% endif %}>仅账户注册</option>

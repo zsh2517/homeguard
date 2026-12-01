@@ -103,3 +103,55 @@ func TestProfileEmails(t *testing.T) {
 		t.Fatalf("archived emails=%d successful self-edit audits=%d: %v", archives, saved, err)
 	}
 }
+
+func TestAccountProfileAndStableUsername(t *testing.T) {
+	exe := os.Getenv("GATEWAY_TEST_BINARY")
+	if exe == "" {
+		t.Skip("set GATEWAY_TEST_BINARY to run PostgreSQL integration tests")
+	}
+	origin, _ := startServer(t, exe, false)
+	admin, user := browser(t), browser(t)
+	request(t, admin, "POST", origin+"/api/login", map[string]string{"username": "admin", "password": os.Getenv("GATEWAY_TEST_ADMIN_PASSWORD")}, 200)
+	name := "profile-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	secondary, primary := "a-"+name+"@example.com", "z-"+name+"@example.com"
+	password := "fixture-" + name
+	var u account
+	response := request(t, admin, "POST", origin+"/api/users", map[string]any{
+		"username": name, "nickname": "网关用户", "password": password, "primary_email": strings.ToUpper(primary), "emails": []string{secondary},
+	}, 201)
+	if err := json.Unmarshal(response.body, &u); err != nil || u.ID == 0 {
+		t.Fatalf("created profile: %s", response.body)
+	}
+	apiURL := fmt.Sprintf("%s/api/users/%d", origin, u.ID)
+	t.Cleanup(func() { request(t, admin, "DELETE", apiURL, nil, 204) })
+	request(t, user, "POST", origin+"/api/login", map[string]string{"username": name, "password": password}, 200)
+	check := func(nickname, main string, emails ...string) {
+		t.Helper()
+		var me struct {
+			Username string
+			Nickname string
+			Primary  string `json:"primary_email"`
+			Emails   []string
+		}
+		body := request(t, user, "GET", origin+"/api/me", nil, 200).body
+		if err := json.Unmarshal(body, &me); err != nil || me.Username != name || me.Nickname != nickname || me.Primary != main || !slices.Equal(me.Emails, emails) {
+			t.Fatalf("unexpected profile %s: %v", body, err)
+		}
+	}
+	check("网关用户", primary, secondary, primary)
+	request(t, admin, "PUT", apiURL, map[string]any{"username": name, "emails": []string{secondary, primary}}, 200)
+	check("网关用户", primary, secondary, primary)
+	request(t, admin, "PUT", apiURL, map[string]any{"username": name + "new", "nickname": "wrong"}, 400)
+	check("网关用户", primary, secondary, primary)
+
+	page := request(t, user, "GET", origin+"/profile", nil, 200)
+	submitForm(t, user, page, origin+"/profile/nickname", url.Values{"nickname": {"另一个昵称"}})
+	submitForm(t, user, page, origin+"/profile/emails", url.Values{"primary_email": {secondary}, "emails": {primary}})
+	check("另一个昵称", secondary, secondary, primary)
+	request(t, user, "POST", origin+"/profile/emails", url.Values{"csrf_token": {formValue(t, page, "csrf_token")}, "primary_email": {""}, "emails": {primary}}, 400)
+	check("另一个昵称", secondary, secondary, primary)
+	request(t, admin, "PUT", apiURL, map[string]any{"username": name, "emails": []string{primary}}, 200)
+	check("另一个昵称", primary, primary)
+	request(t, admin, "PUT", apiURL, map[string]any{"username": name, "nickname": "", "primary_email": "", "emails": []string{}}, 200)
+	check("", "")
+}

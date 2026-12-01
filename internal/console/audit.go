@@ -19,15 +19,16 @@ var auditZone = time.FixedZone("UTC+8", 8*60*60)
 
 type auditOption struct{ Value, Label string }
 
-var auditKinds = []auditOption{{"account_login", "账户登录"}, {"oidc_login", "OIDC 登录"}, {"site_password", "独立密码登录"}, {"site_access", "站点鉴权"}, {"registration", "账户注册"}, {"management", "管理操作"}}
+var auditKinds = []auditOption{{"account_login", "账户登录"}, {"oidc_login", "站点 OIDC 登录"}, {"external_authorization", "外部应用授权"}, {"site_password", "独立密码登录"}, {"site_access", "站点鉴权"}, {"registration", "账户注册"}, {"management", "管理操作"}}
 var auditResults = []auditOption{{"success", "成功"}, {"failure", "失败"}}
-var auditMethods = []auditOption{{"account", "账户密码"}, {"passkey", "Passkey"}, {"external_oidc", "外部 OIDC 登录"}, {"password", "独立密码"}, {"session", "站点会话"}, {"public", "公开访问或注册"}, {"invitation", "邀请注册"}, {"console", "管理页面"}, {"api", "管理 API"}, {"cli", "命令行"}}
+var auditMethods = []auditOption{{"account", "账户密码"}, {"passkey", "Passkey"}, {"external_oidc", "第三方 OIDC 登录网关"}, {"oidc_provider", "网关 OIDC 授权"}, {"password", "独立密码"}, {"session", "站点会话"}, {"public", "公开访问或注册"}, {"invitation", "邀请注册"}, {"console", "管理页面"}, {"api", "管理 API"}, {"cli", "命令行"}}
 var auditOperations = []auditOption{
+	{"external_app.create", "创建外部应用"}, {"external_app.update", "修改外部应用或授权"}, {"external_app.rotate", "轮换外部应用密钥"}, {"external_app.delete", "删除外部应用"},
 	{"system.registration", "修改注册策略"}, {"invitation.create", "创建邀请码"}, {"invitation.expiry", "修改邀请到期时间"}, {"invitation.disable", "停用邀请码"},
 	{"system.filing", "修改备案信息"}, {"system.proxy", "修改前置代理"}, {"system.captcha", "修改验证码设置"}, {"system.mail", "修改邮件服务"}, {"system.mail_test", "发送测试邮件"},
 	{"system.misc", "修改杂项设置"},
 	{"user.bootstrap", "初始化管理员"}, {"user.create", "创建用户"}, {"user.update", "修改用户"}, {"user.delete", "删除用户"},
-	{"user.emails", "修改账户邮箱"}, {"user.external_login", "设置外部登录方式"}, {"passkey.create", "添加 Passkey"}, {"passkey.delete", "移除 Passkey"},
+	{"user.nickname", "修改账户昵称"}, {"user.emails", "修改账户邮箱"}, {"user.external_login", "设置外部登录方式"}, {"passkey.create", "添加 Passkey"}, {"passkey.delete", "移除 Passkey"},
 	{"site.create", "创建站点"}, {"site.update", "修改站点或授权"}, {"site.delete", "删除站点"},
 	{"site.identity_key.reveal", "查看上游身份传递密钥"}, {"site.identity_key.copy", "请求复制上游身份传递密钥"},
 	{"password.create", "添加独立密码"}, {"password.update", "修改独立密码设置"},
@@ -48,7 +49,7 @@ func auditFilters(q url.Values) (audit.Filter, error) {
 	f := audit.Filter{Kind: q.Get("kind"), Method: q.Get("method"), Result: q.Get("result"), Site: strings.ToLower(strings.TrimSpace(q.Get("site"))),
 		Username: strings.TrimSpace(q.Get("username")), Reason: strings.TrimSpace(q.Get("reason")), IP: strings.TrimSpace(q.Get("ip")), Page: 1,
 		RequestMethod: strings.TrimSpace(q.Get("request_method")), RequestPath: q.Get("path"), RequestQuery: q.Get("query"),
-		Operation: q.Get("operation"), Target: strings.TrimSpace(q.Get("target"))}
+		Operation: q.Get("operation"), Target: strings.TrimSpace(q.Get("target")), App: strings.TrimSpace(q.Get("app"))}
 	if raw := q.Get("page"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 || n > 1000000 {

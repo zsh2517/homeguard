@@ -48,6 +48,8 @@ func NewRenderer() (*Renderer, error) {
 	cfg.AutoEscape = true
 	r := &Renderer{pages: make(map[string]*exec.Template)}
 	for _, name := range []string{
+		"external-apps.html", "external-app.html", "external-app-delete.html",
+		"oidc-interaction.html",
 		"login.html", "external-error.html", "sites.html", "site.html", "users.html", "user.html", "profile.html", "password.html", "audit.html", "audit-cleanup.html", "user-delete.html",
 		"register.html", "system-registration.html", "system-invitations.html", "system-filing.html", "system-proxy.html", "system-captcha.html", "system-mail.html", "system-misc.html",
 	} {
@@ -81,8 +83,11 @@ func (r *Renderer) Render(w http.ResponseWriter, status int, page string, ctx ma
 	} else if page == "site.html" || page == "audit.html" || page == "password.html" || page == "login.html" || page == "profile.html" {
 		policy += "; script-src 'self'; connect-src 'self'"
 	}
-	if page != "login.html" {
+	if page != "login.html" && page != "oidc-interaction.html" {
 		policy += "; form-action 'self'"
+	}
+	if page == "oidc-interaction.html" {
+		w.Header().Set("Referrer-Policy", "no-referrer")
 	}
 	w.Header().Set("Content-Security-Policy", policy)
 	w.WriteHeader(status)

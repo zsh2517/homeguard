@@ -61,14 +61,14 @@ postgres:
     - test "$(psql -XAtqc "SELECT to_regclass('public.schema_migrations') IS NULL")" = t
     - ./gateway migrate up
     - ./gateway migrate up
-    - test "$(./gateway migrate status)" = 'version=21 dirty=false'
+    - test "$(./gateway migrate status)" = 'version=24 dirty=false'
     - |
       psql "$MIGRATION_DATABASE_URL" -Xv ON_ERROR_STOP=1 <<'SQL'
       INSERT INTO sites(name,domain,public_url,upstream_url,policy,enabled,upstream_host_mode) VALUES
         ('rollback-upstream','rollback-upstream.test','http://rollback-upstream.test','http://localhost:8000','public',false,'upstream_no_port'),
         ('rollback-request','rollback-request.test','http://rollback-request.test','http://localhost:8000','public',false,'request_no_port');
       SQL
-    - ./gateway migrate down 17
+    - ./gateway migrate down 20
     - test "$(./gateway migrate status)" = 'version=4 dirty=false'
     - test "$(psql -XAtqc "SELECT string_agg(upstream_host_mode, ',' ORDER BY domain) FROM sites WHERE domain IN ('rollback-request.test','rollback-upstream.test')")" = 'request,upstream'
     - ./gateway migrate up

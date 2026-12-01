@@ -7,6 +7,11 @@
   <dt>角色</dt><dd>{% if user.Role == "admin" %}管理员{% else %}普通用户{% endif %}</dd>
   <dt>状态</dt><dd>{% if user.Enabled %}已启用{% else %}已停用{% endif %}</dd>
 </dl>
+<form class="editor" method="post" action="/profile/nickname">
+  {% include "/csrf.html" %}
+  <label>昵称<input name="nickname" autocomplete="nickname" value="{{ user.Nickname }}"></label>
+  <div class="actions"><button class="primary">保存昵称</button></div>
+</form>
 {% include "/profile-emails.html" %}
 {% include "/external-profile.html" %}
 {% include "/passkey-profile.html" %}

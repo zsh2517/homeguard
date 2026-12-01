@@ -1,0 +1,9 @@
+{% extends "/base.html" %}
+{% block content %}
+<h1 class="mb-5">删除外部应用</h1>
+<form class="editor" method="post" action="/apps/{{ app.ClientID }}/delete">
+  {% include "/csrf.html" %}
+  <p>确认删除「{{ app.Name }}」？删除后，该应用无法继续获取网关授权。</p>
+  <div class="actions"><a class="button" href="/apps">取消</a><button class="button text-red-800">确认删除</button></div>
+</form>
+{% endblock %}

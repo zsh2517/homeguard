@@ -57,11 +57,11 @@ func loadConfig() (gatewayConfig, error) {
 		return cfg, errors.New("use identical listen addresses to share one port")
 	}
 	issuer, err := url.Parse(cfg.Control.PublicURL)
-	if err != nil || issuer.Scheme != "http" || issuer.Hostname() == "" || issuer.User != nil || issuer.Opaque != "" ||
+	if err != nil || (issuer.Scheme != "http" && issuer.Scheme != "https") || issuer.Hostname() == "" || issuer.User != nil || issuer.Opaque != "" ||
 		(issuer.Path != "" && issuer.Path != "/") || issuer.RawQuery != "" || issuer.ForceQuery || issuer.Fragment != "" {
-		return cfg, errors.New("control.public_url must be an absolute HTTP origin")
+		return cfg, errors.New("control.public_url must be an absolute HTTP or HTTPS origin")
 	}
-	cfg.Control.PublicURL = "http://" + issuer.Host
+	cfg.Control.PublicURL = issuer.Scheme + "://" + issuer.Host
 	return cfg, nil
 }
 

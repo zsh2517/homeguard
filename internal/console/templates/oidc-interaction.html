@@ -1,0 +1,23 @@
+{% extends "/base.html" %}
+{% block content %}
+<section class="editor">
+  <h1>{{ title }}</h1>
+  {% if logout %}
+  <p>{% if app %}{{ app }} 请求你退出 Homelab Gateway。{% endif %}退出后，此浏览器中的网关账户需要重新登录。</p>
+  {% else %}
+  <p><strong>{{ app }}</strong> 请求使用你的网关账户登录，并取得以下信息。</p>
+  <ul class="grid gap-2">{% for item in permissions %}<li>{{ item }}</li>{% endfor %}</ul>
+  {% endif %}
+  <p class="help">当前账户 · {{ username }}</p>
+  <form method="post" action="{{ action }}" class="flex flex-wrap gap-2">
+    <input type="hidden" name="ticket" value="{{ ticket }}">
+    {% if logout %}
+    <button class="primary" name="decision" value="logout">确认退出</button>
+    <a class="button" href="/profile">保留登录</a>
+    {% else %}
+    <button class="primary" name="decision" value="allow">允许</button>
+    <button class="button" name="decision" value="deny">拒绝</button>
+    {% endif %}
+  </form>
+</section>
+{% endblock %}

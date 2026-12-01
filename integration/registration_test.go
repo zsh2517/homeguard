@@ -53,6 +53,7 @@ func TestRegistrationAndInvitations(t *testing.T) {
 		request(t, guest, "POST", origin+"/register", signup(name, email, ""), 403)
 	}
 	form := signup(name, name+"@EXAMPLE.COM", "")
+	form.Set("nickname", "注册昵称")
 	form.Set("continue", "/oidc/authorize?client_id=123")
 	success := request(t, guest, "POST", origin+"/register", form, 200)
 	if success.url.Path != "/login" || success.url.Query().Get("continue") != "/oidc/authorize?client_id=123" {
@@ -61,8 +62,8 @@ func TestRegistrationAndInvitations(t *testing.T) {
 	request(t, guest, "GET", origin+"/api/me", nil, 401)
 	request(t, guest, "POST", origin+"/api/login", map[string]string{"username": name, "password": password}, 200)
 	me := request(t, guest, "GET", origin+"/api/me", nil, 200)
-	if !bytes.Contains(me.body, []byte(`"role":"user"`)) || !bytes.Contains(me.body, []byte(name+"@example.com")) {
-		t.Fatal("registration created the wrong role or email")
+	if !bytes.Contains(me.body, []byte(`"role":"user"`)) || !bytes.Contains(me.body, []byte(`"nickname":"注册昵称"`)) || !bytes.Contains(me.body, []byte(`"primary_email":"`+name+`@example.com"`)) {
+		t.Fatal("registration created the wrong role, nickname or primary email")
 	}
 	request(t, guest, "GET", origin+"/system/invitations", nil, 403)
 	request(t, guest, "POST", origin+"/system/registration", url.Values{"csrf_token": {csrf}, "mode": {"open"}}, 403)

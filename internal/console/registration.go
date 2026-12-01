@@ -96,7 +96,7 @@ func (c console) registerAccount(w http.ResponseWriter, r *http.Request) {
 		login += "?" + params.Encode()
 	}
 	data := map[string]any{"title": "注册账户", "mode": p.Mode, "domains": strings.Join(p.Domains, "、"), "login_url": login,
-		"continue_path": next, "invite": invite, "username": username, "email": email}
+		"continue_path": next, "invite": invite, "username": username, "nickname": form.Get("nickname"), "email": email}
 	status := 200
 	if r.Method == http.MethodPost {
 		if !c.checkCaptcha(w, r, turnstile.Registration, "registration", username) {
@@ -106,7 +106,7 @@ func (c console) registerAccount(w http.ResponseWriter, r *http.Request) {
 		if invite != "" {
 			event.Method = "invitation"
 		}
-		_, err = c.store.Register(r.Context(), username, form.Get("password"), email, invite)
+		_, err = c.store.Register(r.Context(), username, form.Get("nickname"), form.Get("password"), email, invite)
 		if err == nil {
 			audit.Write(c.store.DB, r, event)
 			params.Set("registered", "1")

@@ -1,0 +1,36 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading"><h1>{{ title }}</h1><a class="button" href="/apps">返回应用列表</a></div>
+{% if secret %}<section class="editor mb-5"><label>客户端密钥（Client secret）<input readonly value="{{ secret }}" autocomplete="off"></label><p class="help">请将密钥保存到应用的 OIDC 配置中，本次显示后只能重新生成。</p></section>{% endif %}
+<form class="editor" method="post" action="{{ action }}">
+  {% include "/csrf.html" %}
+  <label>应用名称<input required name="name" maxlength="200" value="{{ app.Name }}"></label>
+  {% if app.ClientID %}<label>客户端标识（Client ID）<input readonly value="{{ app.ClientID }}"></label><label>服务发现地址<input readonly value="{{ discovery }}"></label>{% endif %}
+  <label>客户端类型<select name="client_type" {% if app.ClientID %}disabled{% endif %}>
+    <option value="confidential" {% if app.ClientType == "confidential" %}selected{% endif %}>机密客户端（使用客户端密钥）</option>
+    <option value="public" {% if app.ClientType == "public" %}selected{% endif %}>公共客户端（使用 PKCE）</option>
+  </select></label>
+  <label>登录回调地址<textarea required name="redirect_uris" rows="3" placeholder="https://app.example.com/oidc/callback">{{ redirects }}</textarea><span class="help">每行一个完整地址，授权请求中的地址须与其中一项完全一致。</span></label>
+  <label>登出回调地址<textarea name="post_logout_redirect_uris" rows="2" placeholder="https://app.example.com/signed-out">{{ logout_redirects }}</textarea><span class="help">可留空，每行一个完整地址。</span></label>
+  <label>应用登录发起地址（可选）<input type="url" name="initiate_login_uri" value="{{ app.InitiateLoginURI }}" placeholder="https://app.example.com/oidc/login"><span class="help">填写应用提供的 initiate_login_uri 后，用户可以从外部应用列表发起登录。</span></label>
+  <label>用户标识（sub）来源<select name="subject_source" {% if app.ClientID %}disabled{% endif %}>
+    <option value="app" {% if app.SubjectSource == "app" %}selected{% endif %}>应用级随机字符</option>
+    <option value="instance" {% if app.SubjectSource == "instance" %}selected{% endif %}>实例级随机字符</option>
+    <option value="id" {% if app.SubjectSource == "id" %}selected{% endif %}>用户 ID</option>
+    <option value="username" {% if app.SubjectSource == "username" %}selected{% endif %}>用户名</option>
+  </select><span class="help">创建后固定。应用级为每个应用分配独立标识，实例级在本实例所有选择此模式的应用中共用同一标识。</span></label>
+  <label>显式授权<select name="consent_policy">
+    <option value="always" {% if app.ConsentPolicy == "always" %}selected{% endif %}>每次授权</option>
+    <option value="first" {% if app.ConsentPolicy == "first" %}selected{% endif %}>首次授权，增加权限时再次确认</option>
+    <option value="never" {% if app.ConsentPolicy == "never" %}selected{% endif %}>无需显式授权</option>
+  </select></label>
+  <fieldset><legend>允许的用户</legend>
+    <label class="toggle"><input type="radio" name="access" value="all" {% if app.AllUsers %}checked{% endif %}>所有用户</label>
+    <label class="toggle"><input type="radio" name="access" value="selected" {% if not app.AllUsers %}checked{% endif %}>指定用户</label>
+    <div class="grid gap-1">{% for account in users %}<label class="toggle"><input type="checkbox" name="allowed_user" value="{{ account.ID }}" {% if account.ID in app.AllowedUserIDs %}checked{% endif %}>{{ account.Username }}</label>{% endfor %}</div>
+  </fieldset>
+  <label class="toggle"><input type="checkbox" name="enabled" {% if app.Enabled %}checked{% endif %}>启用应用</label>
+  <div class="actions"><a class="button" href="/apps">取消</a><button class="primary">保存</button></div>
+</form>
+{% if app.ClientID and app.ClientType == "confidential" %}<form class="editor mt-5" method="post" action="/apps/{{ app.ClientID }}/rotate">{% include "/csrf.html" %}<p class="help">轮换后旧密钥立即失效，请同步更新外部应用。</p><button class="button">轮换客户端密钥</button></form>{% endif %}
+{% endblock %}
