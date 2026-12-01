@@ -2,11 +2,41 @@ package console
 
 import (
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
 	"homelab-gateway/internal/store"
 )
+
+func TestLoginFormSharesUsernameWithPasskeys(t *testing.T) {
+	renderer, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := httptest.NewRecorder()
+	if err := renderer.Render(page, 200, "login.html", map[string]any{"username": "reader"}); err != nil {
+		t.Fatal(err)
+	}
+	body := page.Body.String()
+	if strings.Count(body, `name="username"`) != 1 || strings.Contains(body, `<select`) {
+		t.Fatal("login must present one username field and no mode selector")
+	}
+	form := regexp.MustCompile(`(?s)<form\b[^>]*action="/login"[^>]*>.*?</form>`).FindString(body)
+	if !strings.Contains(form, `value="reader"`) || !strings.Contains(form, `name="password"`) || !strings.Contains(form, `data-passkey-begin="/passkeys/login/begin"`) {
+		t.Fatal("password and Passkey login must share the prefilled account form")
+	}
+	buttons := regexp.MustCompile(`<button\b[^>]*>`).FindAllString(form, -1)
+	if len(buttons) != 3 || !strings.Contains(buttons[0], `data-passkey-mode="named"`) ||
+		!strings.Contains(buttons[1], `data-passkey-mode="discoverable"`) || !strings.Contains(buttons[2], `type="submit"`) {
+		t.Fatal("expected named Passkey, username-free Passkey, and password login controls in order")
+	}
+	for _, button := range buttons[:2] {
+		if !strings.Contains(button, `type="button"`) {
+			t.Fatal("Passkey controls must not capture the default password form submission")
+		}
+	}
+}
 
 func TestEmbeddedTemplates(t *testing.T) {
 	renderer, err := NewRenderer()
