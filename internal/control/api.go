@@ -256,15 +256,19 @@ func (a api) saveSite(w http.ResponseWriter, r *http.Request) {
 	}
 	data := struct {
 		store.Site
-		UserAuth      *bool   `json:"user_auth"`
-		PasswordAuth  *bool   `json:"password_auth"`
-		AccessLogMode *string `json:"access_log_mode"`
+		UserAuth               *bool   `json:"user_auth"`
+		PasswordAuth           *bool   `json:"password_auth"`
+		AccessLogMode          *string `json:"access_log_mode"`
+		IdentityHeaderKey      string  `json:"identity_header_key"`
+		ClearIdentityHeaderKey bool    `json:"clear_identity_header_key"`
 	}{Site: store.Site{Enabled: true}}
 	if !decode(w, r, &data) {
 		return
 	}
 	v := data.Site
 	v.ID = id
+	v.IdentityHeaderKey = data.IdentityHeaderKey
+	v.ClearIdentityHeaderKey = data.ClearIdentityHeaderKey
 	if data.AccessLogMode != nil {
 		if *data.AccessLogMode == "" {
 			fail(w, 400, "access_log_mode must be off, brief or detailed")
