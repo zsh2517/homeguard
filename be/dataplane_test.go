@@ -139,3 +139,35 @@ func TestProxyForwardsUpgradedConnection(t *testing.T) {
 		t.Fatalf("echo %q: %v", line, err)
 	}
 }
+
+func TestProxyHostModesOverTLS(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "%s|%s|%s", r.Host, r.TLS.ServerName, r.Header.Get("X-Forwarded-Host"))
+	}))
+	defer upstream.Close()
+	originName := upstream.Certificate().DNSNames[0]
+	authority := net.JoinHostPort(originName, "8443")
+	const incoming = "app.home.arpa:18448"
+	const custom = "tenant.home.arpa:9000"
+	for _, tc := range []struct{ mode, want string }{
+		{"upstream", authority}, {"request", incoming}, {"custom", custom},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			site := store.Site{Enabled: true, UpstreamURL: "https://" + authority, UpstreamHostMode: tc.mode, UpstreamHost: custom}
+			data := proxyForTest(&site)
+			defer data.verified.CloseIdleConnections()
+			data.verified.TLSClientConfig = upstream.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+			data.verified.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				if addr != authority {
+					return nil, fmt.Errorf("unexpected dial target %s", addr)
+				}
+				return (&net.Dialer{}).DialContext(ctx, network, upstream.Listener.Addr().String())
+			}
+			w := httptest.NewRecorder()
+			data.ServeHTTP(w, httptest.NewRequest("GET", "http://"+incoming+"/", nil))
+			if got, want := w.Body.String(), tc.want+"|"+originName+"|"+incoming; w.Code != 200 || got != want {
+				t.Errorf("got %d %q, want 200 %q", w.Code, got, want)
+			}
+		})
+	}
+}

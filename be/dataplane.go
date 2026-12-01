@@ -65,6 +65,12 @@ func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Transport: transport,
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.SetURL(upstream)
+			switch site.UpstreamHostMode {
+			case "request":
+				p.Out.Host = p.In.Host
+			case "custom":
+				p.Out.Host = site.UpstreamHost
+			}
 			p.SetXForwarded()
 			p.Out.Header.Del("X-Real-IP")
 			p.Out.Header.Del("Cookie")
