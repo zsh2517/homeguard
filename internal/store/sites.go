@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"homelab-gateway/internal/audit"
 )
 
 type Site struct {
@@ -368,7 +370,9 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 		ON CONFLICT (site_id,user_id) WHERE deleted_at IS NULL DO NOTHING`, v.ID, v.AllowedUserIDs); err != nil {
 		return Site{}, err
 	}
-	return v, tx.Commit()
+	audit.ManagementSettings(ctx, fmt.Sprintf("enabled=%t policy=%s user_auth=%t password_auth=%t allowed_user_ids=%v upstream_host_mode=%s access_log_mode=%s",
+		v.Enabled, v.Policy, v.UserAuth, v.PasswordAuth, v.AllowedUserIDs, v.UpstreamHostMode, v.AccessLogMode))
+	return v, audit.CommitManagement(ctx, tx, v.ID, v.ID, v.Name)
 }
 
 func (s *Store) DeleteSite(ctx context.Context, id int64) error {
@@ -377,8 +381,8 @@ func (s *Store) DeleteSite(ctx context.Context, id int64) error {
 		return err
 	}
 	defer tx.Rollback()
-	var deleted int64
-	if err = tx.QueryRowContext(ctx, "UPDATE sites SET deleted_at=now(),enabled=false WHERE id=$1 AND deleted_at IS NULL RETURNING id", id).Scan(&deleted); err != nil {
+	var name string
+	if err = tx.QueryRowContext(ctx, "UPDATE sites SET deleted_at=now(),enabled=false WHERE id=$1 AND deleted_at IS NULL RETURNING name", id).Scan(&name); err != nil {
 		return err
 	}
 	for _, query := range []string{
@@ -392,7 +396,7 @@ func (s *Store) DeleteSite(ctx context.Context, id int64) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	return audit.CommitManagement(ctx, tx, id, id, name)
 }
 
 func (s *Store) CanAccess(ctx context.Context, siteID, userID int64) (bool, error) {

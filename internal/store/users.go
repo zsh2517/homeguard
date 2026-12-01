@@ -8,11 +8,13 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+	"homelab-gateway/internal/audit"
 )
 
 type Store struct{ DB *sql.DB }
@@ -61,12 +63,16 @@ func (s *Store) BootstrapAdmin(ctx context.Context, username, password string) e
 	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(78291437)"); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO users(username,password_hash,role,enabled)
-        SELECT $1,$2,'admin',true WHERE NOT EXISTS (SELECT FROM users)`, username, hash)
+	var id int64
+	err = tx.QueryRowContext(ctx, `INSERT INTO users(username,password_hash,role,enabled)
+        SELECT $1,$2,'admin',true WHERE NOT EXISTS (SELECT FROM users) RETURNING id`, username, hash).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	return audit.CommitManagement(audit.BootstrapContext(ctx), tx, id, 0, username)
 }
 
 func (s *Store) Users(ctx context.Context) ([]User, error) {
@@ -114,7 +120,8 @@ func (s *Store) SaveUser(ctx context.Context, u User, newHash string) (User, err
 			return User{}, err
 		}
 	}
-	return u, tx.Commit()
+	audit.ManagementSettings(ctx, fmt.Sprintf("role=%s enabled=%t password_set=%t", u.Role, u.Enabled, newHash != ""))
+	return u, audit.CommitManagement(ctx, tx, u.ID, 0, u.Username)
 }
 
 func requireEnabledAdmin(ctx context.Context, tx *sql.Tx) error {
@@ -139,8 +146,8 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(78291437)"); err != nil {
 		return err
 	}
-	var deletedID int64
-	if err := tx.QueryRowContext(ctx, "UPDATE users SET deleted_at=now(),enabled=false WHERE id=$1 AND deleted_at IS NULL RETURNING id", id).Scan(&deletedID); err != nil {
+	var username string
+	if err := tx.QueryRowContext(ctx, "UPDATE users SET deleted_at=now(),enabled=false WHERE id=$1 AND deleted_at IS NULL RETURNING username", id).Scan(&username); err != nil {
 		return err
 	}
 	if err := requireEnabledAdmin(ctx, tx); err != nil {
@@ -152,7 +159,7 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 	if _, err = tx.ExecContext(ctx, "DELETE FROM control_sessions WHERE user_id=$1", id); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return audit.CommitManagement(ctx, tx, id, 0, username)
 }
 
 func sessionID(token string) string {

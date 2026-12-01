@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"homelab-gateway/internal/audit"
 )
 
 // SitePassword is administrative metadata. Plaintext is returned only by RevealSitePassword.
@@ -142,14 +143,31 @@ func (s *Store) CreateSitePassword(ctx context.Context, siteID int64, name, pass
 	}
 	hash := keys.fingerprint(password)
 	sealed := keys.aead.Seal(nil, nil, []byte(password), hash)
-	p, err := scanPassword(s.DB.QueryRowContext(ctx, `INSERT INTO site_passwords(site_id,name,lookup_hash,ciphertext,expires_at)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return SitePassword{}, err
+	}
+	defer tx.Rollback()
+	p, err := scanPassword(tx.QueryRowContext(ctx, `INSERT INTO site_passwords(site_id,name,lookup_hash,ciphertext,expires_at)
         SELECT active.id,$2,$3,$4,$5 FROM (SELECT id FROM sites WHERE id=$1 AND deleted_at IS NULL FOR SHARE) active
         RETURNING `+passwordColumns, siteID, name, hash, sealed, expiresAt))
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.Code == "23505" {
 		return SitePassword{}, ErrDuplicateSitePassword
 	}
-	return p, err
+	if err != nil {
+		return SitePassword{}, err
+	}
+	audit.ManagementSettings(ctx, passwordSettings(p.Enabled, p.ExpiresAt))
+	return p, audit.CommitManagement(ctx, tx, p.ID, siteID, p.Name)
+}
+
+func passwordSettings(enabled bool, expiresAt *time.Time) string {
+	expiry := "none"
+	if expiresAt != nil {
+		expiry = expiresAt.UTC().Format(time.RFC3339Nano)
+	}
+	return fmt.Sprintf("enabled=%t expires_at=%s", enabled, expiry)
 }
 
 func (s *Store) RevealSitePassword(ctx context.Context, siteID, id int64) (string, error) {
@@ -204,7 +222,8 @@ func (s *Store) UpdateSitePassword(ctx context.Context, siteID, id int64, name s
 			return err
 		}
 	}
-	return tx.Commit()
+	audit.ManagementSettings(ctx, passwordSettings(enabled, expiresAt))
+	return audit.CommitManagement(ctx, tx, id, siteID, name)
 }
 
 func (s *Store) DeleteSitePassword(ctx context.Context, siteID, id int64) error {
@@ -213,15 +232,16 @@ func (s *Store) DeleteSitePassword(ctx context.Context, siteID, id int64) error 
 		return err
 	}
 	defer tx.Rollback()
+	var name string
 	err = tx.QueryRowContext(ctx, `UPDATE site_passwords SET deleted_at=now(),enabled=false
-		WHERE site_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING id`, siteID, id).Scan(&id)
+		WHERE site_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING name`, siteID, id).Scan(&name)
 	if err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM site_sessions WHERE site_id=$1 AND site_password_id=$2", siteID, id); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return audit.CommitManagement(ctx, tx, id, siteID, name)
 }
 
 // OpenPasswordSession accepts the digest of a fresh random session cookie.
