@@ -22,6 +22,7 @@ type Site struct {
 	UpstreamHostMode    string   `json:"upstream_host_mode"`
 	UpstreamHost        string   `json:"upstream_host"`
 	Policy              string   `json:"policy"`
+	AccessLogMode       string   `json:"access_log_mode"`
 	UserAuth            bool     `json:"user_auth"`
 	PasswordAuth        bool     `json:"password_auth"`
 	Enabled             bool     `json:"enabled"`
@@ -140,6 +141,9 @@ func (v *Site) Normalize(controlDomain string) error {
 	if v.Policy != "allowlist" && v.Policy != "authenticated" && v.Policy != "public" {
 		return errors.New("unknown access policy")
 	}
+	if _, err := resolveAccessLogMode(v.AccessLogMode, "off"); err != nil {
+		return err
+	}
 	seen := map[int64]bool{}
 	for _, id := range v.AllowedUserIDs {
 		if id < 1 || seen[id] {
@@ -160,13 +164,27 @@ func (v Site) ValidateAuth() error {
 	return nil
 }
 
-const siteSettings = "s.upstream_url,s.policy,s.enabled,s.insecure_skip_verify,s.upstream_host_mode,s.upstream_host,s.user_auth,s.password_auth"
+// Empty input comes from clients which predate access logging. On create
+// the fallback is off; on update it is read from the locked site row.
+func resolveAccessLogMode(value, fallback string) (string, error) {
+	if value == "" {
+		value = fallback
+	}
+	switch value {
+	case "off", "brief", "detailed":
+		return value, nil
+	default:
+		return "", fmt.Errorf("%w: access_log_mode must be off, brief or detailed", ErrBadInput)
+	}
+}
+
+const siteSettings = "s.upstream_url,s.policy,s.enabled,s.insecure_skip_verify,s.upstream_host_mode,s.upstream_host,s.user_auth,s.password_auth,s.access_log_mode"
 const siteColumns = "s.id,s.name,s.domain,s.public_url," + siteSettings
 
 func scanSite(row interface{ Scan(...any) error }, withAliases, withSummary bool) (Site, error) {
 	var v Site
 	var aliases, ids, usernames []byte
-	dest := []any{&v.ID, &v.Name, &v.Domain, &v.PublicURL, &v.UpstreamURL, &v.Policy, &v.Enabled, &v.InsecureSkipVerify, &v.UpstreamHostMode, &v.UpstreamHost, &v.UserAuth, &v.PasswordAuth}
+	dest := []any{&v.ID, &v.Name, &v.Domain, &v.PublicURL, &v.UpstreamURL, &v.Policy, &v.Enabled, &v.InsecureSkipVerify, &v.UpstreamHostMode, &v.UpstreamHost, &v.UserAuth, &v.PasswordAuth, &v.AccessLogMode}
 	if withAliases {
 		dest = append(dest, &aliases)
 	}
@@ -245,8 +263,9 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 	}
 	defer tx.Rollback()
 	oldUser, oldPassword := true, false
+	oldAccessLogMode := "off"
 	if v.ID != 0 {
-		err = tx.QueryRowContext(ctx, "SELECT user_auth, password_auth FROM sites WHERE id=$1 FOR UPDATE", v.ID).Scan(&oldUser, &oldPassword)
+		err = tx.QueryRowContext(ctx, "SELECT user_auth, password_auth, access_log_mode FROM sites WHERE id=$1 FOR UPDATE", v.ID).Scan(&oldUser, &oldPassword, &oldAccessLogMode)
 		if err != nil {
 			return Site{}, err
 		}
@@ -272,10 +291,14 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 	if err := v.ValidateAuth(); err != nil {
 		return Site{}, err
 	}
-	args := []any{v.Name, v.Domain, v.PublicURL, v.UpstreamURL, v.Policy, v.Enabled, v.InsecureSkipVerify, v.UpstreamHostMode, v.UpstreamHost, v.UserAuth, v.PasswordAuth}
-	query := "INSERT INTO sites(name,domain,public_url,upstream_url,policy,enabled,insecure_skip_verify,upstream_host_mode,upstream_host,user_auth,password_auth) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id"
+	v.AccessLogMode, err = resolveAccessLogMode(v.AccessLogMode, oldAccessLogMode)
+	if err != nil {
+		return Site{}, err
+	}
+	args := []any{v.Name, v.Domain, v.PublicURL, v.UpstreamURL, v.Policy, v.Enabled, v.InsecureSkipVerify, v.UpstreamHostMode, v.UpstreamHost, v.UserAuth, v.PasswordAuth, v.AccessLogMode}
+	query := "INSERT INTO sites(name,domain,public_url,upstream_url,policy,enabled,insecure_skip_verify,upstream_host_mode,upstream_host,user_auth,password_auth,access_log_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id"
 	if v.ID != 0 {
-		query = "UPDATE sites SET name=$1,domain=$2,public_url=$3,upstream_url=$4,policy=$5,enabled=$6,insecure_skip_verify=$7,upstream_host_mode=$8,upstream_host=$9,user_auth=$10,password_auth=$11 WHERE id=$12 RETURNING id"
+		query = "UPDATE sites SET name=$1,domain=$2,public_url=$3,upstream_url=$4,policy=$5,enabled=$6,insecure_skip_verify=$7,upstream_host_mode=$8,upstream_host=$9,user_auth=$10,password_auth=$11,access_log_mode=$12 WHERE id=$13 RETURNING id"
 		args = append(args, v.ID)
 		if !v.Enabled || (oldUser && !v.UserAuth) || (oldPassword && !v.PasswordAuth) {
 			_, err = tx.ExecContext(ctx, `DELETE FROM site_sessions WHERE site_id=$1 AND

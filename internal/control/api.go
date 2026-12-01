@@ -28,6 +28,7 @@ func New(s *store.Store, controlDomain string) http.Handler {
 	mux.Handle("GET /api/users", a.admin(a.users))
 	mux.Handle("POST /api/users", a.admin(a.saveUser))
 	mux.Handle("PUT /api/users/{id}", a.admin(a.saveUser))
+	mux.Handle("DELETE /api/users/{id}", a.admin(a.deleteUser))
 	mux.Handle("GET /api/sites", a.admin(a.sites))
 	mux.Handle("POST /api/sites", a.admin(a.saveSite))
 	mux.Handle("PUT /api/sites/{id}", a.admin(a.saveSite))
@@ -108,11 +109,7 @@ func (a api) login(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &data) {
 		return
 	}
-	if len(data.Password) > 72 || len(data.Password) < 8 {
-		fail(w, 401, store.ErrCredentials.Error())
-		return
-	}
-	u, raw, err := a.store.Login(r.Context(), data.Username, data.Password)
+	u, raw, err := a.store.LoginRequest(r, data.Username, data.Password)
 	if errors.Is(err, store.ErrCredentials) {
 		fail(w, 401, err.Error())
 		return
@@ -231,16 +228,33 @@ func (a api) saveSite(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	v := store.Site{Enabled: true}
-	if !decode(w, r, &v) {
+	data := struct {
+		store.Site
+		UserAuth      *bool   `json:"user_auth"`
+		PasswordAuth  *bool   `json:"password_auth"`
+		AccessLogMode *string `json:"access_log_mode"`
+	}{Site: store.Site{Enabled: true}}
+	if !decode(w, r, &data) {
 		return
 	}
+	v := data.Site
 	v.ID = id
+	if data.AccessLogMode != nil {
+		if *data.AccessLogMode == "" {
+			fail(w, 400, "access_log_mode must be off, brief or detailed")
+			return
+		}
+		v.AccessLogMode = *data.AccessLogMode
+	}
 	if err := v.Normalize(a.controlDomain); err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
-	v, err := a.store.SaveSite(r.Context(), v)
+	v, err := a.store.SaveSiteAPI(r.Context(), v, data.UserAuth, data.PasswordAuth)
+	if errors.Is(err, store.ErrBadInput) {
+		fail(w, 400, err.Error())
+		return
+	}
 	if err != nil {
 		storeError(w, err)
 		return

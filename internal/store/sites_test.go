@@ -2,6 +2,23 @@ package store
 
 import "testing"
 
+func TestSiteAccessLogMode(t *testing.T) {
+	for _, tc := range []struct{ value, previous, want string }{
+		{"", "off", "off"},           // Create through an older client.
+		{"", "detailed", "detailed"}, // Update through an older client.
+		{"brief", "detailed", "brief"}, {"off", "brief", "off"}, {"detailed", "off", "detailed"},
+	} {
+		mode, err := resolveAccessLogMode(tc.value, tc.previous)
+		if err != nil || mode != tc.want {
+			t.Errorf("mode %q with previous %q: got %q, %v", tc.value, tc.previous, mode, err)
+		}
+	}
+	s := Site{Name: "NAS", PublicURL: "http://nas.home", UpstreamURL: "http://127.0.0.1", AccessLogMode: "verbose"}
+	if err := s.Normalize("control.home"); err == nil {
+		t.Fatal("accepted unsupported access logging mode")
+	}
+}
+
 func TestSiteAliases(t *testing.T) {
 	base := Site{Name: "test", PublicURL: "http://Main.Home.:8080/", UpstreamURL: "http://backend", Aliases: []string{"http://Guest.Home.:8001/", "http://[::1]:8088"}}
 	if err := base.Normalize("control.home"); err != nil {
