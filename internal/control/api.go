@@ -11,6 +11,7 @@ import (
 	"strconv"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"homelab-gateway/internal/audit"
 	"homelab-gateway/internal/store"
 )
 
@@ -26,13 +27,13 @@ func New(s *store.Store, controlDomain string) http.Handler {
 	mux.HandleFunc("POST /api/logout", a.logout)
 	mux.HandleFunc("GET /api/me", a.me)
 	mux.Handle("GET /api/users", a.admin(a.users))
-	mux.Handle("POST /api/users", a.admin(a.saveUser))
-	mux.Handle("PUT /api/users/{id}", a.admin(a.saveUser))
-	mux.Handle("DELETE /api/users/{id}", a.admin(a.deleteUser))
+	mux.Handle("POST /api/users", a.managed("user.create", a.saveUser))
+	mux.Handle("PUT /api/users/{id}", a.managed("user.update", a.saveUser))
+	mux.Handle("DELETE /api/users/{id}", a.managed("user.delete", a.deleteUser))
 	mux.Handle("GET /api/sites", a.admin(a.sites))
-	mux.Handle("POST /api/sites", a.admin(a.saveSite))
-	mux.Handle("PUT /api/sites/{id}", a.admin(a.saveSite))
-	mux.Handle("DELETE /api/sites/{id}", a.admin(a.deleteSite))
+	mux.Handle("POST /api/sites", a.managed("site.create", a.saveSite))
+	mux.Handle("PUT /api/sites/{id}", a.managed("site.update", a.saveSite))
+	mux.Handle("DELETE /api/sites/{id}", a.managed("site.delete", a.deleteSite))
 	cross := http.NewCrossOriginProtection()
 	cross.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fail(w, 403, "cross-origin request rejected") }))
 	handler := cross.Handler(mux)
@@ -141,6 +142,7 @@ func (a api) logout(w http.ResponseWriter, r *http.Request) {
 func (a api) session(w http.ResponseWriter, r *http.Request) (store.User, bool) {
 	u, _, err := a.store.ControlSession(r.Context(), r)
 	if errors.Is(err, sql.ErrNoRows) {
+		audit.ManagementFailed(r, "login_required")
 		fail(w, 401, "login required")
 		return store.User{}, false
 	}
@@ -150,13 +152,19 @@ func (a api) session(w http.ResponseWriter, r *http.Request) (store.User, bool) 
 	}
 	return u, true
 }
+func (a api) managed(operation string, next http.HandlerFunc) http.HandlerFunc {
+	return audit.Manage(a.store.DB, "api", operation, a.admin(next))
+}
+
 func (a api) admin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u, ok := a.session(w, r)
 		if !ok {
 			return
 		}
+		audit.ManagementActor(r, u.ID, u.Username)
 		if u.Role != "admin" {
+			audit.ManagementFailed(r, "admin_required")
 			fail(w, 403, "administrator access required")
 			return
 		}

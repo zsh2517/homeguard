@@ -4,7 +4,9 @@
 <form method="get" action="/audit" class="card grid gap-3 p-5 sm:grid-cols-3">
   <label>事件<select name="kind"><option value="">全部事件</option>{% for item in kinds %}<option value="{{ item.Value }}"{% if filter.Kind == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
   <label>结果<select name="result"><option value="">全部结果</option>{% for item in results %}<option value="{{ item.Value }}"{% if filter.Result == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
-  <label>鉴权方式<select name="method"><option value="">全部方式</option>{% for item in methods %}<option value="{{ item.Value }}"{% if filter.Method == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
+  <label>方式或来源<select name="method"><option value="">全部方式</option>{% for item in methods %}<option value="{{ item.Value }}"{% if filter.Method == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
+  <label>管理操作<select name="operation"><option value="">全部操作</option>{% for item in operations %}<option value="{{ item.Value }}"{% if filter.Operation == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
+  <label>操作对象<input name="target" placeholder="名称或对象 ID" value="{{ filter.Target }}"></label>
   <label>站点域名<input name="site" value="{{ filter.Site }}"></label>
   <label>用户名<input name="username" value="{{ filter.Username }}"></label>
   <label>来源 IP 或网段<input name="ip" value="{{ filter.IP }}"></label>
@@ -18,9 +20,11 @@
 </form>
 {% if entries %}
 <div class="sheet mt-5"><table class="w-full text-left text-sm"><thead><tr><th>时间（UTC+8）</th><th>事件 / 方式</th><th>站点 / 用户</th><th>请求</th><th>来源 IP</th><th>结果 / 原因</th><th>凭据</th></tr></thead>
-<tbody>{% for entry in entries %}<tr><td>{{ entry.When }}</td><td>{{ entry.Kind }}<span class="help">{{ entry.Method }}</span></td>
+<tbody>{% for entry in entries %}<tr><td>{{ entry.When }}</td><td>{% if entry.Operation %}{{ entry.Operation }}{% else %}{{ entry.Kind }}{% endif %}<span class="help">{{ entry.Method }}</span>{% if entry.TargetID or entry.TargetName %}<span class="help">对象：{{ entry.TargetName }}{% if entry.TargetID %} #{{ entry.TargetID }}{% endif %}</span>{% endif %}
+{% if entry.Settings %}<details class="help"><summary class="cursor-pointer">已保存的设置</summary><span class="break-all">{{ entry.Settings }}</span></details>{% endif %}</td>
 <td>{{ entry.Site }}<span class="help">{{ entry.Username }}</span></td><td>{% if entry.RequestMethod %}<code>{{ entry.RequestMethod }} {{ entry.RequestPath }}{% if entry.RequestQuery %}?{{ entry.RequestQuery }}{% endif %}</code>{% else %}—{% endif %}</td><td>{{ entry.IP }}</td><td>{{ entry.Result }}<span class="help">{{ entry.Reason }}</span></td>
-<td>{% if entry.Secret %}<code>{{ entry.Secret }}</code>{% elif entry.CanReveal %}<form method="post" action="{{ action }}">{% include "/csrf.html" %}<input type="hidden" name="audit_id" value="{{ entry.ID }}"><span>********</span> <button class="button">查看站点密码</button></form>{% elif entry.Masked %}********{% else %}—{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+<td>{% if entry.CanReveal %}<form method="post" action="{{ action }}" data-password-actions><input type="hidden" name="audit_id" value="{{ entry.ID }}">{% set revealed_password = entry.Secret %}{% set hide_url = action %}{% include "/password-actions.html" %}</form>{% elif entry.Masked %}********{% else %}—{% endif %}</td></tr>{% endfor %}</tbody></table></div>
 <div class="actions">{% if prev %}<a class="button" href="{{ prev }}">上一页</a>{% endif %}{% if next %}<a class="button" href="{{ next }}">下一页</a>{% endif %}</div>
 {% else %}<p class="card mt-5 p-5">没有匹配的审计记录。</p>{% endif %}
+<script src="/assets/password-actions.js" defer></script>
 {% endblock %}

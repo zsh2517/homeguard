@@ -54,15 +54,18 @@ func record(ctx context.Context, db *sql.DB, remote string, e Event) error {
 		}
 		tag = fingerprint(key, e)
 	}
+	_, err := db.ExecContext(ctx, `INSERT INTO audit_events(kind,result,method,site_id,site_domain,username,source_ip,reason,attempt_tag,password_id,request_method,request_path,request_query)
+        VALUES($1,$2,$3,NULLIF($4::bigint,0),$5,$6,$7,$8,$9,NULLIF($10::bigint,0),$11,$12,$13)`, e.Kind, e.Result, e.Method, e.SiteID, e.Site, e.Username, sourceIP(remote), e.Reason, tag, e.PasswordID, e.RequestMethod, e.RequestPath, strings.ToValidUTF8(e.RequestQuery, "�"))
+	return err
+}
+
+func sourceIP(remote string) any {
 	host, _, err := net.SplitHostPort(remote)
 	if err != nil {
 		host = remote
 	}
-	var ip any
 	if addr := net.ParseIP(host); addr != nil {
-		ip = addr.String()
+		return addr.String()
 	}
-	_, err = db.ExecContext(ctx, `INSERT INTO audit_events(kind,result,method,site_id,site_domain,username,source_ip,reason,attempt_tag,password_id,request_method,request_path,request_query)
-        VALUES($1,$2,$3,NULLIF($4::bigint,0),$5,$6,$7,$8,$9,NULLIF($10::bigint,0),$11,$12,$13)`, e.Kind, e.Result, e.Method, e.SiteID, e.Site, e.Username, ip, e.Reason, tag, e.PasswordID, e.RequestMethod, e.RequestPath, strings.ToValidUTF8(e.RequestQuery, "�"))
-	return err
+	return nil
 }

@@ -1,6 +1,15 @@
 package audit
 
-import "testing"
+import (
+	"database/sql"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+)
 
 func TestFingerprintScope(t *testing.T) {
 	key := []byte("test-key")
@@ -13,5 +22,27 @@ func TestFingerprintScope(t *testing.T) {
 		if fingerprint(key, changed) == tag {
 			t.Fatal("fingerprint must be scoped to the same credential context and input")
 		}
+	}
+}
+
+func TestManagementRevealRequiresWritableAudit(t *testing.T) {
+	// A closed pool gives a deterministic database error without a server.
+	db, err := sql.Open("pgx", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h := Manage(db, "console", "password.reveal", func(w http.ResponseWriter, r *http.Request) {
+		ManagementActor(r, 1, "owner")
+		ManagementTarget(r, 2, 3, "")
+		w.Header().Set("Content-Type", "text/plain")
+		io.WriteString(w, "example-credential")
+	})
+	w := httptest.NewRecorder()
+	h(w, httptest.NewRequest("POST", "/sites/3/passwords/2/reveal", nil))
+	if w.Code != 503 || strings.Contains(w.Body.String(), "example-credential") {
+		t.Error("a successful credential response escaped before its audit record was written")
 	}
 }

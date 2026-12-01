@@ -9,13 +9,17 @@ import (
 )
 
 type Filter struct {
+	Operation, Target                                string
 	Kind, Result, Method, Site, Username, IP, Reason string
 	RequestMethod, RequestPath, RequestQuery         string
 	From, Until                                      time.Time
 	Page                                             int
+	ThroughID                                        int64
 }
 
 type Row struct {
+	Operation, TargetName, Settings                  string
+	ActorID, TargetID                                int64
 	ID                                               int64
 	Time                                             time.Time
 	Kind, Result, Method, Site, Username, IP, Reason string
@@ -25,6 +29,12 @@ type Row struct {
 
 const PageSize = 50
 
+func LatestID(ctx context.Context, db *sql.DB) (int64, error) {
+	var id int64
+	err := db.QueryRowContext(ctx, "SELECT COALESCE(MAX(id),0) FROM audit_events").Scan(&id)
+	return id, err
+}
+
 func List(ctx context.Context, db *sql.DB, f Filter) ([]Row, bool, error) {
 	var args []any
 	var predicates []string
@@ -32,8 +42,9 @@ func List(ctx context.Context, db *sql.DB, f Filter) ([]Row, bool, error) {
 		args = append(args, value)
 		predicates = append(predicates, fmt.Sprintf(expr, len(args)))
 	}
+	add("id <= $%d", f.ThroughID)
 	for _, item := range []struct{ column, value string }{
-		{"kind", f.Kind}, {"method", f.Method}, {"result", f.Result}, {"site_domain", f.Site}, {"username", f.Username}, {"reason", f.Reason}, {"request_method", f.RequestMethod},
+		{"kind", f.Kind}, {"operation", f.Operation}, {"method", f.Method}, {"result", f.Result}, {"site_domain", f.Site}, {"username", f.Username}, {"reason", f.Reason}, {"request_method", f.RequestMethod},
 	} {
 		if item.value != "" {
 			add(item.column+"=$%d", item.value)
@@ -41,6 +52,11 @@ func List(ctx context.Context, db *sql.DB, f Filter) ([]Row, bool, error) {
 	}
 	if f.RequestPath != "" {
 		add("strpos(request_path, $%d) > 0", f.RequestPath)
+	}
+	if f.Target != "" {
+		args = append(args, f.Target)
+		n := len(args)
+		predicates = append(predicates, fmt.Sprintf("(target_id::text=$%[1]d OR strpos(target_name,$%[1]d)>0)", n))
 	}
 	if f.RequestQuery != "" {
 		add("strpos(request_query, $%d) > 0", f.RequestQuery)
@@ -55,10 +71,9 @@ func List(ctx context.Context, db *sql.DB, f Filter) ([]Row, bool, error) {
 		add("occurred_at < $%d", f.Until)
 	}
 	query := `SELECT id,occurred_at,kind,result,method,site_domain,username,COALESCE(host(source_ip),''),reason,
-        password_id IS NOT NULL,request_method,request_path,request_query FROM audit_events`
-	if len(predicates) > 0 {
-		query += " WHERE " + strings.Join(predicates, " AND ")
-	}
+        password_id IS NOT NULL,request_method,request_path,request_query,operation,
+        COALESCE(actor_id,0),COALESCE(target_id,0),target_name,settings_summary FROM audit_events`
+	query += " WHERE " + strings.Join(predicates, " AND ")
 	query += fmt.Sprintf(" ORDER BY id DESC LIMIT %d OFFSET $%d", PageSize+1, len(args)+1)
 	args = append(args, (f.Page-1)*PageSize)
 	rows, err := db.QueryContext(ctx, query, args...)
@@ -69,7 +84,7 @@ func List(ctx context.Context, db *sql.DB, f Filter) ([]Row, bool, error) {
 	var entries []Row
 	for rows.Next() {
 		var r Row
-		if err := rows.Scan(&r.ID, &r.Time, &r.Kind, &r.Result, &r.Method, &r.Site, &r.Username, &r.IP, &r.Reason, &r.CanReveal, &r.RequestMethod, &r.RequestPath, &r.RequestQuery); err != nil {
+		if err := rows.Scan(&r.ID, &r.Time, &r.Kind, &r.Result, &r.Method, &r.Site, &r.Username, &r.IP, &r.Reason, &r.CanReveal, &r.RequestMethod, &r.RequestPath, &r.RequestQuery, &r.Operation, &r.ActorID, &r.TargetID, &r.TargetName, &r.Settings); err != nil {
 			return nil, false, err
 		}
 		entries = append(entries, r)

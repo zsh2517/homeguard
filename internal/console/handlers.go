@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"homelab-gateway/internal/audit"
 	"homelab-gateway/internal/store"
 )
 
@@ -37,35 +38,32 @@ func New(s *store.Store, controlDomain string) (http.Handler, error) {
 	mux.HandleFunc("GET /assets/site-editor.js", renderer.SiteScript)
 	mux.HandleFunc("GET /assets/password-actions.js", renderer.PasswordScript)
 	mux.HandleFunc("GET /login", c.login)
-	mux.HandleFunc("POST /login", c.login)
-	mux.HandleFunc("POST /logout", c.logout)
+	mux.HandleFunc("POST /login", checkedForm(c.login))
+	mux.HandleFunc("POST /logout", checkedForm(c.logout))
 	mux.HandleFunc("GET /{$}", c.authorized(false, c.home))
 	mux.HandleFunc("GET /profile", c.authorized(false, c.profile))
 	mux.HandleFunc("GET /sites", c.authorized(true, c.sites))
 	mux.HandleFunc("GET /sites/new", c.authorized(true, c.siteForm))
 	mux.HandleFunc("GET /sites/{id}/edit", c.authorized(true, c.siteForm))
-	mux.HandleFunc("POST /sites", c.authorized(true, c.siteForm))
-	mux.HandleFunc("POST /sites/{id}", c.authorized(true, c.siteForm))
-	mux.HandleFunc("POST /sites/{id}/delete", c.authorized(true, c.deleteSite))
-	mux.HandleFunc("POST /sites/{id}/passwords", c.authorized(true, c.createPassword))
-	mux.HandleFunc("POST /sites/{id}/passwords/{password}", c.authorized(true, c.editPassword))
-	mux.HandleFunc("POST /sites/{id}/passwords/{password}/reveal", c.authorized(true, c.revealPassword))
+	mux.HandleFunc("POST /sites", c.managed("site.create", c.siteForm))
+	mux.HandleFunc("POST /sites/{id}", c.managed("site.update", c.siteForm))
+	mux.HandleFunc("POST /sites/{id}/delete", c.managed("site.delete", c.deleteSite))
+	mux.HandleFunc("POST /sites/{id}/passwords", c.managed("password.create", c.createPassword))
+	mux.HandleFunc("POST /sites/{id}/passwords/{password}", c.managed("password.update", c.editPassword))
+	mux.HandleFunc("POST /sites/{id}/passwords/{password}/reveal", c.managed("password.reveal", c.revealPassword))
 	mux.HandleFunc("GET /users", c.authorized(true, c.users))
 	mux.HandleFunc("GET /users/new", c.authorized(true, c.userForm))
 	mux.HandleFunc("GET /users/{id}/edit", c.authorized(true, c.userForm))
-	mux.HandleFunc("POST /users", c.authorized(true, c.userForm))
-	mux.HandleFunc("POST /users/{id}", c.authorized(true, c.userForm))
+	mux.HandleFunc("POST /users", c.managed("user.create", c.userForm))
+	mux.HandleFunc("POST /users/{id}", c.managed("user.update", c.userForm))
 	mux.HandleFunc("GET /users/{id}/delete", c.authorized(true, c.deleteUser))
-	mux.HandleFunc("POST /users/{id}/delete", c.authorized(true, c.deleteUser))
+	mux.HandleFunc("POST /users/{id}/delete", c.managed("user.delete", c.deleteUser))
 	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/assets/console.css" {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if r.Method == http.MethodPost && !checkForm(w, r) {
-			return
-		}
 		mux.ServeHTTP(w, r)
 	})), nil
 }
@@ -201,10 +199,23 @@ func (c console) logout(w http.ResponseWriter, r *http.Request) {
 
 type userHandler func(http.ResponseWriter, *http.Request, store.User)
 
+func checkedForm(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if checkForm(w, r) {
+			next(w, r)
+		}
+	}
+}
+
+func (c console) managed(operation string, next userHandler) http.HandlerFunc {
+	return audit.Manage(c.store.DB, "console", operation, checkedForm(c.authorized(true, next)))
+}
+
 func (c console) authorized(admin bool, next userHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		user, _, err := c.store.ControlSession(r.Context(), r)
 		if errors.Is(err, sql.ErrNoRows) {
+			audit.ManagementFailed(r, "login_required")
 			http.Redirect(w, r, "/login", 303)
 			return
 		}
@@ -212,7 +223,9 @@ func (c console) authorized(admin bool, next userHandler) http.HandlerFunc {
 			dbFailure(w, err)
 			return
 		}
+		audit.ManagementActor(r, user.ID, user.Username)
 		if admin && user.Role != "admin" {
+			audit.ManagementFailed(r, "admin_required")
 			http.Error(w, "仅管理员可访问", 403)
 			return
 		}

@@ -19,9 +19,16 @@ var auditZone = time.FixedZone("UTC+8", 8*60*60)
 
 type auditOption struct{ Value, Label string }
 
-var auditKinds = []auditOption{{"account_login", "账户登录"}, {"oidc_login", "OIDC 登录"}, {"site_password", "独立密码登录"}, {"site_access", "站点鉴权"}}
+var auditKinds = []auditOption{{"account_login", "账户登录"}, {"oidc_login", "OIDC 登录"}, {"site_password", "独立密码登录"}, {"site_access", "站点鉴权"}, {"management", "管理操作"}}
 var auditResults = []auditOption{{"success", "成功"}, {"failure", "失败"}}
-var auditMethods = []auditOption{{"account", "用户账户"}, {"password", "独立密码"}, {"session", "站点会话"}, {"public", "公开访问"}}
+var auditMethods = []auditOption{{"account", "用户账户"}, {"password", "独立密码"}, {"session", "站点会话"}, {"public", "公开访问"}, {"console", "管理页面"}, {"api", "管理 API"}, {"cli", "命令行"}}
+var auditOperations = []auditOption{
+	{"user.bootstrap", "初始化管理员"}, {"user.create", "创建用户"}, {"user.update", "修改用户"}, {"user.delete", "删除用户"},
+	{"site.create", "创建站点"}, {"site.update", "修改站点或授权"}, {"site.delete", "删除站点"},
+	{"password.create", "添加独立密码"}, {"password.update", "修改独立密码设置"},
+	{"password.reveal", "查看站点密码"}, {"password.copy", "请求复制站点密码"},
+	{"audit.reveal", "从审计查看密码"}, {"audit.copy", "从审计请求复制密码"},
+}
 
 func auditLabel(options []auditOption, value string) string {
 	for _, opt := range options {
@@ -35,13 +42,21 @@ func auditLabel(options []auditOption, value string) string {
 func auditFilters(q url.Values) (audit.Filter, error) {
 	f := audit.Filter{Kind: q.Get("kind"), Method: q.Get("method"), Result: q.Get("result"), Site: strings.ToLower(strings.TrimSpace(q.Get("site"))),
 		Username: strings.TrimSpace(q.Get("username")), Reason: strings.TrimSpace(q.Get("reason")), IP: strings.TrimSpace(q.Get("ip")), Page: 1,
-		RequestMethod: strings.TrimSpace(q.Get("request_method")), RequestPath: q.Get("path"), RequestQuery: q.Get("query")}
+		RequestMethod: strings.TrimSpace(q.Get("request_method")), RequestPath: q.Get("path"), RequestQuery: q.Get("query"),
+		Operation: q.Get("operation"), Target: strings.TrimSpace(q.Get("target"))}
 	if raw := q.Get("page"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 || n > 1000000 {
 			return f, errors.New("页码无效")
 		}
 		f.Page = n
+	}
+	if q.Has("through") {
+		id, err := strconv.ParseInt(q.Get("through"), 10, 64)
+		if err != nil || id < 0 {
+			return f, errors.New("审计列表游标无效")
+		}
+		f.ThroughID = id
 	}
 	if f.IP != "" {
 		if _, err := netip.ParseAddr(f.IP); err != nil {
@@ -73,7 +88,7 @@ func auditFilters(q url.Values) (audit.Filter, error) {
 
 func (c console) registerAudit(mux *http.ServeMux) {
 	mux.HandleFunc("GET /audit", c.authorized(true, c.auditPage))
-	mux.HandleFunc("POST /audit", c.authorized(true, c.auditPage))
+	mux.HandleFunc("POST /audit", c.managed("audit.reveal", c.auditPage))
 }
 
 type auditEntry struct {
@@ -86,12 +101,23 @@ func (c console) auditPage(w http.ResponseWriter, r *http.Request, u store.User)
 	q := r.URL.Query()
 	f, err := auditFilters(q)
 	data := map[string]any{"user": u, "section": "audit", "title": "审计", "filter": f,
-		"from": q.Get("from"), "until": q.Get("until"), "kinds": auditKinds, "methods": auditMethods, "results": auditResults, "action": r.URL.RequestURI()}
+		"from": q.Get("from"), "until": q.Get("until"), "kinds": auditKinds, "methods": auditMethods, "results": auditResults, "operations": auditOperations}
 	if err != nil {
 		data["error"] = err.Error()
 		c.render(w, r, 400, "audit.html", data)
 		return
 	}
+	if !q.Has("through") {
+		f.ThroughID, err = audit.LatestID(r.Context(), c.store.DB)
+		if err != nil {
+			dbFailure(w, err)
+			return
+		}
+		q.Set("through", strconv.FormatInt(f.ThroughID, 10))
+	}
+	// Keep row actions and pagination on the same audit window. A new filter
+	// submission starts at the newest entry, including recent management events.
+	data["action"] = "/audit?" + q.Encode()
 	rows, more, err := audit.List(r.Context(), c.store.DB, f)
 	if err != nil {
 		dbFailure(w, err)
@@ -102,6 +128,7 @@ func (c console) auditPage(w http.ResponseWriter, r *http.Request, u store.User)
 	if r.Method == http.MethodPost {
 		selected, err = strconv.ParseInt(r.PostForm.Get("audit_id"), 10, 64)
 		if err != nil || selected < 1 {
+			audit.ManagementFailed(r, "not_revealable")
 			http.Error(w, "无效的审计记录", 400)
 			return
 		}
@@ -111,12 +138,23 @@ func (c console) auditPage(w http.ResponseWriter, r *http.Request, u store.User)
 			siteID, passwordID, err = audit.RevealIDs(r.Context(), c.store.DB, selected)
 			if err == nil {
 				secret, err = c.store.RevealHistoricalSitePassword(r.Context(), siteID, passwordID)
+				if err == nil {
+					audit.ManagementTarget(r, passwordID, siteID, "")
+				}
 			}
 		}
 		if errors.Is(err, sql.ErrNoRows) {
+			audit.ManagementFailed(r, "not_revealable")
 			data["error"] = "该记录无可查看的站点密码。"
+			if r.Header.Get("Accept") == "text/plain" {
+				http.Error(w, "该记录无可查看的站点密码。", http.StatusNotFound)
+				return
+			}
 		} else if err != nil {
 			dbFailure(w, err)
+			return
+		} else if r.Header.Get("Accept") == "text/plain" {
+			plaintextPassword(w, secret)
 			return
 		}
 	}
@@ -124,6 +162,7 @@ func (c console) auditPage(w http.ResponseWriter, r *http.Request, u store.User)
 	for _, row := range rows {
 		masked := row.Result == "failure" && (row.Kind == "account_login" || row.Kind == "site_password")
 		row.Kind = auditLabel(auditKinds, row.Kind)
+		row.Operation = auditLabel(auditOperations, row.Operation)
 		row.Result = auditLabel(auditResults, row.Result)
 		row.Method = auditLabel(auditMethods, row.Method)
 		entry := auditEntry{Row: row, Masked: masked, When: row.Time.In(auditZone).Format("2006-01-02 15:04:05")}
