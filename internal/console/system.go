@@ -27,12 +27,35 @@ func (c console) registerSystem(mux *http.ServeMux) {
 	mux.HandleFunc("GET /system/mail", c.authorized(true, c.mailPage))
 	mux.HandleFunc("POST /system/mail", c.managed("system.mail", c.mailPage))
 	mux.HandleFunc("POST /system/mail/test", c.managed("system.mail_test", c.testMail))
+	mux.HandleFunc("GET /system/misc", c.authorized(true, c.miscPage))
+	mux.HandleFunc("POST /system/misc", c.managed("system.misc", c.miscPage))
 	mux.HandleFunc("GET /assets/police-filing.png", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
 		w.Header().Set("Cache-Control", "public, max-age=86400")
 		if r.Method != http.MethodHead {
 			_, _ = w.Write(policeIcon)
 		}
+	})
+}
+
+func (c console) miscPage(w http.ResponseWriter, r *http.Request, u store.User) {
+	if r.Method == http.MethodPost {
+		settings := store.MiscSettings{ShowSiteNameOnError: r.PostForm.Has("show_site_name_on_error")}
+		if err := c.store.SaveMiscSettings(r.Context(), settings); err != nil {
+			dbFailure(w, err)
+			return
+		}
+		http.Redirect(w, r, "/system/misc?saved=1", http.StatusSeeOther)
+		return
+	}
+	settings, err := c.store.MiscSettings(r.Context())
+	if err != nil {
+		dbFailure(w, err)
+		return
+	}
+	c.render(w, r, http.StatusOK, "system-misc.html", map[string]any{
+		"user": u, "title": "杂项设置", "section": "system", "system_tab": "misc",
+		"misc": settings, "saved": r.URL.Query().Get("saved") == "1",
 	})
 }
 

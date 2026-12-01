@@ -25,6 +25,7 @@ var auditMethods = []auditOption{{"account", "账户密码"}, {"passkey", "Passk
 var auditOperations = []auditOption{
 	{"system.registration", "修改注册策略"}, {"invitation.create", "创建邀请码"}, {"invitation.expiry", "修改邀请到期时间"}, {"invitation.disable", "停用邀请码"},
 	{"system.filing", "修改备案信息"}, {"system.proxy", "修改前置代理"}, {"system.captcha", "修改验证码设置"}, {"system.mail", "修改邮件服务"}, {"system.mail_test", "发送测试邮件"},
+	{"system.misc", "修改杂项设置"},
 	{"user.bootstrap", "初始化管理员"}, {"user.create", "创建用户"}, {"user.update", "修改用户"}, {"user.delete", "删除用户"},
 	{"user.emails", "修改账户邮箱"}, {"user.external_login", "设置外部登录方式"}, {"passkey.create", "添加 Passkey"}, {"passkey.delete", "移除 Passkey"},
 	{"site.create", "创建站点"}, {"site.update", "修改站点或授权"}, {"site.delete", "删除站点"},

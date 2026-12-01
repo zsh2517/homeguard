@@ -1,0 +1,9 @@
+{% extends "/system-base.html" %}
+{% block settings %}
+<form class="editor" method="post" action="/system/misc">
+  {% include "/csrf.html" %}
+  <h2 class="text-xl font-semibold">杂项设置</h2>
+  <label class="toggle"><input type="checkbox" name="show_site_name_on_error"{% if misc.ShowSiteNameOnError %} checked{% endif %}>错误页面显示站点名称</label>
+  <div class="actions"><button class="primary">保存杂项设置</button></div>
+</form>
+{% endblock %}

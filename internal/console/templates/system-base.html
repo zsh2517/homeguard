@@ -8,6 +8,7 @@
   <a href="/system/proxy"{% if system_tab == "proxy" %} aria-current="page"{% endif %}>前置代理</a>
   <a href="/system/captcha"{% if system_tab == "captcha" %} aria-current="page"{% endif %}>验证码</a>
   <a href="/system/mail"{% if system_tab == "mail" %} aria-current="page"{% endif %}>邮件服务</a>
+  <a href="/system/misc"{% if system_tab == "misc" %} aria-current="page"{% endif %}>杂项设置</a>
 </nav>
 {% if saved %}<p role="status" class="mb-4 text-sm text-teal-800">设置已保存。</p>{% endif %}
 {% block settings %}{% endblock %}
