@@ -6,6 +6,6 @@ CREATE TABLE user_emails (
 );
 CREATE UNIQUE INDEX user_emails_live_address ON user_emails(email) WHERE deleted_at IS NULL;
 CREATE INDEX user_emails_live_user ON user_emails(user_id) WHERE deleted_at IS NULL;
-GRANT SELECT, INSERT ON user_emails TO gateway_runtime;
-GRANT UPDATE (deleted_at) ON user_emails TO gateway_runtime;
-GRANT USAGE ON SEQUENCE user_emails_id_seq TO gateway_runtime;
+GRANT SELECT, INSERT ON user_emails TO :"runtime_role";
+GRANT UPDATE (deleted_at) ON user_emails TO :"runtime_role";
+GRANT USAGE ON SEQUENCE user_emails_id_seq TO :"runtime_role";

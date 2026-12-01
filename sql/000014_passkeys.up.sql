@@ -12,8 +12,8 @@ CREATE TABLE passkeys (
     UNIQUE (rp_id, credential_id)
 );
 CREATE INDEX passkeys_by_user ON passkeys (user_id) WHERE deleted_at IS NULL;
-GRANT SELECT, INSERT, UPDATE ON passkeys TO gateway_runtime;
-GRANT USAGE ON SEQUENCE passkeys_id_seq TO gateway_runtime;
+GRANT SELECT, INSERT, UPDATE ON passkeys TO :"runtime_role";
+GRANT USAGE ON SEQUENCE passkeys_id_seq TO :"runtime_role";
 
 CREATE TABLE passkey_challenges (
     id text PRIMARY KEY,
@@ -23,4 +23,4 @@ CREATE TABLE passkey_challenges (
     expires_at timestamptz NOT NULL
 );
 CREATE INDEX passkey_challenges_expiry ON passkey_challenges(expires_at);
-GRANT SELECT, INSERT, DELETE ON passkey_challenges TO gateway_runtime;
+GRANT SELECT, INSERT, DELETE ON passkey_challenges TO :"runtime_role";

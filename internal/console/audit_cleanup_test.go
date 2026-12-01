@@ -82,7 +82,7 @@ func TestCleanupPageGeneratesTextWithoutStore(t *testing.T) {
 		c.auditCleanup(w, req, admin)
 		html := w.Body.String()
 		if w.Code != tc.status || strings.Contains(html, "DELETE FROM public.audit_events") != tc.withSQL ||
-			!strings.Contains(html, `action="/audit/cleanup"`) || !strings.Contains(html, "gateway_migrator") {
+			!strings.Contains(html, `action="/audit/cleanup"`) || !strings.Contains(html, "psql -X") || strings.Contains(html, "homelab_gateway_dev") {
 			t.Errorf("unexpected guide for %s, status %d", tc.query, w.Code)
 		}
 	}

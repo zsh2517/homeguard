@@ -30,6 +30,6 @@ CREATE TABLE site_grants (
     PRIMARY KEY (site_id,user_id)
 );
 
-GRANT SELECT, INSERT, UPDATE ON users TO gateway_runtime;
-GRANT SELECT, INSERT, UPDATE, DELETE ON sites, site_grants, control_sessions TO gateway_runtime;
-GRANT USAGE ON SEQUENCE users_id_seq, sites_id_seq TO gateway_runtime;
+GRANT SELECT, INSERT, UPDATE ON users TO :"runtime_role";
+GRANT SELECT, INSERT, UPDATE, DELETE ON sites, site_grants, control_sessions TO :"runtime_role";
+GRANT USAGE ON SEQUENCE users_id_seq, sites_id_seq TO :"runtime_role";

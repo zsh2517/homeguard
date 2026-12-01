@@ -8,7 +8,7 @@ UPDATE user_emails e SET is_primary = true FROM (
 ) first_address WHERE e.id = first_address.id;
 CREATE UNIQUE INDEX user_emails_live_primary ON user_emails(user_id)
     WHERE is_primary AND deleted_at IS NULL;
-GRANT UPDATE (is_primary) ON user_emails TO gateway_runtime;
+GRANT UPDATE (is_primary) ON user_emails TO :"runtime_role";
 
 CREATE FUNCTION keep_username() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

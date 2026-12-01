@@ -17,4 +17,4 @@ ALTER TABLE site_origins DROP COLUMN id, DROP COLUMN deleted_at, ADD PRIMARY KEY
 ALTER TABLE site_passwords DROP COLUMN deleted_at, ADD UNIQUE(site_id,lookup_hash);
 ALTER TABLE sites DROP COLUMN deleted_at, ADD UNIQUE(domain);
 ALTER TABLE users DROP COLUMN deleted_at, ADD UNIQUE(username);
-GRANT DELETE ON sites, site_origins, site_grants, site_passwords TO gateway_runtime;
+GRANT DELETE ON sites, site_origins, site_grants, site_passwords TO :"runtime_role";

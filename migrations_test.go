@@ -1,6 +1,25 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestConfiguredRuntimeRole(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://App%20%22Web:secret@db.example/custom")
+	t.Setenv("MIGRATION_RUNTIME_ROLE", "")
+	if got, err := configuredRuntimeRole(); err != nil || got != `App "Web` {
+		t.Fatalf("role from DSN = %q, %v", got, err)
+	}
+	t.Setenv("DATABASE_URL", "postgres://secret%XZ")
+	if _, err := configuredRuntimeRole(); err == nil || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("invalid DSN did not produce a redacted error: %v", err)
+	}
+	t.Setenv("MIGRATION_RUNTIME_ROLE", "Runtime Group")
+	if got, err := configuredRuntimeRole(); err != nil || got != "Runtime Group" {
+		t.Fatalf("explicit role = %q, %v", got, err)
+	}
+}
 
 func TestMigrationArgs(t *testing.T) {
 	for _, tc := range []struct {

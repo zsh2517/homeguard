@@ -23,6 +23,6 @@ ALTER TABLE site_grants DROP CONSTRAINT site_grants_pkey,
 CREATE UNIQUE INDEX site_grants_live_pair ON site_grants(site_id,user_id) WHERE deleted_at IS NULL;
 CREATE INDEX site_grants_live_user ON site_grants(user_id) WHERE deleted_at IS NULL;
 
-GRANT USAGE ON SEQUENCE site_origins_id_seq, site_grants_id_seq TO gateway_runtime;
-GRANT UPDATE (deleted_at) ON site_origins TO gateway_runtime;
-REVOKE DELETE ON users, sites, site_origins, site_grants, site_passwords FROM gateway_runtime;
+GRANT USAGE ON SEQUENCE site_origins_id_seq, site_grants_id_seq TO :"runtime_role";
+GRANT UPDATE (deleted_at) ON site_origins TO :"runtime_role";
+REVOKE DELETE ON users, sites, site_origins, site_grants, site_passwords FROM :"runtime_role";

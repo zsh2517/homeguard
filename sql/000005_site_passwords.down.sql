@@ -1,5 +1,5 @@
 DELETE FROM site_sessions WHERE site_password_id IS NOT NULL;
-REVOKE UPDATE (expires_at) ON site_sessions FROM gateway_runtime;
+REVOKE UPDATE (expires_at) ON site_sessions FROM :"runtime_role";
 ALTER TABLE site_sessions
     DROP CONSTRAINT site_sessions_password_fk,
     DROP CONSTRAINT site_sessions_auth_source,

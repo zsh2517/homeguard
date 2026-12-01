@@ -12,4 +12,4 @@ CREATE TABLE external_consent_requests (
     expires_at timestamptz NOT NULL DEFAULT (now() + interval '10 minutes')
 );
 CREATE INDEX external_consent_requests_expiry ON external_consent_requests (expires_at);
-GRANT SELECT, INSERT, UPDATE, DELETE ON external_consent_requests TO gateway_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON external_consent_requests TO :"runtime_role";

@@ -5,7 +5,7 @@ CREATE TABLE registration_policy (
     CHECK (mode <> 'domains' OR cardinality(domains) > 0)
 );
 INSERT INTO registration_policy VALUES (true, 'closed', '{}');
-GRANT SELECT, UPDATE (mode, domains) ON registration_policy TO gateway_runtime;
+GRANT SELECT, UPDATE (mode, domains) ON registration_policy TO :"runtime_role";
 
 CREATE TABLE registration_invites (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -17,5 +17,5 @@ CREATE TABLE registration_invites (
     used_by bigint REFERENCES users(id),
     CHECK ((used_at IS NULL) = (used_by IS NULL))
 );
-GRANT SELECT, INSERT, UPDATE (expires_at, disabled_at, used_at, used_by) ON registration_invites TO gateway_runtime;
-GRANT USAGE ON SEQUENCE registration_invites_id_seq TO gateway_runtime;
+GRANT SELECT, INSERT, UPDATE (expires_at, disabled_at, used_at, used_by) ON registration_invites TO :"runtime_role";
+GRANT USAGE ON SEQUENCE registration_invites_id_seq TO :"runtime_role";

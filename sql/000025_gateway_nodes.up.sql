@@ -11,9 +11,9 @@ CREATE TABLE gateway_nodes (
 INSERT INTO gateway_nodes (id,name) VALUES (1,'SELF');
 ALTER SEQUENCE gateway_nodes_id_seq RESTART WITH 2;
 CREATE UNIQUE INDEX gateway_nodes_active_name ON gateway_nodes (lower(name)) WHERE deleted_at IS NULL;
-GRANT SELECT, INSERT ON gateway_nodes TO gateway_runtime;
-GRANT UPDATE (name,token_hash,token_cipher,last_seen,deleted_at) ON gateway_nodes TO gateway_runtime;
-GRANT USAGE ON SEQUENCE gateway_nodes_id_seq TO gateway_runtime;
+GRANT SELECT, INSERT ON gateway_nodes TO :"runtime_role";
+GRANT UPDATE (name,token_hash,token_cipher,last_seen,deleted_at) ON gateway_nodes TO :"runtime_role";
+GRANT USAGE ON SEQUENCE gateway_nodes_id_seq TO :"runtime_role";
 
 CREATE TABLE site_gateway_nodes (
     site_id bigint NOT NULL REFERENCES sites(id),
@@ -22,8 +22,8 @@ CREATE TABLE site_gateway_nodes (
     PRIMARY KEY (site_id, node_id)
 );
 CREATE INDEX site_gateway_nodes_by_node ON site_gateway_nodes (node_id, site_id) WHERE deleted_at IS NULL;
-GRANT SELECT, INSERT ON site_gateway_nodes TO gateway_runtime;
-GRANT UPDATE (deleted_at) ON site_gateway_nodes TO gateway_runtime;
+GRANT SELECT, INSERT ON site_gateway_nodes TO :"runtime_role";
+GRANT UPDATE (deleted_at) ON site_gateway_nodes TO :"runtime_role";
 INSERT INTO site_gateway_nodes (site_id,node_id) SELECT id,1 FROM sites WHERE deleted_at IS NULL;
 CREATE FUNCTION assign_default_gateway_node() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -42,7 +42,7 @@ CREATE TABLE node_auth_revision (
     updated_by xid8
 );
 INSERT INTO node_auth_revision (singleton,version) VALUES (true, 1);
-GRANT SELECT, UPDATE (version,updated_by) ON node_auth_revision TO gateway_runtime;
+GRANT SELECT, UPDATE (version,updated_by) ON node_auth_revision TO :"runtime_role";
 CREATE FUNCTION bump_node_auth_revision() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     UPDATE node_auth_revision SET version = version + 1, updated_by = pg_current_xact_id()

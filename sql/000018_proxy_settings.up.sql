@@ -4,4 +4,4 @@ CREATE TABLE proxy_settings (
     trusted_proxies text NOT NULL
 );
 INSERT INTO proxy_settings (mode, trusted_proxies) VALUES ('direct','');
-GRANT SELECT, UPDATE (mode, trusted_proxies) ON proxy_settings TO gateway_runtime;
+GRANT SELECT, UPDATE (mode, trusted_proxies) ON proxy_settings TO :"runtime_role";

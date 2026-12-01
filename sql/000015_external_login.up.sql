@@ -5,7 +5,7 @@ CREATE TABLE user_external_providers (
     enabled boolean NOT NULL,
     PRIMARY KEY (user_id, provider_id)
 );
-GRANT SELECT, INSERT, UPDATE ON user_external_providers TO gateway_runtime;
+GRANT SELECT, INSERT, UPDATE ON user_external_providers TO :"runtime_role";
 
 -- Clearing the last address also withdraws opt-in. Adding an address later does
 -- not silently restore a previously enabled external sign-in method.
@@ -34,4 +34,4 @@ CREATE TABLE external_login_requests (
     expires_at timestamptz NOT NULL
 );
 CREATE INDEX external_login_requests_expiry ON external_login_requests(expires_at);
-GRANT SELECT, INSERT, DELETE ON external_login_requests TO gateway_runtime;
+GRANT SELECT, INSERT, DELETE ON external_login_requests TO :"runtime_role";

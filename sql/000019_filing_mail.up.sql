@@ -5,7 +5,7 @@ CREATE TABLE system_filing (
     other_links jsonb NOT NULL DEFAULT '[]'
 );
 INSERT INTO system_filing(singleton) VALUES (true);
-GRANT SELECT, UPDATE ON system_filing TO gateway_runtime;
+GRANT SELECT, UPDATE ON system_filing TO :"runtime_role";
 
 CREATE TABLE system_mail (
     singleton boolean PRIMARY KEY CHECK (singleton),
@@ -18,4 +18,4 @@ CREATE TABLE system_mail (
     from_address text NOT NULL DEFAULT ''
 );
 INSERT INTO system_mail(singleton) VALUES (true);
-GRANT SELECT, UPDATE ON system_mail TO gateway_runtime;
+GRANT SELECT, UPDATE ON system_mail TO :"runtime_role";

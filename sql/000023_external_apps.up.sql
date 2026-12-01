@@ -16,10 +16,10 @@ CREATE TABLE external_apps (
 );
 -- The runtime can edit metadata and rotate a secret, but cannot change the
 -- identity namespace, client identifier, or client authentication method.
-GRANT SELECT, INSERT ON external_apps TO gateway_runtime;
+GRANT SELECT, INSERT ON external_apps TO :"runtime_role";
 GRANT UPDATE (name, secret_hash, consent_policy, redirect_uris, post_logout_redirect_uris,
-              initiate_login_uri, all_users, enabled, deleted_at) ON external_apps TO gateway_runtime;
-GRANT USAGE, SELECT ON SEQUENCE external_apps_id_seq TO gateway_runtime;
+              initiate_login_uri, all_users, enabled, deleted_at) ON external_apps TO :"runtime_role";
+GRANT USAGE, SELECT ON SEQUENCE external_apps_id_seq TO :"runtime_role";
 
 CREATE TABLE external_app_users (
     client_id text NOT NULL REFERENCES external_apps(client_id),
@@ -41,5 +41,5 @@ CREATE TABLE external_consents (
     deleted_at timestamptz,
     PRIMARY KEY (client_id, user_id)
 );
-GRANT SELECT, INSERT, UPDATE ON external_app_users, external_consents TO gateway_runtime;
-GRANT SELECT, INSERT ON external_subjects TO gateway_runtime;
+GRANT SELECT, INSERT, UPDATE ON external_app_users, external_consents TO :"runtime_role";
+GRANT SELECT, INSERT ON external_subjects TO :"runtime_role";

@@ -28,7 +28,7 @@ ALTER TABLE site_sessions
         REFERENCES site_passwords(site_id, id) ON DELETE CASCADE;
 CREATE INDEX site_sessions_password_idx ON site_sessions(site_password_id) WHERE site_password_id IS NOT NULL;
 
-GRANT SELECT, INSERT ON site_password_keys TO gateway_runtime;
-GRANT SELECT, INSERT, UPDATE, DELETE ON site_passwords TO gateway_runtime;
-GRANT USAGE ON SEQUENCE site_passwords_id_seq TO gateway_runtime;
-GRANT UPDATE (expires_at) ON site_sessions TO gateway_runtime;
+GRANT SELECT, INSERT ON site_password_keys TO :"runtime_role";
+GRANT SELECT, INSERT, UPDATE, DELETE ON site_passwords TO :"runtime_role";
+GRANT USAGE ON SEQUENCE site_passwords_id_seq TO :"runtime_role";
+GRANT UPDATE (expires_at) ON site_sessions TO :"runtime_role";

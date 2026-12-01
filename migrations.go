@@ -73,6 +73,10 @@ func runMigration(args []string) error {
 	if action == "status" {
 		return writeStatus(db, os.Stdout)
 	}
+	role, err := configuredRuntimeRole()
+	if err != nil {
+		return err
+	}
 	src, err := iofs.New(migrations, "sql")
 	if err != nil {
 		return err
@@ -81,7 +85,7 @@ func runMigration(args []string) error {
 	if err != nil {
 		return err
 	}
-	m, err := migrate.NewWithInstance("iofs", src, "pgx5", d)
+	m, err := migrate.NewWithInstance("iofs", src, "pgx5", &runtimeMigrationDriver{Driver: d, db: db, requestedRole: role})
 	if err != nil {
 		_ = d.Close()
 		return err

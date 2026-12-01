@@ -36,15 +36,16 @@ postgres:
       alias: postgres
   variables:
     GIT_STRATEGY: empty
-    POSTGRES_DB: gateway_ci
+    POSTGRES_DB: homeguard-ci
     POSTGRES_USER: postgres
     POSTGRES_PASSWORD: ci_admin
     PGHOST: postgres
-    PGDATABASE: gateway_ci
+    PGDATABASE: homeguard-ci
     PGUSER: postgres
     PGPASSWORD: ci_admin
-    MIGRATION_DATABASE_URL: postgres://gateway_migrator:ci_migrator@postgres:5432/gateway_ci?sslmode=disable
-    DATABASE_URL: postgres://gateway_runtime:ci_app@postgres:5432/gateway_ci?sslmode=disable
+    MIGRATION_DATABASE_URL: postgres://ci-owner:ci_migrator@postgres:5432/homeguard-ci?sslmode=disable
+    MIGRATION_RUNTIME_ROLE: 'CI Web"role'
+    DATABASE_URL: postgres://CI%20Web%22role:ci_app@postgres:5432/homeguard-ci?sslmode=disable
     LISTEN_ADDR: 127.0.0.1:18447
   script:
     - |
@@ -53,18 +54,23 @@ postgres:
         sleep 1
       done
       psql -X -v ON_ERROR_STOP=1 <<'SQL'
-      CREATE ROLE gateway_migrator LOGIN PASSWORD 'ci_migrator';
-      CREATE ROLE gateway_runtime LOGIN PASSWORD 'ci_app';
-      REVOKE ALL ON DATABASE gateway_ci FROM PUBLIC;
-      GRANT CONNECT ON DATABASE gateway_ci TO gateway_migrator, gateway_runtime;
-      ALTER SCHEMA public OWNER TO gateway_migrator;
+      \getenv db_name PGDATABASE
+      \getenv runtime_role MIGRATION_RUNTIME_ROLE
+      CREATE ROLE "ci-owner" LOGIN PASSWORD 'ci_migrator';
+      CREATE ROLE :"runtime_role" LOGIN PASSWORD 'ci_app';
+      REVOKE ALL ON DATABASE :"db_name" FROM PUBLIC;
+      GRANT CONNECT ON DATABASE :"db_name" TO "ci-owner", :"runtime_role";
+      ALTER SCHEMA public OWNER TO "ci-owner";
       REVOKE ALL ON SCHEMA public FROM PUBLIC;
-      GRANT USAGE ON SCHEMA public TO gateway_runtime;
+      GRANT USAGE ON SCHEMA public TO :"runtime_role";
+      CREATE SCHEMA AUTHORIZATION "ci-owner";
+      CREATE SCHEMA AUTHORIZATION :"runtime_role";
       SQL
     - ./gateway migrate status
     - test "$(psql -XAtqc "SELECT to_regclass('public.schema_migrations') IS NULL")" = t
-    - ./gateway migrate up
-    - ./gateway migrate up
+    - env -u MIGRATION_RUNTIME_ROLE ./gateway migrate up
+    - env -u DATABASE_URL ./gateway migrate up
+    - test "$(psql -XAtqc "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname = 'ci-owner'")" = 0
     - test "$(./gateway migrate status)" = 'version=25 dirty=false'
     - |
       psql "$MIGRATION_DATABASE_URL" -Xv ON_ERROR_STOP=1 <<'SQL'
@@ -76,10 +82,11 @@ postgres:
     - test "$(./gateway migrate status)" = 'version=4 dirty=false'
     - test "$(psql -XAtqc "SELECT string_agg(upstream_host_mode, ',' ORDER BY domain) FROM sites WHERE domain IN ('rollback-request.test','rollback-upstream.test')")" = 'request,upstream'
     - ./gateway migrate up
-    - psql "$MIGRATION_DATABASE_URL" -Xv ON_ERROR_STOP=1 -c 'GRANT SELECT ON public.schema_migrations TO gateway_runtime'
+    - test "$(psql "$DATABASE_URL" -XAtqc "SELECT NOT dirty FROM public.schema_migrations")" = t
+    - test "$(psql "$DATABASE_URL" -XAtqc "SELECT NOT has_table_privilege(current_user, 'public.schema_migrations', 'INSERT, UPDATE, DELETE, TRUNCATE') AND NOT has_any_column_privilege(current_user, 'public.schema_migrations', 'INSERT, UPDATE')")" = t
     - test "$(psql "$DATABASE_URL" -XAtqc "SELECT NOT has_table_privilege(current_user, 'public.audit_events', 'DELETE,UPDATE,TRUNCATE')")" = t
     - |
-      unset MIGRATION_DATABASE_URL PGPASSWORD PGUSER POSTGRES_PASSWORD
+      unset MIGRATION_DATABASE_URL MIGRATION_RUNTIME_ROLE PGPASSWORD PGUSER POSTGRES_PASSWORD
       export GATEWAY_TEST_ADMIN_PASSWORD=ci-only-password
       GATEWAY_BOOTSTRAP_PASSWORD="$GATEWAY_TEST_ADMIN_PASSWORD" ./gateway bootstrap-admin admin
       export GATEWAY_TEST_BINARY="$PWD/gateway"

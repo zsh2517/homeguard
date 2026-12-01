@@ -29,6 +29,6 @@ CREATE TABLE site_sessions (
 );
 CREATE INDEX site_sessions_control ON site_sessions(control_id);
 CREATE INDEX site_sessions_expires ON site_sessions(expires_at);
-GRANT SELECT, INSERT ON oidc_keys TO gateway_runtime;
-GRANT SELECT, INSERT, UPDATE, DELETE ON oidc_grants TO gateway_runtime;
-GRANT SELECT, INSERT, DELETE ON oidc_requests, site_sessions TO gateway_runtime;
+GRANT SELECT, INSERT ON oidc_keys TO :"runtime_role";
+GRANT SELECT, INSERT, UPDATE, DELETE ON oidc_grants TO :"runtime_role";
+GRANT SELECT, INSERT, DELETE ON oidc_requests, site_sessions TO :"runtime_role";

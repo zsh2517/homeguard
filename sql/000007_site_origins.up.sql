@@ -7,4 +7,4 @@ CREATE TABLE site_origins (
 );
 INSERT INTO site_origins(domain, site_id, origin, position)
     SELECT domain, id, public_url, 0 FROM sites;
-GRANT SELECT, INSERT, DELETE ON site_origins TO gateway_runtime;
+GRANT SELECT, INSERT, DELETE ON site_origins TO :"runtime_role";

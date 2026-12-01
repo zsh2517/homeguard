@@ -25,13 +25,18 @@ func openDatabase(variable string) (*sql.DB, error) {
 		return nil, fmt.Errorf("invalid %s", variable)
 	}
 	cfg.ConnectTimeout = 5 * time.Second
+	// Both the runtime queries and the migrations use objects in public,
+	// including when PostgreSQL has a schema named after the login role.
+	cfg.RuntimeParams["search_path"] = "public"
 	return stdlib.OpenDB(*cfg), nil
 }
 
+const unsafeRuntimePrivileges = `r.rolsuper OR pg_has_role(r.oid, n.nspowner, 'MEMBER')
+        OR has_table_privilege(r.oid, 'public.schema_migrations', 'INSERT, UPDATE, DELETE, TRUNCATE')
+        OR has_any_column_privilege(r.oid, 'public.schema_migrations', 'INSERT, UPDATE')`
+
 func checkRuntimeRole(ctx context.Context, db *sql.DB) error {
-	const query = `SELECT r.rolsuper OR pg_has_role(n.nspowner, 'MEMBER')
-        OR has_table_privilege('public.schema_migrations', 'INSERT, UPDATE, DELETE, TRUNCATE')
-        OR has_any_column_privilege('public.schema_migrations', 'INSERT, UPDATE')
+	const query = `SELECT ` + unsafeRuntimePrivileges + `
         FROM pg_roles r, pg_namespace n WHERE r.rolname = current_user AND n.nspname = 'public'`
 	var privileged bool
 	if err := db.QueryRowContext(ctx, query).Scan(&privileged); err != nil {

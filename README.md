@@ -2,7 +2,7 @@
 
 同一个 Go 可执行文件可以运行控制面、网关，或同时运行两者。控制面提供管理页面、账户 API、OIDC 登录和节点 gRPC 接口，数据保存在 PostgreSQL。网关主动连接控制面，按本节点获分配的站点检查请求并回源。管理页面使用 Gonja 和嵌入的 Tailwind CSS。
 
-在 Linux 服务器上安装二进制、初始化数据库并配置 systemd，请参阅 [HomeGuard 正式部署指南](docs/deployment.md)。
+正式部署所需的服务器地址、PostgreSQL 账号和授权、表结构导入、备份恢复及 systemd 配置，见 [HomeGuard 正式部署指南](docs/deployment.md)。
 
 ## 启动开发环境
 
@@ -20,16 +20,16 @@
    .\scripts\dev-db.ps1 @sshConfig
    ```
 
-   隧道在前台监听 `127.0.0.1:15447`，自动发现远端容器的回环端口。开发库为 `homelab_gateway_dev`，容器为 `homelab-gateway-dev-db`，持久卷为 `homelab-gateway-dev-pgdata`。远端凭据在 `~/.config/homelab-gateway/`，本机连接配置保存在 Git 忽略的 `.local/`。
+   隧道默认监听 `127.0.0.1:15447`，自动发现远端容器的回环端口。开发脚本默认使用库 `homelab_gateway_dev`、容器 `homelab-gateway-dev-db` 和持久卷 `homelab-gateway-dev-pgdata`。首次准备环境时可用 `-DatabaseName`、`-AdminRole`、`-MigrationRole`、`-RuntimeRole` 指定实际名称。远端凭据在 `~/.config/homelab-gateway/`，本机连接配置保存在 Git 忽略的 `.local/`。
 
 2. 在另一个窗口应用迁移。
 
    ```powershell
    $env:MIGRATION_DATABASE_URL = (Get-Content .local/migration-database-url -Raw).Trim()
+   $env:DATABASE_URL = (Get-Content .local/database-url -Raw).Trim()
    go run . migrate up
    go run . migrate status
    Remove-Item Env:MIGRATION_DATABASE_URL
-   $env:DATABASE_URL = (Get-Content .local/database-url -Raw).Trim()
    ```
 
 3. 空库首次运行时创建管理员。密码由引导命令从环境变量读取；已有用户时，重复执行保留账户和密码。
@@ -226,7 +226,7 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 
 ## 数据库与测试
 
-迁移位于 `sql/`，使用 golang-migrate，启动前显式执行。版本 1–4 建立基线、用户、站点、OIDC 会话和回源 Host 配置。版本 5–9 依次添加独立密码、审计、多域名入口、访问记录模式及软删除。版本 10 保存静默 OIDC 检查状态。版本 11 添加两种移除端口的 Host 模式，回退时映射回使用同一域名且保留端口的旧模式。版本 12 增加管理审计字段。版本 13–15 添加账户邮箱、Passkey 和外部登录配置及短期登录请求。版本 16–19 增加注册策略、邀请码、验证码、可信代理、备案与邮件配置。版本 20 添加站点上游身份请求头及密钥配置。版本 21 添加全站错误页显示设置。迁移角色负责 DDL，运行角色 `gateway_runtime` 只对业务表具有所需权限，并保持迁移版本表只读。`migrate status` 是只读操作。`migrate down N` 回退指定步数，回退业务迁移会删除相应数据。已有软删除历史时，回退到版本 8 或更早需要从迁移前备份恢复。
+迁移位于 `sql/`，使用 golang-migrate，启动前显式执行。版本 1–4 建立基线、用户、站点、OIDC 会话和回源 Host 配置。版本 5–9 依次添加独立密码、审计、多域名入口、访问记录模式及软删除。版本 10 保存静默 OIDC 检查状态。版本 11 添加两种移除端口的 Host 模式，回退时映射回使用同一域名且保留端口的旧模式。版本 12 增加管理审计字段。版本 13–15 添加账户邮箱、Passkey 和外部登录配置及短期登录请求。版本 16–19 增加注册策略、邀请码、验证码、可信代理、备案与邮件配置。版本 20 添加站点上游身份请求头及密钥配置。版本 21 添加全站错误页显示设置。迁移使用 `MIGRATION_DATABASE_URL` 指定的库和账号执行 DDL。通过 `MIGRATION_RUNTIME_ROLE` 指定接收授权的运行角色，也可以从 `DATABASE_URL` 的用户名取得。迁移为该角色授予业务所需的权限以及版本表的只读权限。`migrate status` 是只读操作。`migrate down N` 回退指定步数，回退业务迁移会删除相应数据。已有软删除历史时，回退到版本 8 或更早需要从迁移前备份恢复。
 
 版本 22–24 添加昵称与主邮箱，登记外部应用、用户标识和授权范围，并保存短期的授权确认请求与会话认证时间。版本 25 添加节点、站点分配和节点鉴权修订号。
 
