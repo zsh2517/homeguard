@@ -55,6 +55,10 @@ func fail(w http.ResponseWriter, code int, msg string) {
 func storeError(w http.ResponseWriter, err error) {
 	var pg *pgconn.PgError
 	switch {
+	case errors.Is(err, store.ErrInvalidEmail):
+		fail(w, 400, err.Error())
+	case errors.Is(err, store.ErrEmailInUse):
+		fail(w, 409, err.Error())
 	case errors.Is(err, sql.ErrNoRows):
 		fail(w, 404, "resource not found")
 	case errors.Is(err, store.ErrLastAdmin):
@@ -173,6 +177,12 @@ func (a api) admin(next http.HandlerFunc) http.HandlerFunc {
 }
 func (a api) me(w http.ResponseWriter, r *http.Request) {
 	if u, ok := a.session(w, r); ok {
+		emails, err := a.store.UserEmails(r.Context(), u.ID)
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		u.Emails = emails
 		result(w, 200, u)
 	}
 }

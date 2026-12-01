@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -20,10 +21,11 @@ import (
 type Store struct{ DB *sql.DB }
 
 type User struct {
-	ID       int64  `json:"id"`
-	Username string `json:"username"`
-	Role     string `json:"role"`
-	Enabled  bool   `json:"enabled"`
+	ID       int64    `json:"id"`
+	Username string   `json:"username"`
+	Role     string   `json:"role"`
+	Enabled  bool     `json:"enabled"`
+	Emails   []string `json:"emails,omitempty"`
 }
 
 const ControlCookie = "gw_control"
@@ -76,7 +78,7 @@ func (s *Store) BootstrapAdmin(ctx context.Context, username, password string) e
 }
 
 func (s *Store) Users(ctx context.Context) ([]User, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT id,username,role,enabled FROM users WHERE deleted_at IS NULL ORDER BY id")
+	rows, err := s.DB.QueryContext(ctx, "SELECT u.id,u.username,u.role,u.enabled,"+emailListSQL+" FROM users u WHERE u.deleted_at IS NULL ORDER BY u.id")
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +86,11 @@ func (s *Store) Users(ctx context.Context) ([]User, error) {
 	users := []User{}
 	for rows.Next() {
 		var u User
-		if err = rows.Scan(&u.ID, &u.Username, &u.Role, &u.Enabled); err != nil {
+		var rawEmails []byte
+		if err = rows.Scan(&u.ID, &u.Username, &u.Role, &u.Enabled, &rawEmails); err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal(rawEmails, &u.Emails); err != nil {
 			return nil, err
 		}
 		users = append(users, u)
@@ -120,7 +126,18 @@ func (s *Store) SaveUser(ctx context.Context, u User, newHash string) (User, err
 			return User{}, err
 		}
 	}
-	audit.ManagementSettings(ctx, fmt.Sprintf("role=%s enabled=%t password_set=%t", u.Role, u.Enabled, newHash != ""))
+	summary := fmt.Sprintf("role=%s enabled=%t password_set=%t", u.Role, u.Enabled, newHash != "")
+	if u.Emails != nil {
+		u.Emails, err = replaceEmails(ctx, tx, u.ID, u.Emails)
+		summary += fmt.Sprintf(" emails=%d", len(u.Emails))
+	} else {
+		// Existing API clients may update a user without sending emails.
+		u.Emails, err = readEmails(ctx, tx, u.ID)
+	}
+	if err != nil {
+		return User{}, err
+	}
+	audit.ManagementSettings(ctx, summary)
 	return u, audit.CommitManagement(ctx, tx, u.ID, 0, u.Username)
 }
 
@@ -154,6 +171,9 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, "UPDATE site_grants SET deleted_at=now() WHERE user_id=$1 AND deleted_at IS NULL", id); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE user_emails SET deleted_at=now() WHERE user_id=$1 AND deleted_at IS NULL", id); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM control_sessions WHERE user_id=$1", id); err != nil {

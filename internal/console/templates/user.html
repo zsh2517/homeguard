@@ -6,6 +6,7 @@
   <label>用户名<input autofocus required name="username" autocomplete="off" value="{{ account.Username }}"></label>
   <label>{% if account.ID %}新密码（留空保留现有密码）{% else %}密码{% endif %}
     <input type="password" name="password" autocomplete="new-password" {% if not account.ID %}required{% endif %}></label>
+  {% include "/email-field.html" %}
   <label>角色<select name="role">
     <option value="user" {% if account.Role == "user" %}selected{% endif %}>普通用户</option>
     <option value="admin" {% if account.Role == "admin" %}selected{% endif %}>管理员</option>
