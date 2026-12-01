@@ -57,7 +57,7 @@ func serve(db *sql.DB) error {
 		return err
 	}
 	manager.Handle("/", ui)
-	data := newDataPlane(s.SiteByDomain, auth.Allow)
+	data := newDataPlane(s.SiteByDomain, auth.Admit, s.DataPlaneIdentityHeaderKey)
 	defer data.verified.CloseIdleConnections()
 	defer data.unverified.CloseIdleConnections()
 	handlers := []http.Handler{manager}

@@ -18,17 +18,18 @@ import (
 
 type dataPlane struct {
 	lookup               func(context.Context, string) (store.Site, error)
-	allow                func(http.ResponseWriter, *http.Request, store.Site) bool
+	admit                func(http.ResponseWriter, *http.Request, store.Site) *store.SitePrincipal
+	identityKey          func(context.Context, store.Site) (string, error)
 	verified, unverified *http.Transport
 }
 
-func newDataPlane(lookup func(context.Context, string) (store.Site, error), allow func(http.ResponseWriter, *http.Request, store.Site) bool) *dataPlane {
+func newDataPlane(lookup func(context.Context, string) (store.Site, error), admit func(http.ResponseWriter, *http.Request, store.Site) *store.SitePrincipal, identityKey func(context.Context, store.Site) (string, error)) *dataPlane {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	transport.ResponseHeaderTimeout = 30 * time.Second
 	insecure := transport.Clone()
 	insecure.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // Used only for a site explicitly configured for unverified HTTPS.
-	return &dataPlane{lookup: lookup, allow: allow, verified: transport, unverified: insecure}
+	return &dataPlane{lookup: lookup, admit: admit, identityKey: identityKey, verified: transport, unverified: insecure}
 }
 
 func gatewayCookie(name string) bool {
@@ -48,11 +49,21 @@ func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	authCtx, finishAuth := context.WithTimeout(r.Context(), 10*time.Second)
-	allowed := d.allow(w, r.WithContext(authCtx), site)
-	finishAuth()
-	if !allowed {
+	principal := d.admit(w, r.WithContext(authCtx), site)
+	if principal == nil {
+		finishAuth()
 		return
 	}
+	var sharedKey string
+	if headers := site.IdentityHeaders; headers != nil && headers.Enabled && headers.HasKey {
+		sharedKey, err = d.identityKey(authCtx, site)
+		if err != nil || sharedKey == "" {
+			finishAuth()
+			visitor.Error(w, http.StatusServiceUnavailable, "身份传递暂时不可用", "请联系站点管理员检查身份请求头密钥。")
+			return
+		}
+	}
+	finishAuth()
 
 	upstream, err := url.Parse(site.UpstreamURL)
 	if err != nil || upstream.Host == "" || (upstream.Scheme != "http" && upstream.Scheme != "https") {
@@ -64,7 +75,7 @@ func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		transport = d.unverified
 	}
 	proxy := httputil.ReverseProxy{
-		Transport: transport,
+		Transport: identityTransport{next: transport, site: site, principal: *principal, key: sharedKey},
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.SetURL(upstream)
 			switch site.UpstreamHostMode {
@@ -95,6 +106,10 @@ func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			if site.IdentityHeaders != nil && site.IdentityHeaders.Enabled {
+				// Public routes may also carry a verified, site-bound identity.
+				resp.Header.Set("Cache-Control", "private, no-store")
+			}
 			cookies := resp.Header.Values("Set-Cookie")
 			resp.Header.Del("Set-Cookie")
 			for _, cookie := range cookies {

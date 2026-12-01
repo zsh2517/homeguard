@@ -32,7 +32,7 @@ func TestLoginBindsCallbackAndPKCEToSite(t *testing.T) {
 func TestCallbackRejectsUnboundStateAndNeverProxies(t *testing.T) {
 	r := httptest.NewRequest("GET", "http://app.home"+CallbackPath+"?state="+strings.Repeat("a", 43), nil)
 	w := httptest.NewRecorder()
-	if new(Service).Allow(w, r, store.Site{Enabled: true, Policy: "public"}) || w.Code != 400 {
+	if new(Service).Admit(w, r, store.Site{Enabled: true, Policy: "public"}) != nil || w.Code != 400 {
 		t.Fatalf("callback status %d", w.Code)
 	}
 }
@@ -40,7 +40,7 @@ func TestCallbackRejectsUnboundStateAndNeverProxies(t *testing.T) {
 func TestUnauthenticatedPostIsNotReplayed(t *testing.T) {
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "http://app.home/upload", strings.NewReader("payload"))
-	if new(Service).Allow(w, req, store.Site{Enabled: true, Policy: "allowlist"}) || w.Code != 401 || w.Header().Get("Location") != "" {
+	if new(Service).Admit(w, req, store.Site{Enabled: true, Policy: "allowlist"}) != nil || w.Code != 401 || w.Header().Get("Location") != "" {
 		t.Fatal("unexpected redirect or upstream access")
 	}
 }

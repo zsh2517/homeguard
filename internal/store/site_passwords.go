@@ -301,10 +301,31 @@ const PruneSiteSessionsSQL = `DELETE FROM site_sessions WHERE expires_at <= now(
     AND (site_password_id IS NULL OR expires_at <= now() - interval '12 hours')`
 
 func (s *Store) CheckSiteSession(ctx context.Context, siteID int64, sessionHash string) (allowed bool, username string, method string, err error) {
+	allowed, p, err := s.SiteSessionIdentity(ctx, siteID, sessionHash, nil)
+	return allowed, p.Username, p.Method, err
+}
+
+// SitePrincipal describes a single admission. PasswordValue is only populated
+// for a verified password session when its dedicated header is explicitly enabled.
+type SitePrincipal struct {
+	UID           int64
+	Username      string
+	Email         string
+	Method        string
+	PasswordID    int64
+	PasswordName  string
+	PasswordValue string `json:"-"`
+}
+
+func (s *Store) SiteSessionIdentity(ctx context.Context, siteID int64, sessionHash string, headers *IdentityHeaders) (bool, SitePrincipal, error) {
+	var p SitePrincipal
 	var state string
-	err = s.DB.QueryRowContext(ctx, `SELECT
+	includeEmail := headers != nil && headers.Enabled && (headers.Data.Enabled || headers.Email.Enabled)
+	err := s.DB.QueryRowContext(ctx, `SELECT
         CASE WHEN ss.site_password_id IS NOT NULL THEN 'password' ELSE 'account' END,
-        COALESCE(u.username,''),
+        COALESCE(u.username,''), COALESCE(u.id,-1), COALESCE(p.id,0), COALESCE(p.name,''),
+        CASE WHEN $3 THEN COALESCE((SELECT email FROM user_emails WHERE user_id=u.id
+            AND deleted_at IS NULL ORDER BY email LIMIT 1),'') ELSE '' END,
         CASE
         WHEN s.deleted_at IS NOT NULL OR NOT s.enabled THEN 'stale'
         WHEN p.deleted_at IS NOT NULL OR u.deleted_at IS NOT NULL THEN 'stale'
@@ -320,9 +341,10 @@ func (s *Store) CheckSiteSession(ctx context.Context, siteID int64, sessionHash 
         LEFT JOIN site_passwords p ON p.id=ss.site_password_id
         LEFT JOIN control_sessions cs ON cs.id=ss.control_id
         LEFT JOIN users u ON u.id=cs.user_id
-        WHERE ss.id=$1 AND ss.site_id=$2`, sessionHash, siteID).Scan(&method, &username, &state)
+        WHERE ss.id=$1 AND ss.site_id=$2`, sessionHash, siteID, includeEmail).
+		Scan(&p.Method, &p.Username, &p.UID, &p.PasswordID, &p.PasswordName, &p.Email, &state)
 	if err != nil {
-		return false, "", "", err
+		return false, SitePrincipal{}, err
 	}
 	switch state {
 	case "disabled":
@@ -331,6 +353,10 @@ func (s *Store) CheckSiteSession(ctx context.Context, siteID int64, sessionHash 
 		err = ErrSitePasswordExpired
 	case "stale":
 		err = sql.ErrNoRows
+	case "allow":
+		if p.Method == "password" && headers != nil && headers.Enabled && headers.Password.Enabled {
+			p.PasswordValue, err = s.RevealSitePassword(ctx, siteID, p.PasswordID)
+		}
 	}
-	return state == "allow", username, method, err
+	return state == "allow" && err == nil, p, err
 }

@@ -19,7 +19,9 @@ import (
 )
 
 func proxyForTest(site *store.Site) *dataPlane {
-	return newDataPlane(func(context.Context, string) (store.Site, error) { return *site, nil }, func(http.ResponseWriter, *http.Request, store.Site) bool { return true })
+	return newDataPlane(func(context.Context, string) (store.Site, error) { return *site, nil }, func(http.ResponseWriter, *http.Request, store.Site) *store.SitePrincipal {
+		return &store.SitePrincipal{Method: "anonymous"}
+	}, nil)
 }
 
 func TestProxyPreservesRequestAndFiltersGatewayCookies(t *testing.T) {
@@ -82,10 +84,10 @@ func TestLookupFailureDoesNotForward(t *testing.T) {
 		err  error
 		want int
 	}{{sql.ErrNoRows, 404}, {errors.New("unavailable"), 503}} {
-		d := newDataPlane(func(context.Context, string) (store.Site, error) { return store.Site{}, tc.err }, func(http.ResponseWriter, *http.Request, store.Site) bool {
+		d := newDataPlane(func(context.Context, string) (store.Site, error) { return store.Site{}, tc.err }, func(http.ResponseWriter, *http.Request, store.Site) *store.SitePrincipal {
 			t.Fatal("unexpected authorization")
-			return false
-		})
+			return nil
+		}, nil)
 		w := httptest.NewRecorder()
 		d.ServeHTTP(w, httptest.NewRequest("GET", "http://unknown.test/", nil))
 		if w.Code != tc.want {

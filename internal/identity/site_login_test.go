@@ -17,7 +17,7 @@ func TestLoginChoicesAndReturnTarget(t *testing.T) {
 		site := store.Site{ID: 3, Name: "<b>Photos</b>", Enabled: true, PublicURL: "http://photos.home:8000", Policy: "allowlist", UserAuth: account, PasswordAuth: true}
 		path := "/album/deep?search=x%2Fy&page=2"
 		w := httptest.NewRecorder()
-		if svc.Allow(w, httptest.NewRequest("GET", site.PublicURL+path, nil), site) || w.Code != 303 {
+		if svc.Admit(w, httptest.NewRequest("GET", site.PublicURL+path, nil), site) != nil || w.Code != 303 {
 			t.Fatalf("initial decision: %d", w.Code)
 		}
 		login, err := url.Parse(w.Header().Get("Location"))
@@ -25,7 +25,7 @@ func TestLoginChoicesAndReturnTarget(t *testing.T) {
 			t.Fatalf("unexpected redirect: %v", login)
 		}
 		w = httptest.NewRecorder()
-		if svc.Allow(w, httptest.NewRequest("GET", login.String(), nil), site) || w.Code != 200 {
+		if svc.Admit(w, httptest.NewRequest("GET", login.String(), nil), site) != nil || w.Code != 200 {
 			t.Fatalf("login decision: %d", w.Code)
 		}
 		body := w.Body.String()
@@ -53,7 +53,7 @@ func TestPasswordFormBinding(t *testing.T) {
 		r.Header.Set("Origin", origin)
 		r.AddCookie(&http.Cookie{Name: siteCSRF, Value: browser})
 		w := httptest.NewRecorder()
-		if svc.Allow(w, r, site) {
+		if svc.Admit(w, r, site) != nil {
 			t.Fatal("form forwarded to upstream")
 		}
 		return w.Code
@@ -128,7 +128,7 @@ func TestPrivateSiteInterstitialMethodsAndProbe(t *testing.T) {
 			state := loginState{checked: tc.checked}
 			page := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, site.PublicURL+state.location(loginPath, dest), nil)
-			if svc.Allow(page, req, site) || page.Code != 200 {
+			if svc.Admit(page, req, site) != nil || page.Code != 200 {
 				t.Fatalf("login status %d", page.Code)
 			}
 			body := page.Body.String()
@@ -153,7 +153,7 @@ func TestSilentReturnPreservesPasswordAndPermissionFeedback(t *testing.T) {
 	path := "/photo?album=2&sort=asc"
 	state := loginState{notice: "password_expired", outcome: "denied", checked: true}
 	rec := httptest.NewRecorder()
-	svc.Allow(rec, httptest.NewRequest(http.MethodGet, site.PublicURL+state.location(loginPath, path), nil), site)
+	svc.Admit(rec, httptest.NewRequest(http.MethodGet, site.PublicURL+state.location(loginPath, path), nil), site)
 	body := rec.Body.String()
 	if rec.Code != 403 || !strings.Contains(body, "密码已过期") || !strings.Contains(body, "没有访问此站点的权限") || strings.Contains(body, "data-probe=") || !strings.Contains(body, "使用账户登录") || !strings.Contains(body, "使用独立密码登录") {
 		t.Fatal("silent return did not preserve explanations and manual methods")

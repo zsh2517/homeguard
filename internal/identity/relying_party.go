@@ -37,44 +37,62 @@ func (s *Service) oauth(site store.Site) oauth2.Config {
 		Scopes:   []string{oidc.ScopeOpenID}}
 }
 
-// Allow handles the RP callback and all admission decisions before the reverse proxy.
-func (s *Service) Allow(w http.ResponseWriter, r *http.Request, site store.Site) bool {
+// Admit handles the RP callback and returns the verified identity for a
+// forwarded request. A nil return means the response has already been sent.
+func (s *Service) Admit(w http.ResponseWriter, r *http.Request, site store.Site) *store.SitePrincipal {
 	if !site.Enabled {
 		http.NotFound(w, r)
-		return false
+		return nil
 	}
 	if r.URL.Path == visitor.ScriptPath {
 		visitor.Script(w, r)
-		return false
+		return nil
 	}
 	if r.URL.Path == CallbackPath {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		s.callback(w, r, site)
-		return false
+		return nil
 	}
 	if r.URL.Path == loginPath || r.URL.Path == accountPath {
 		s.siteLogin(w, r, site)
-		return false
+		return nil
 	}
-	if site.Policy == "public" {
-		s.recordAccess(r, site, audit.Event{Result: "success", Method: "public"})
-		return true
+	public := site.Policy == "public"
+	c, err := r.Cookie(sessionCookie)
+	hasSiteCookie := err == nil && len(c.Value) == 43
+	if public {
+		principal := store.SitePrincipal{Method: "anonymous"}
+		event := audit.Event{Result: "success", Method: "public"}
+		if hasSiteCookie && site.IdentityHeaders != nil && site.IdentityHeaders.Enabled {
+			allowed, verified, err := s.db.SiteSessionIdentity(r.Context(), site.ID, digest(c.Value), site.IdentityHeaders)
+			switch {
+			case err == nil && allowed:
+				principal = verified
+				event.Method, event.Username = verified.Method, verified.Username
+			case err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, store.ErrSitePasswordDisabled) && !errors.Is(err, store.ErrSitePasswordExpired):
+				unavailable(w, err)
+				return nil
+			}
+		}
+		s.recordAccess(r, site, event)
+		return &principal
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	missing := audit.Event{Result: "failure", Reason: "authentication_required"}
-	if c, err := r.Cookie(sessionCookie); err == nil && len(c.Value) == 43 {
-		allowed, username, method, err := s.db.CheckSiteSession(r.Context(), site.ID, digest(c.Value))
-		event := audit.Event{Result: "failure", Method: method, Username: username}
+	if hasSiteCookie {
+		allowed, principal, err := s.db.SiteSessionIdentity(r.Context(), site.ID, digest(c.Value), site.IdentityHeaders)
+		event := audit.Event{Result: "failure", Method: principal.Method, Username: principal.Username}
 		if err == nil {
 			if allowed {
 				event.Result = "success"
-			} else {
-				event.Reason = "access_denied"
-				admissionFailure(w, r, site, loginState{outcome: "denied"})
+				s.recordAccess(r, site, event)
+				return &principal
 			}
+			event.Reason = "access_denied"
+			admissionFailure(w, r, site, loginState{outcome: "denied"})
 			s.recordAccess(r, site, event)
-			return allowed
+			return nil
 		}
 		if errors.Is(err, store.ErrSitePasswordDisabled) || errors.Is(err, store.ErrSitePasswordExpired) {
 			cookie(w, sessionCookie, "", "/", -1)
@@ -85,13 +103,13 @@ func (s *Service) Allow(w http.ResponseWriter, r *http.Request, site store.Site)
 			event.Reason = reason
 			s.recordAccess(r, site, event)
 			admissionFailure(w, r, site, loginState{notice: reason})
-			return false
+			return nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			unavailable(w, err)
-			return false
+			return nil
 		}
-		if method != "" {
+		if principal.Method != "" {
 			// A known session expired, as distinct from an anonymous request or unknown cookie.
 			event.Reason = "session_expired"
 			missing = event
@@ -102,7 +120,7 @@ func (s *Service) Allow(w http.ResponseWriter, r *http.Request, site store.Site)
 	// A redirected browser request can only safely resume a GET. Never replay a body.
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		visitor.Error(w, http.StatusUnauthorized, "需要登录", "请在浏览器中登录此站点后重新发送请求。")
-		return false
+		return nil
 	}
 	path := returnPath(r.URL.RequestURI())
 	if site.PasswordAuth || site.UserAuth {
@@ -110,7 +128,7 @@ func (s *Service) Allow(w http.ResponseWriter, r *http.Request, site store.Site)
 	} else {
 		visitor.Error(w, 403, "站点无法登录", "此站点没有已启用的登录方式。")
 	}
-	return false
+	return nil
 }
 
 func admissionFailure(w http.ResponseWriter, r *http.Request, site store.Site, state loginState) {
