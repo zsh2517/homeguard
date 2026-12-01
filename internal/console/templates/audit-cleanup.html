@@ -35,7 +35,9 @@
 
 <section class="card mt-5 grid gap-3 p-5">
   <h2 class="text-xl font-semibold">连接开发数据库</h2>
-  <p>在仓库根目录使用已有的 ainode1 开发隧道，默认监听 <code>127.0.0.1:15447</code>。如需重开，按 README 配置 SSH 后运行 <code>.\scripts\dev-db.ps1</code> 并保持窗口运行。</p>
+  <p>已登录 ainode1 时，可直接使用开发容器中的 <code>psql</code>。</p>
+  <textarea aria-label="ainode1 容器连接命令" readonly rows="2" class="font-mono text-sm" spellcheck="false">docker exec -it homelab-gateway-dev-db psql -X -U gateway_migrator -d homelab_gateway_dev</textarea>
+  <p>本机装有 <code>psql</code> 时，也可从仓库根目录使用已有的 ainode1 开发隧道，默认监听 <code>127.0.0.1:15447</code>。如需重开，按 README 配置 SSH 后运行 <code>.\scripts\dev-db.ps1</code> 并保持窗口运行。</p>
   <p>开发数据库为 <code>homelab_gateway_dev</code>，审计表所有者为迁移角色 <code>gateway_migrator</code>。在另一 PowerShell 窗口使用下列命令启动 <code>psql</code>。子进程从本机迁移配置读取凭据，运行角色 <code>gateway_runtime</code> 仅用于网关服务。</p>
   <textarea aria-label="连接开发数据库的 PowerShell 命令" readonly rows="7" class="font-mono text-sm" spellcheck="false">pwsh -NoProfile -Command {
     $db = [uri]((Get-Content -LiteralPath .local/migration-database-url -Raw).Trim())

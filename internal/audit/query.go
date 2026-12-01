@@ -1,0 +1,91 @@
+package audit
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+	"time"
+)
+
+type Filter struct {
+	Kind, Result, Method, Site, Username, IP, Reason string
+	RequestMethod, RequestPath, RequestQuery         string
+	From, Until                                      time.Time
+	Page                                             int
+}
+
+type Row struct {
+	ID                                               int64
+	Time                                             time.Time
+	Kind, Result, Method, Site, Username, IP, Reason string
+	RequestMethod, RequestPath, RequestQuery         string
+	CanReveal                                        bool
+}
+
+const PageSize = 50
+
+func List(ctx context.Context, db *sql.DB, f Filter) ([]Row, bool, error) {
+	var args []any
+	var predicates []string
+	add := func(expr string, value any) {
+		args = append(args, value)
+		predicates = append(predicates, fmt.Sprintf(expr, len(args)))
+	}
+	for _, item := range []struct{ column, value string }{
+		{"kind", f.Kind}, {"method", f.Method}, {"result", f.Result}, {"site_domain", f.Site}, {"username", f.Username}, {"reason", f.Reason}, {"request_method", f.RequestMethod},
+	} {
+		if item.value != "" {
+			add(item.column+"=$%d", item.value)
+		}
+	}
+	if f.RequestPath != "" {
+		add("strpos(request_path, $%d) > 0", f.RequestPath)
+	}
+	if f.RequestQuery != "" {
+		add("strpos(request_query, $%d) > 0", f.RequestQuery)
+	}
+	if f.IP != "" {
+		add("source_ip <<= $%d::inet", f.IP)
+	}
+	if !f.From.IsZero() {
+		add("occurred_at >= $%d", f.From)
+	}
+	if !f.Until.IsZero() {
+		add("occurred_at < $%d", f.Until)
+	}
+	query := `SELECT id,occurred_at,kind,result,method,site_domain,username,COALESCE(host(source_ip),''),reason,
+        password_id IS NOT NULL,request_method,request_path,request_query FROM audit_events`
+	if len(predicates) > 0 {
+		query += " WHERE " + strings.Join(predicates, " AND ")
+	}
+	query += fmt.Sprintf(" ORDER BY id DESC LIMIT %d OFFSET $%d", PageSize+1, len(args)+1)
+	args = append(args, (f.Page-1)*PageSize)
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	var entries []Row
+	for rows.Next() {
+		var r Row
+		if err := rows.Scan(&r.ID, &r.Time, &r.Kind, &r.Result, &r.Method, &r.Site, &r.Username, &r.IP, &r.Reason, &r.CanReveal, &r.RequestMethod, &r.RequestPath, &r.RequestQuery); err != nil {
+			return nil, false, err
+		}
+		entries = append(entries, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	if len(entries) > PageSize {
+		return entries[:PageSize], true, nil
+	}
+	return entries, false, nil
+}
+
+// A failed attempt has no corresponding credential lookup, even by audit ID.
+func RevealIDs(ctx context.Context, db *sql.DB, eventID int64) (siteID, passwordID int64, err error) {
+	err = db.QueryRowContext(ctx, `SELECT site_id,password_id FROM audit_events WHERE id=$1 AND
+        kind='site_password' AND result='success' AND method='password' AND password_id IS NOT NULL`, eventID).Scan(&siteID, &passwordID)
+	return
+}

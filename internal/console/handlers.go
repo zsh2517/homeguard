@@ -350,7 +350,7 @@ func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.
 			status, msg = formResult(err)
 		}
 	} else if id > 0 {
-		err := c.store.DB.QueryRowContext(r.Context(), "SELECT username, role, enabled FROM users WHERE id=$1", id).Scan(&account.Username, &account.Role, &account.Enabled)
+		err := c.store.DB.QueryRowContext(r.Context(), "SELECT username, role, enabled FROM users WHERE id=$1 AND deleted_at IS NULL", id).Scan(&account.Username, &account.Role, &account.Enabled)
 		if errors.Is(err, sql.ErrNoRows) {
 			http.NotFound(w, r)
 			return

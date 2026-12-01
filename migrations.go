@@ -19,7 +19,7 @@ import (
 //go:embed sql/*.sql
 var migrations embed.FS
 
-const requiredVersion = 4
+const requiredVersion = 9
 
 func parseMigration(args []string) (action string, steps int, err error) {
 	switch {
@@ -88,6 +88,23 @@ func runMigration(args []string) error {
 	}
 	defer m.Close()
 	if action == "down" {
+		version, dirty, err := m.Version()
+		if err == nil && !dirty && version >= 9 && uint(steps) > version-9 {
+			// Check before migrate marks the schema dirty. The down migration
+			// repeats the guard in case a deletion races with this check.
+			var archived bool
+			err := db.QueryRow(`SELECT EXISTS(SELECT FROM users WHERE deleted_at IS NOT NULL)
+				OR EXISTS(SELECT FROM sites WHERE deleted_at IS NOT NULL)
+				OR EXISTS(SELECT FROM site_passwords WHERE deleted_at IS NOT NULL)
+				OR EXISTS(SELECT FROM site_origins WHERE deleted_at IS NOT NULL)
+				OR EXISTS(SELECT FROM site_grants WHERE deleted_at IS NOT NULL)`).Scan(&archived)
+			if err != nil {
+				return err
+			}
+			if archived {
+				return errors.New("cannot roll back migration 9 with soft-deleted records: restore a pre-migration backup to revert the schema")
+			}
+		}
 		return m.Steps(-steps)
 	}
 	err = m.Up()

@@ -1,0 +1,145 @@
+package console
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"homelab-gateway/internal/audit"
+	"homelab-gateway/internal/store"
+)
+
+var auditZone = time.FixedZone("UTC+8", 8*60*60)
+
+type auditOption struct{ Value, Label string }
+
+var auditKinds = []auditOption{{"account_login", "账户登录"}, {"oidc_login", "OIDC 登录"}, {"site_password", "独立密码登录"}, {"site_access", "站点鉴权"}}
+var auditResults = []auditOption{{"success", "成功"}, {"failure", "失败"}}
+var auditMethods = []auditOption{{"account", "用户账户"}, {"password", "独立密码"}, {"session", "站点会话"}, {"public", "公开访问"}}
+
+func auditLabel(options []auditOption, value string) string {
+	for _, opt := range options {
+		if opt.Value == value {
+			return opt.Label
+		}
+	}
+	return value
+}
+
+func auditFilters(q url.Values) (audit.Filter, error) {
+	f := audit.Filter{Kind: q.Get("kind"), Method: q.Get("method"), Result: q.Get("result"), Site: strings.ToLower(strings.TrimSpace(q.Get("site"))),
+		Username: strings.TrimSpace(q.Get("username")), Reason: strings.TrimSpace(q.Get("reason")), IP: strings.TrimSpace(q.Get("ip")), Page: 1,
+		RequestMethod: strings.TrimSpace(q.Get("request_method")), RequestPath: q.Get("path"), RequestQuery: q.Get("query")}
+	if raw := q.Get("page"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 1000000 {
+			return f, errors.New("页码无效")
+		}
+		f.Page = n
+	}
+	if f.IP != "" {
+		if _, err := netip.ParseAddr(f.IP); err != nil {
+			if _, err := netip.ParsePrefix(f.IP); err != nil {
+				return f, errors.New("请输入有效的 IP 或网段")
+			}
+		}
+	}
+	for _, field := range []struct {
+		name   string
+		target *time.Time
+	}{{"from", &f.From}, {"until", &f.Until}} {
+		if raw := q.Get(field.name); raw != "" {
+			t, err := time.ParseInLocation("2006-01-02T15:04", raw, auditZone)
+			if err != nil {
+				return f, errors.New("时间格式无效")
+			}
+			*field.target = t
+		}
+	}
+	if !f.Until.IsZero() {
+		f.Until = f.Until.Add(time.Minute)
+		if !f.From.Before(f.Until) {
+			return f, errors.New("开始时间不能晚于结束时间")
+		}
+	}
+	return f, nil
+}
+
+func (c console) registerAudit(mux *http.ServeMux) {
+	mux.HandleFunc("GET /audit", c.authorized(true, c.auditPage))
+	mux.HandleFunc("POST /audit", c.authorized(true, c.auditPage))
+}
+
+type auditEntry struct {
+	audit.Row
+	When, Secret string
+	Masked       bool
+}
+
+func (c console) auditPage(w http.ResponseWriter, r *http.Request, u store.User) {
+	q := r.URL.Query()
+	f, err := auditFilters(q)
+	data := map[string]any{"user": u, "section": "audit", "title": "审计", "filter": f,
+		"from": q.Get("from"), "until": q.Get("until"), "kinds": auditKinds, "methods": auditMethods, "results": auditResults, "action": r.URL.RequestURI()}
+	if err != nil {
+		data["error"] = err.Error()
+		c.render(w, r, 400, "audit.html", data)
+		return
+	}
+	rows, more, err := audit.List(r.Context(), c.store.DB, f)
+	if err != nil {
+		dbFailure(w, err)
+		return
+	}
+	var selected int64
+	var secret string
+	if r.Method == http.MethodPost {
+		selected, err = strconv.ParseInt(r.PostForm.Get("audit_id"), 10, 64)
+		if err != nil || selected < 1 {
+			http.Error(w, "无效的审计记录", 400)
+			return
+		}
+		err = sql.ErrNoRows
+		if slices.ContainsFunc(rows, func(row audit.Row) bool { return row.ID == selected && row.CanReveal }) {
+			var siteID, passwordID int64
+			siteID, passwordID, err = audit.RevealIDs(r.Context(), c.store.DB, selected)
+			if err == nil {
+				secret, err = c.store.RevealHistoricalSitePassword(r.Context(), siteID, passwordID)
+			}
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			data["error"] = "该记录无可查看的站点密码。"
+		} else if err != nil {
+			dbFailure(w, err)
+			return
+		}
+	}
+	entries := make([]auditEntry, 0, len(rows))
+	for _, row := range rows {
+		masked := row.Result == "failure" && (row.Kind == "account_login" || row.Kind == "site_password")
+		row.Kind = auditLabel(auditKinds, row.Kind)
+		row.Result = auditLabel(auditResults, row.Result)
+		row.Method = auditLabel(auditMethods, row.Method)
+		entry := auditEntry{Row: row, Masked: masked, When: row.Time.In(auditZone).Format("2006-01-02 15:04:05")}
+		if row.ID == selected {
+			entry.Secret = secret
+		}
+		entries = append(entries, entry)
+	}
+	data["entries"] = entries
+	if f.Page > 1 {
+		q.Set("page", strconv.Itoa(f.Page-1))
+		data["prev"] = "/audit?" + q.Encode()
+	}
+	if more {
+		q.Set("page", strconv.Itoa(f.Page+1))
+		data["next"] = "/audit?" + q.Encode()
+	}
+	c.render(w, r, 200, "audit.html", data)
+}

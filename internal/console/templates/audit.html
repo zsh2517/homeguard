@@ -1,0 +1,26 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading"><h1>审计</h1><a class="button" href="/audit/cleanup">手动清理指引</a></div>
+<form method="get" action="/audit" class="card grid gap-3 p-5 sm:grid-cols-3">
+  <label>事件<select name="kind"><option value="">全部事件</option>{% for item in kinds %}<option value="{{ item.Value }}"{% if filter.Kind == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
+  <label>结果<select name="result"><option value="">全部结果</option>{% for item in results %}<option value="{{ item.Value }}"{% if filter.Result == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
+  <label>鉴权方式<select name="method"><option value="">全部方式</option>{% for item in methods %}<option value="{{ item.Value }}"{% if filter.Method == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
+  <label>站点域名<input name="site" value="{{ filter.Site }}"></label>
+  <label>用户名<input name="username" value="{{ filter.Username }}"></label>
+  <label>来源 IP 或网段<input name="ip" value="{{ filter.IP }}"></label>
+  <label>开始时间（UTC+8）<input type="datetime-local" name="from" value="{{ from }}"></label>
+  <label>结束时间（UTC+8）<input type="datetime-local" name="until" value="{{ until }}"></label>
+  <label>原因代码<input name="reason" value="{{ filter.Reason }}"></label>
+  <label>HTTP 方法<input name="request_method" placeholder="GET" value="{{ filter.RequestMethod }}"></label>
+  <label>路径包含<input name="path" placeholder="/photos" value="{{ filter.RequestPath }}"></label>
+  <label>查询参数包含<input name="query" placeholder="view=grid" value="{{ filter.RequestQuery }}"></label>
+  <div class="flex items-center gap-2"><button class="primary">查询</button><a class="button" href="/audit">重置</a></div>
+</form>
+{% if entries %}
+<div class="sheet mt-5"><table class="w-full text-left text-sm"><thead><tr><th>时间（UTC+8）</th><th>事件 / 方式</th><th>站点 / 用户</th><th>请求</th><th>来源 IP</th><th>结果 / 原因</th><th>凭据</th></tr></thead>
+<tbody>{% for entry in entries %}<tr><td>{{ entry.When }}</td><td>{{ entry.Kind }}<span class="help">{{ entry.Method }}</span></td>
+<td>{{ entry.Site }}<span class="help">{{ entry.Username }}</span></td><td>{% if entry.RequestMethod %}<code>{{ entry.RequestMethod }} {{ entry.RequestPath }}{% if entry.RequestQuery %}?{{ entry.RequestQuery }}{% endif %}</code>{% else %}—{% endif %}</td><td>{{ entry.IP }}</td><td>{{ entry.Result }}<span class="help">{{ entry.Reason }}</span></td>
+<td>{% if entry.Secret %}<code>{{ entry.Secret }}</code>{% elif entry.CanReveal %}<form method="post" action="{{ action }}">{% include "/csrf.html" %}<input type="hidden" name="audit_id" value="{{ entry.ID }}"><span>********</span> <button class="button">查看站点密码</button></form>{% elif entry.Masked %}********{% else %}—{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+<div class="actions">{% if prev %}<a class="button" href="{{ prev }}">上一页</a>{% endif %}{% if next %}<a class="button" href="{{ next }}">下一页</a>{% endif %}</div>
+{% else %}<p class="card mt-5 p-5">没有匹配的审计记录。</p>{% endif %}
+{% endblock %}

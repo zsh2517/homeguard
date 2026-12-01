@@ -19,8 +19,9 @@ go:
     - go test ./...
     - go build -o gateway .
     - go test -c -o gateway-integration ./integration
+    - go test -c -o gateway-store-tests ./internal/store
   artifacts:
-    paths: [gateway, gateway-integration]
+    paths: [gateway, gateway-integration, gateway-store-tests]
     expire_in: 1 day
 
 postgres:
@@ -60,14 +61,17 @@ postgres:
     - test "$(psql -XAtqc "SELECT to_regclass('public.schema_migrations') IS NULL")" = t
     - ./gateway migrate up
     - ./gateway migrate up
+    - test "$(./gateway migrate status)" = 'version=9 dirty=false'
+    - ./gateway migrate down 5
     - test "$(./gateway migrate status)" = 'version=4 dirty=false'
-    - ./gateway migrate down 1
-    - test "$(./gateway migrate status)" = 'version=3 dirty=false'
     - ./gateway migrate up
     - psql "$MIGRATION_DATABASE_URL" -Xv ON_ERROR_STOP=1 -c 'GRANT SELECT ON public.schema_migrations TO gateway_runtime'
+    - test "$(psql "$DATABASE_URL" -XAtqc "SELECT NOT has_table_privilege(current_user, 'public.audit_events', 'DELETE,UPDATE,TRUNCATE')")" = t
     - |
       unset MIGRATION_DATABASE_URL PGPASSWORD PGUSER POSTGRES_PASSWORD
       export GATEWAY_TEST_ADMIN_PASSWORD=ci-only-password
       GATEWAY_BOOTSTRAP_PASSWORD="$GATEWAY_TEST_ADMIN_PASSWORD" ./gateway bootstrap-admin admin
       export GATEWAY_TEST_BINARY="$PWD/gateway"
+      export GATEWAY_TEST_SINGLE_ADMIN=1
+      GATEWAY_STORE_TEST_DATABASE_URL="$DATABASE_URL" ./gateway-store-tests -test.v -test.timeout 120s
       ./gateway-integration -test.v -test.timeout 120s

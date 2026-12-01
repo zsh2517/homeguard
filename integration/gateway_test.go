@@ -30,13 +30,14 @@ type account struct {
 }
 
 type site struct {
-	ID          int64   `json:"id,omitempty"`
-	Name        string  `json:"name"`
-	PublicURL   string  `json:"public_url"`
-	UpstreamURL string  `json:"upstream_url"`
-	Policy      string  `json:"policy"`
-	Enabled     bool    `json:"enabled"`
-	Allowed     []int64 `json:"allowed_user_ids"`
+	ID          int64    `json:"id,omitempty"`
+	Name        string   `json:"name"`
+	PublicURL   string   `json:"public_url"`
+	Aliases     []string `json:"aliases,omitempty"`
+	UpstreamURL string   `json:"upstream_url"`
+	Policy      string   `json:"policy"`
+	Enabled     bool     `json:"enabled"`
+	Allowed     []int64  `json:"allowed_user_ids"`
 }
 
 type response struct {
@@ -236,6 +237,15 @@ func TestGateway(t *testing.T) {
 				request(t, agent, "POST", control+"/api/login", map[string]string{"username": name, "password": password}, want)
 			}
 			login(adminAgent, "admin", os.Getenv(keys[1]), 200)
+			if os.Getenv("GATEWAY_TEST_SINGLE_ADMIN") == "1" {
+				// Enabled only by the disposable CI database, which bootstraps exactly one user.
+				var owner account
+				if json.Unmarshal(request(t, adminAgent, "GET", control+"/api/me", nil, 200).body, &owner) != nil || owner.ID < 1 {
+					t.Fatal("missing bootstrapped administrator")
+				}
+				request(t, adminAgent, "DELETE", fmt.Sprintf("%s/api/users/%d", control, owner.ID), nil, 409)
+				request(t, adminAgent, "GET", control+"/api/me", nil, 200)
+			}
 			tag := strconv.FormatInt(time.Now().UnixNano(), 36)
 			password := "fixture-" + tag
 			user := account{Username: "test-" + tag, Password: password, Role: "user", Enabled: true}
@@ -245,12 +255,18 @@ func TestGateway(t *testing.T) {
 			}
 			user.Password = ""
 			userEndpoint := fmt.Sprintf("%s/api/users/%d", control, user.ID)
-			t.Cleanup(func() { user.Enabled = false; request(t, adminAgent, "PUT", userEndpoint, user, 200) })
+			userDeleted := false
+			t.Cleanup(func() {
+				if !userDeleted {
+					request(t, adminAgent, "DELETE", userEndpoint, nil, 204)
+				}
+			})
 
 			echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, "%s %s", r.Method, r.URL.RequestURI()) }))
 			defer echo.Close()
 			siteURL := fmt.Sprintf("http://nas-%s.test:%d", tag, dataPort)
-			v := site{Name: "integration-" + tag, PublicURL: siteURL, UpstreamURL: echo.URL + "/up", Policy: "allowlist", Enabled: true, Allowed: []int64{user.ID}}
+			aliasURL := fmt.Sprintf("http://nas-alt-%s.test:%d", tag, dataPort)
+			v := site{Name: "integration-" + tag, PublicURL: siteURL, Aliases: []string{aliasURL}, UpstreamURL: echo.URL + "/up", Policy: "allowlist", Enabled: true, Allowed: []int64{user.ID}}
 			created = request(t, adminAgent, "POST", control+"/api/sites", v, 201)
 			if json.Unmarshal(created.body, &v) != nil || v.ID < 1 {
 				t.Fatal("invalid site creation response")
@@ -276,11 +292,16 @@ func TestGateway(t *testing.T) {
 				}
 			}
 			checkLanding(landing)
+			aliasTarget := aliasURL + "/photos/alternate?view=grid"
+			aliasLanding := request(t, userAgent, "GET", aliasTarget, nil, 200)
+			if aliasLanding.url.String() != aliasTarget || string(aliasLanding.body) != "GET /up/photos/alternate?view=grid" {
+				t.Fatal("OIDC did not return to the requested alias")
+			}
 			formURL := fmt.Sprintf("%s/sites/%d", control, v.ID)
 			editor := request(t, adminAgent, "GET", formURL+"/edit", nil, 200)
 			updated := submitForm(t, adminAgent, editor, formURL, url.Values{
 				"name": {v.Name}, "public_url": {v.PublicURL}, "upstream_url": {v.UpstreamURL},
-				"policy": {"allowlist"}, "enabled": {"on"}, "upstream_host_mode": {"upstream"},
+				"visibility": {"private"}, "user_auth": {"on"}, "policy": {"allowlist"}, "enabled": {"on"}, "upstream_host_mode": {"upstream"}, "aliases": {aliasURL},
 			})
 			if updated.url.Path != "/sites" {
 				t.Fatal("expected site list after saving the access form")
@@ -298,7 +319,44 @@ func TestGateway(t *testing.T) {
 			request(t, userAgent, "GET", control+"/api/me", nil, 401)
 			assertLoginPage(t, request(t, userAgent, "GET", target, nil, 200), control)
 			login(userAgent, user.Username, password, 401)
+			filtered := request(t, adminAgent, "GET", control+"/audit?"+url.Values{
+				"kind": {"account_login"}, "result": {"failure"}, "method": {"account"},
+				"username": {user.Username}, "ip": {"127.0.0.1/32"}, "reason": {"invalid_credentials"},
+			}.Encode(), nil, 200)
+			if !bytes.Contains(filtered.body, []byte("********")) || bytes.Contains(filtered.body, []byte(password)) ||
+				bytes.Contains(filtered.body, []byte(`name="audit_id"`)) {
+				t.Fatal("filtered failed account logins must hide all credentials")
+			}
+			user.Enabled = true
+			request(t, adminAgent, "PUT", userEndpoint, user, 200)
+			login(userAgent, user.Username, password, 200)
+			checkLanding(request(t, userAgent, "GET", target, nil, 200))
+			deleteURL := fmt.Sprintf("%s/users/%d/delete", control, user.ID)
+			request(t, userAgent, "DELETE", userEndpoint, nil, 403)
+			request(t, userAgent, "GET", deleteURL, nil, 403)
+			if shared {
+				page := request(t, adminAgent, "GET", deleteURL, nil, 200)
+				if !bytes.Contains(page.body, []byte(user.Username)) {
+					t.Fatal("missing username in delete confirmation")
+				}
+				request(t, adminAgent, "POST", deleteURL, url.Values{}, 403)
+				submitForm(t, adminAgent, page, deleteURL, url.Values{})
+			} else {
+				request(t, adminAgent, "DELETE", userEndpoint, nil, 204)
+			}
+			userDeleted = true
+			request(t, adminAgent, "DELETE", userEndpoint, nil, 404)
+			request(t, userAgent, "GET", control+"/api/me", nil, 401)
+			assertLoginPage(t, request(t, userAgent, "GET", target, nil, 200), control)
+			request(t, adminAgent, "GET", deleteURL, nil, 404)
+			if page := request(t, adminAgent, "GET", control+"/users", nil, 200); bytes.Contains(page.body, []byte(user.Username)) {
+				t.Fatal("deleted user still listed")
+			}
+			if page := request(t, adminAgent, "GET", control+"/audit?kind=account_login&username="+user.Username, nil, 200); !bytes.Contains(page.body, []byte("invalid_credentials")) {
+				t.Fatal("deleting a user lost their historical audit")
+			}
 			v.Enabled = false
+			v.Allowed = nil
 			request(t, adminAgent, "PUT", siteEndpoint, v, 200)
 			request(t, userAgent, "GET", target, nil, 404)
 		})
