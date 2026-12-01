@@ -1,6 +1,8 @@
 package console
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -26,6 +28,11 @@ func (c console) saveProfileEmails(w http.ResponseWriter, r *http.Request, u sto
 	}
 	lines := r.PostForm.Get("emails")
 	if err := c.store.SetOwnEmails(r.Context(), u.ID, submittedEmails(lines)); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			audit.ManagementFailed(r, "login_required")
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
 		status, msg := formResult(err)
 		c.renderProfile(w, r, u, status, msg, map[string]any{"email_lines": lines})
 		return

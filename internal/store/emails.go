@@ -96,6 +96,9 @@ func (s *Store) SetOwnEmails(ctx context.Context, id int64, emails []string) err
 	if err = tx.QueryRowContext(ctx, "SELECT username FROM users WHERE id=$1 AND enabled AND deleted_at IS NULL FOR UPDATE", id).Scan(&username); err != nil {
 		return err
 	}
+	if err = ConfirmControlSession(ctx, tx, id); err != nil {
+		return err
+	}
 	saved, err := replaceEmails(ctx, tx, id, emails)
 	if err != nil {
 		return err
