@@ -215,12 +215,12 @@ func (s *Store) Sites(ctx context.Context) ([]Site, error) {
 		COALESCE(o.aliases,'[]'::json), COALESCE(g.ids,'[]'::json), COALESCE(g.names,'[]'::json), COALESCE(p.active,0)
 		FROM sites s
 		LEFT JOIN (SELECT site_id,json_agg(origin ORDER BY position) AS aliases
-			FROM site_origins WHERE position>0 GROUP BY site_id) o ON o.site_id=s.id
+			FROM site_origins WHERE deleted_at IS NULL AND position>0 GROUP BY site_id) o ON o.site_id=s.id
 		LEFT JOIN (SELECT a.site_id,json_agg(u.id ORDER BY u.id) AS ids,json_agg(u.username ORDER BY u.id) AS names
-			FROM site_grants a JOIN users u ON u.id=a.user_id GROUP BY a.site_id) g ON g.site_id=s.id
+			FROM site_grants a JOIN users u ON u.id=a.user_id WHERE a.deleted_at IS NULL AND u.deleted_at IS NULL GROUP BY a.site_id) g ON g.site_id=s.id
 		LEFT JOIN (SELECT site_id,count(*) AS active FROM site_passwords
-			WHERE enabled AND (expires_at IS NULL OR expires_at>now()) GROUP BY site_id) p ON p.site_id=s.id
-		ORDER BY s.id`)
+			WHERE deleted_at IS NULL AND enabled AND (expires_at IS NULL OR expires_at>now()) GROUP BY site_id) p ON p.site_id=s.id
+		WHERE s.deleted_at IS NULL ORDER BY s.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -238,13 +238,13 @@ func (s *Store) Sites(ctx context.Context) ([]Site, error) {
 
 func (s *Store) SiteByDomain(ctx context.Context, domain string) (Site, error) {
 	return scanSite(s.DB.QueryRowContext(ctx, `SELECT s.id,s.name,o.domain,o.origin,`+siteSettings+`
-		FROM site_origins o JOIN sites s ON s.id=o.site_id WHERE o.domain=$1 AND s.enabled`, strings.ToLower(strings.TrimSuffix(domain, "."))), false, false)
+		FROM site_origins o JOIN sites s ON s.id=o.site_id WHERE o.domain=$1 AND o.deleted_at IS NULL AND s.deleted_at IS NULL AND s.enabled`, strings.ToLower(strings.TrimSuffix(domain, "."))), false, false)
 }
 
 func (s *Store) SiteByID(ctx context.Context, id int64) (Site, error) {
 	return scanSite(s.DB.QueryRowContext(ctx, `SELECT `+siteColumns+`,
-		(SELECT COALESCE(json_agg(origin ORDER BY position),'[]'::json) FROM site_origins WHERE site_id=s.id AND position>0)
-		FROM sites s WHERE id=$1 AND enabled`, id), true, false)
+		(SELECT COALESCE(json_agg(origin ORDER BY position),'[]'::json) FROM site_origins WHERE site_id=s.id AND deleted_at IS NULL AND position>0)
+		FROM sites s WHERE id=$1 AND deleted_at IS NULL AND enabled`, id), true, false)
 }
 
 func (s *Store) SaveSite(ctx context.Context, v Site) (Site, error) {
@@ -265,14 +265,14 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 	oldUser, oldPassword := true, false
 	oldAccessLogMode := "off"
 	if v.ID != 0 {
-		err = tx.QueryRowContext(ctx, "SELECT user_auth, password_auth, access_log_mode FROM sites WHERE id=$1 FOR UPDATE", v.ID).Scan(&oldUser, &oldPassword, &oldAccessLogMode)
+		err = tx.QueryRowContext(ctx, "SELECT user_auth, password_auth, access_log_mode FROM sites WHERE id=$1 AND deleted_at IS NULL FOR UPDATE", v.ID).Scan(&oldUser, &oldPassword, &oldAccessLogMode)
 		if err != nil {
 			return Site{}, err
 		}
 		if v.Aliases == nil {
 			var raw []byte
 			err = tx.QueryRowContext(ctx, `SELECT COALESCE(json_agg(origin ORDER BY position),'[]'::json)
-				FROM site_origins WHERE site_id=$1 AND position>0`, v.ID).Scan(&raw)
+				FROM site_origins WHERE site_id=$1 AND deleted_at IS NULL AND position>0`, v.ID).Scan(&raw)
 			if err != nil {
 				return Site{}, err
 			}
@@ -294,6 +294,18 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 	v.AccessLogMode, err = resolveAccessLogMode(v.AccessLogMode, oldAccessLogMode)
 	if err != nil {
 		return Site{}, err
+	}
+	// Lock active accounts before grant or session changes so deletion cannot race a new binding.
+	if len(v.AllowedUserIDs) > 0 {
+		var liveCount int
+		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT id FROM users
+			WHERE id=ANY($1::bigint[]) AND deleted_at IS NULL ORDER BY id FOR SHARE) AS live`, v.AllowedUserIDs).Scan(&liveCount)
+		if err != nil {
+			return Site{}, err
+		}
+		if liveCount != len(v.AllowedUserIDs) {
+			return Site{}, fmt.Errorf("%w: 授权用户不存在或已删除", ErrBadInput)
+		}
 	}
 	args := []any{v.Name, v.Domain, v.PublicURL, v.UpstreamURL, v.Policy, v.Enabled, v.InsecureSkipVerify, v.UpstreamHostMode, v.UpstreamHost, v.UserAuth, v.PasswordAuth, v.AccessLogMode}
 	query := "INSERT INTO sites(name,domain,public_url,upstream_url,policy,enabled,insecure_skip_verify,upstream_host_mode,upstream_host,user_auth,password_auth,access_log_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id"
@@ -324,35 +336,61 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 		}
 		domains = append(domains, u.Hostname())
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM site_origins WHERE site_id=$1", v.ID); err != nil {
-		return Site{}, err
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO site_origins(site_id,domain,origin,position)
-		SELECT $1,o.domain,o.origin,o.n-1 FROM unnest($2::text[], $3::text[]) WITH ORDINALITY o(domain,origin,n)`,
+	// Archive only changed entries. Editing an unrelated setting preserves
+	// the original rows, including their IDs and active uniqueness leases.
+	const suppliedOrigins = "unnest($2::text[], $3::text[]) WITH ORDINALITY o(domain,origin,n)"
+	if _, err = tx.ExecContext(ctx, `UPDATE site_origins active SET deleted_at=now()
+		WHERE active.site_id=$1 AND active.deleted_at IS NULL AND NOT EXISTS (
+			SELECT FROM `+suppliedOrigins+` WHERE (o.domain,o.origin,o.n-1)=(active.domain,active.origin,active.position))`,
 		v.ID, domains, origins); err != nil {
 		return Site{}, err
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM site_grants WHERE site_id=$1", v.ID); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO site_origins(site_id,domain,origin,position)
+		SELECT $1,o.domain,o.origin,o.n-1 FROM `+suppliedOrigins+` WHERE NOT EXISTS (
+			SELECT FROM site_origins active WHERE active.site_id=$1 AND active.domain=o.domain AND active.deleted_at IS NULL)`,
+		v.ID, domains, origins); err != nil {
 		return Site{}, err
 	}
-	if len(v.AllowedUserIDs) > 0 {
-		_, err = tx.ExecContext(ctx, "INSERT INTO site_grants SELECT $1,unnest($2::bigint[])", v.ID, v.AllowedUserIDs)
-		if err != nil {
-			return Site{}, fmt.Errorf("store site grants: %w", err)
-		}
+	if _, err = tx.ExecContext(ctx, `UPDATE site_grants g SET deleted_at=now() WHERE g.site_id=$1 AND g.deleted_at IS NULL
+		AND NOT EXISTS (SELECT FROM unnest($2::bigint[]) wanted(id) WHERE wanted.id=g.user_id)`, v.ID, v.AllowedUserIDs); err != nil {
+		return Site{}, err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO site_grants(site_id,user_id)
+		SELECT $1, wanted.id FROM unnest($2::bigint[]) wanted(id)
+		ON CONFLICT (site_id,user_id) WHERE deleted_at IS NULL DO NOTHING`, v.ID, v.AllowedUserIDs); err != nil {
+		return Site{}, err
 	}
 	return v, tx.Commit()
 }
 
 func (s *Store) DeleteSite(ctx context.Context, id int64) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	var deleted int64
-	return s.DB.QueryRowContext(ctx, "DELETE FROM sites WHERE id=$1 RETURNING id", id).Scan(&deleted)
+	if err = tx.QueryRowContext(ctx, "UPDATE sites SET deleted_at=now(),enabled=false WHERE id=$1 AND deleted_at IS NULL RETURNING id", id).Scan(&deleted); err != nil {
+		return err
+	}
+	for _, query := range []string{
+		"UPDATE site_origins SET deleted_at=now() WHERE site_id=$1 AND deleted_at IS NULL",
+		"UPDATE site_grants SET deleted_at=now() WHERE site_id=$1 AND deleted_at IS NULL",
+		"UPDATE site_passwords SET deleted_at=now(),enabled=false WHERE site_id=$1 AND deleted_at IS NULL",
+		"DELETE FROM site_sessions WHERE site_id=$1",
+		"DELETE FROM oidc_requests WHERE site_id=$1",
+	} {
+		if _, err = tx.ExecContext(ctx, query, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) CanAccess(ctx context.Context, siteID, userID int64) (bool, error) {
 	var allowed bool
-	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM sites s JOIN users u ON u.id=$2 AND u.enabled
-        WHERE s.id=$1 AND s.enabled AND (s.policy='public' OR (s.user_auth AND (s.policy='authenticated'
-        OR EXISTS(SELECT FROM site_grants g WHERE g.site_id=s.id AND g.user_id=u.id)))))`, siteID, userID).Scan(&allowed)
+	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM sites s JOIN users u ON u.id=$2 AND u.deleted_at IS NULL AND u.enabled
+        WHERE s.id=$1 AND s.deleted_at IS NULL AND s.enabled AND (s.policy='public' OR (s.user_auth AND (s.policy='authenticated'
+        OR EXISTS(SELECT FROM site_grants g WHERE g.site_id=s.id AND g.user_id=u.id AND g.deleted_at IS NULL)))))`, siteID, userID).Scan(&allowed)
 	return allowed, err
 }

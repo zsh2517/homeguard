@@ -95,11 +95,11 @@ func scanPassword(row interface{ Scan(...any) error }) (SitePassword, error) {
 }
 
 func (s *Store) SitePassword(ctx context.Context, siteID, id int64) (SitePassword, error) {
-	return scanPassword(s.DB.QueryRowContext(ctx, "SELECT "+passwordColumns+" FROM site_passwords WHERE site_id=$1 AND id=$2", siteID, id))
+	return scanPassword(s.DB.QueryRowContext(ctx, "SELECT "+passwordColumns+" FROM site_passwords WHERE site_id=$1 AND id=$2 AND deleted_at IS NULL", siteID, id))
 }
 
 func (s *Store) SitePasswords(ctx context.Context, siteID int64) ([]SitePassword, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT "+passwordColumns+" FROM site_passwords WHERE site_id=$1 ORDER BY id", siteID)
+	rows, err := s.DB.QueryContext(ctx, "SELECT "+passwordColumns+" FROM site_passwords WHERE site_id=$1 AND deleted_at IS NULL ORDER BY id", siteID)
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +143,8 @@ func (s *Store) CreateSitePassword(ctx context.Context, siteID int64, name, pass
 	hash := keys.fingerprint(password)
 	sealed := keys.aead.Seal(nil, nil, []byte(password), hash)
 	p, err := scanPassword(s.DB.QueryRowContext(ctx, `INSERT INTO site_passwords(site_id,name,lookup_hash,ciphertext,expires_at)
-        VALUES($1,$2,$3,$4,$5) RETURNING `+passwordColumns, siteID, name, hash, sealed, expiresAt))
+        SELECT active.id,$2,$3,$4,$5 FROM (SELECT id FROM sites WHERE id=$1 AND deleted_at IS NULL FOR SHARE) active
+        RETURNING `+passwordColumns, siteID, name, hash, sealed, expiresAt))
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.Code == "23505" {
 		return SitePassword{}, ErrDuplicateSitePassword
@@ -152,8 +153,18 @@ func (s *Store) CreateSitePassword(ctx context.Context, siteID int64, name, pass
 }
 
 func (s *Store) RevealSitePassword(ctx context.Context, siteID, id int64) (string, error) {
+	return s.revealPassword(ctx, siteID, id, false)
+}
+
+// RevealHistoricalSitePassword is for a successful audit event already verified
+// by the caller. Its immutable (site ID, password ID) may refer to archived data.
+func (s *Store) RevealHistoricalSitePassword(ctx context.Context, siteID, id int64) (string, error) {
+	return s.revealPassword(ctx, siteID, id, true)
+}
+
+func (s *Store) revealPassword(ctx context.Context, siteID, id int64, includeArchived bool) (string, error) {
 	var hash, sealed []byte
-	err := s.DB.QueryRowContext(ctx, "SELECT lookup_hash,ciphertext FROM site_passwords WHERE site_id=$1 AND id=$2", siteID, id).Scan(&hash, &sealed)
+	err := s.DB.QueryRowContext(ctx, "SELECT lookup_hash,ciphertext FROM site_passwords WHERE site_id=$1 AND id=$2 AND (deleted_at IS NULL OR $3)", siteID, id, includeArchived).Scan(&hash, &sealed)
 	if err != nil {
 		return "", err
 	}
@@ -179,7 +190,7 @@ func (s *Store) UpdateSitePassword(ctx context.Context, siteID, id int64, name s
 	}
 	defer tx.Rollback()
 	err = tx.QueryRowContext(ctx, `UPDATE site_passwords SET name=$3,enabled=$4,expires_at=$5
-        WHERE site_id=$1 AND id=$2 RETURNING id`, siteID, id, name, enabled, expiresAt).Scan(&id)
+        WHERE site_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING id`, siteID, id, name, enabled, expiresAt).Scan(&id)
 	if err != nil {
 		return err
 	}
@@ -197,7 +208,20 @@ func (s *Store) UpdateSitePassword(ctx context.Context, siteID, id int64, name s
 }
 
 func (s *Store) DeleteSitePassword(ctx context.Context, siteID, id int64) error {
-	return s.DB.QueryRowContext(ctx, "DELETE FROM site_passwords WHERE site_id=$1 AND id=$2 RETURNING id", siteID, id).Scan(&id)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, `UPDATE site_passwords SET deleted_at=now(),enabled=false
+		WHERE site_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING id`, siteID, id).Scan(&id)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM site_sessions WHERE site_id=$1 AND site_password_id=$2", siteID, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // OpenPasswordSession accepts the digest of a fresh random session cookie.
@@ -221,7 +245,7 @@ func (s *Store) OpenPasswordSession(ctx context.Context, siteID int64, password,
 	err = tx.QueryRowContext(ctx, `SELECT p.id,(s.enabled AND s.password_auth),p.enabled,
         COALESCE(p.expires_at<=now(),false),p.expires_at
         FROM sites s JOIN site_passwords p ON p.site_id=s.id
-        WHERE s.id=$1 AND p.lookup_hash=$2 FOR SHARE OF s,p`, siteID, keys.fingerprint(password)).Scan(&id, &auth, &enabled, &expired, &expiry)
+        WHERE s.id=$1 AND s.deleted_at IS NULL AND p.lookup_hash=$2 AND p.deleted_at IS NULL FOR SHARE OF s,p`, siteID, keys.fingerprint(password)).Scan(&id, &auth, &enabled, &expired, &expiry)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrSitePasswordInvalid
 	}
@@ -257,14 +281,15 @@ func (s *Store) CheckSiteSession(ctx context.Context, siteID int64, sessionHash 
         CASE WHEN ss.site_password_id IS NOT NULL THEN 'password' ELSE 'account' END,
         COALESCE(u.username,''),
         CASE
-        WHEN NOT s.enabled THEN 'stale'
+        WHEN s.deleted_at IS NOT NULL OR NOT s.enabled THEN 'stale'
+        WHEN p.deleted_at IS NOT NULL OR u.deleted_at IS NOT NULL THEN 'stale'
         WHEN ss.site_password_id IS NOT NULL AND NOT p.enabled THEN 'disabled'
         WHEN ss.site_password_id IS NOT NULL AND p.expires_at<=now() THEN 'expired'
         WHEN ss.expires_at<=now() THEN 'stale'
         WHEN ss.site_password_id IS NOT NULL THEN CASE WHEN s.password_auth THEN 'allow' ELSE 'deny' END
         WHEN NOT u.enabled OR cs.expires_at<=now() THEN 'stale'
         WHEN s.user_auth AND (s.policy IN ('public','authenticated') OR EXISTS
-            (SELECT FROM site_grants a WHERE a.site_id=s.id AND a.user_id=u.id)) THEN 'allow'
+            (SELECT FROM site_grants a WHERE a.site_id=s.id AND a.user_id=u.id AND a.deleted_at IS NULL)) THEN 'allow'
         ELSE 'deny' END
         FROM site_sessions ss JOIN sites s ON s.id=ss.site_id
         LEFT JOIN site_passwords p ON p.id=ss.site_password_id

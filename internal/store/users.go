@@ -70,7 +70,7 @@ func (s *Store) BootstrapAdmin(ctx context.Context, username, password string) e
 }
 
 func (s *Store) Users(ctx context.Context) ([]User, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT id,username,role,enabled FROM users ORDER BY id")
+	rows, err := s.DB.QueryContext(ctx, "SELECT id,username,role,enabled FROM users WHERE deleted_at IS NULL ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
@@ -101,17 +101,13 @@ func (s *Store) SaveUser(ctx context.Context, u User, newHash string) (User, err
             VALUES($1,$2,$3,$4) RETURNING id`, u.Username, u.Role, u.Enabled, newHash).Scan(&u.ID)
 	} else {
 		err = tx.QueryRowContext(ctx, `UPDATE users SET username=$2,role=$3,enabled=$4,
-            password_hash=COALESCE(NULLIF($5,''),password_hash) WHERE id=$1 RETURNING id`, u.ID, u.Username, u.Role, u.Enabled, newHash).Scan(&u.ID)
+            password_hash=COALESCE(NULLIF($5,''),password_hash) WHERE id=$1 AND deleted_at IS NULL RETURNING id`, u.ID, u.Username, u.Role, u.Enabled, newHash).Scan(&u.ID)
 	}
 	if err != nil {
 		return User{}, err
 	}
-	var haveAdmin bool
-	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM users WHERE enabled AND role='admin')").Scan(&haveAdmin); err != nil {
+	if err := requireEnabledAdmin(ctx, tx); err != nil {
 		return User{}, err
-	}
-	if !haveAdmin {
-		return User{}, ErrLastAdmin
 	}
 	if !u.Enabled || newHash != "" {
 		if _, err = tx.ExecContext(ctx, "DELETE FROM control_sessions WHERE user_id=$1", u.ID); err != nil {
@@ -119,6 +115,44 @@ func (s *Store) SaveUser(ctx context.Context, u User, newHash string) (User, err
 		}
 	}
 	return u, tx.Commit()
+}
+
+func requireEnabledAdmin(ctx context.Context, tx *sql.Tx) error {
+	var haveAdmin bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM users WHERE deleted_at IS NULL AND enabled AND role='admin')").Scan(&haveAdmin); err != nil {
+		return err
+	}
+	if !haveAdmin {
+		return ErrLastAdmin
+	}
+	return nil
+}
+
+func (s *Store) DeleteUser(ctx context.Context, id int64) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Use the same lock as SaveUser so a concurrent demotion and deletion
+	// cannot both remove the last enabled administrator.
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(78291437)"); err != nil {
+		return err
+	}
+	var deletedID int64
+	if err := tx.QueryRowContext(ctx, "UPDATE users SET deleted_at=now(),enabled=false WHERE id=$1 AND deleted_at IS NULL RETURNING id", id).Scan(&deletedID); err != nil {
+		return err
+	}
+	if err := requireEnabledAdmin(ctx, tx); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE site_grants SET deleted_at=now() WHERE user_id=$1 AND deleted_at IS NULL", id); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM control_sessions WHERE user_id=$1", id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func sessionID(token string) string {
@@ -129,7 +163,7 @@ func sessionID(token string) string {
 func (s *Store) Login(ctx context.Context, username, password string) (User, string, error) {
 	var u User
 	var hash string
-	err := s.DB.QueryRowContext(ctx, "SELECT id,username,role,enabled,password_hash FROM users WHERE username=$1 AND enabled", username).Scan(&u.ID, &u.Username, &u.Role, &u.Enabled, &hash)
+	err := s.DB.QueryRowContext(ctx, "SELECT id,username,role,enabled,password_hash FROM users WHERE username=$1 AND deleted_at IS NULL AND enabled", username).Scan(&u.ID, &u.Username, &u.Role, &u.Enabled, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, "", ErrCredentials
 	}
@@ -151,7 +185,7 @@ func (s *Store) Login(ctx context.Context, username, password string) (User, str
 	defer tx.Rollback()
 	// Lock the account through insertion; a concurrent disable or password reset
 	// then either cancels this login or deletes its newly created session.
-	err = tx.QueryRowContext(ctx, "SELECT role FROM users WHERE id=$1 AND enabled AND password_hash=$2 FOR SHARE", u.ID, hash).Scan(&u.Role)
+	err = tx.QueryRowContext(ctx, "SELECT role FROM users WHERE id=$1 AND deleted_at IS NULL AND enabled AND password_hash=$2 FOR SHARE", u.ID, hash).Scan(&u.Role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, "", ErrCredentials
 	}
@@ -176,6 +210,6 @@ func (s *Store) ControlSession(ctx context.Context, r *http.Request) (User, stri
 	id := sessionID(cookie.Value)
 	var u User
 	err = s.DB.QueryRowContext(ctx, `SELECT u.id,u.username,u.role,u.enabled FROM users u JOIN control_sessions c ON u.id=c.user_id
-        WHERE c.id=$1 AND c.expires_at>now() AND u.enabled`, id).Scan(&u.ID, &u.Username, &u.Role, &u.Enabled)
+        WHERE c.id=$1 AND c.expires_at>now() AND u.deleted_at IS NULL AND u.enabled`, id).Scan(&u.ID, &u.Username, &u.Role, &u.Enabled)
 	return u, id, err
 }

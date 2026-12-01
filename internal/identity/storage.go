@@ -66,7 +66,7 @@ func (p repository) Client(ctx context.Context, clientID string) (*goidc.Client,
 	}
 	redirects := []string{site.PublicURL + CallbackPath}
 	for _, origin := range site.Aliases {
-		redirects = append(redirects, origin + CallbackPath)
+		redirects = append(redirects, origin+CallbackPath)
 	}
 	return &goidc.Client{ID: clientID, ClientMeta: goidc.ClientMeta{Name: site.Name, ApplicationType: goidc.ApplicationTypeWeb,
 		RedirectURIs: redirects, GrantTypes: []goidc.GrantType{goidc.GrantAuthorizationCode},
@@ -129,7 +129,10 @@ func readGrant(row *sql.Row) (*goidc.Grant, error) {
 }
 
 const validGrant = `SELECT g.payload FROM oidc_grants g JOIN control_sessions cs ON cs.id=g.control_id
-    JOIN users u ON u.id=cs.user_id WHERE u.enabled AND cs.expires_at>now() AND g.expires_at>now() AND `
+    JOIN users u ON u.id=cs.user_id
+    JOIN sites s ON s.id=(g.payload->>'client_id')::bigint
+    WHERE s.deleted_at IS NULL AND s.enabled AND s.user_auth AND u.deleted_at IS NULL AND u.enabled
+    AND cs.expires_at>now() AND g.expires_at>now() AND `
 
 func (p repository) Grant(ctx context.Context, id string) (*goidc.Grant, error) {
 	return readGrant(p.DB.QueryRowContext(ctx, validGrant+"g.id=$1", id))
