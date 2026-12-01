@@ -38,6 +38,10 @@
   .tip-trigger { @apply whitespace-nowrap text-left underline decoration-dotted underline-offset-4; }
   .tip-body { @apply hidden w-max max-w-48 break-all rounded-md bg-slate-900 px-3 py-2 text-xs text-white shadow-lg lg:absolute lg:left-0 lg:top-full lg:z-20; }
   .user-tip:hover .tip-body, .user-tip:focus-within .tip-body { @apply block; }
+  input:placeholder-shown + .named-passkey { display:none; }
+  .passkey-tip { @apply pointer-events-none absolute right-0 top-full z-20 mt-1 hidden w-max max-w-56 rounded-md bg-slate-900 px-3 py-2 text-xs text-white shadow-lg; }
+  .named-passkey:hover .passkey-tip, .named-passkey:focus-within .passkey-tip { @apply block; }
+  [data-passkey-mode]:disabled { @apply cursor-not-allowed opacity-50; }
 }
 
 @layer components {

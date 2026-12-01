@@ -6,14 +6,34 @@
   <h2 class="text-xl font-semibold">登录人机验证</h2>
   {% include "/turnstile.html" %}
 </section>{% endif %}
-<form method="post" action="/login" class="editor">
+<form method="post" action="/login" class="editor" data-passkey="login" data-passkey-begin="/passkeys/login/begin" data-origin="{{ control_origin }}">
   <h1>账户登录</h1>{% include "/csrf.html" %}
   <input type="hidden" name="continue" value="{{ continue_path }}">
-  <label>用户名<input autofocus required name="username" autocomplete="username" value="{{ username }}"></label>
+  <div>
+    <label for="login-username">用户名</label>
+    <div class="flex items-end gap-2">
+      <input id="login-username" class="min-w-0" autofocus required name="username" autocomplete="username" placeholder=" " value="{{ username }}">
+      <span class="named-passkey relative">
+        <button type="button" class="button h-10 w-10 p-0" data-passkey-mode="named" aria-label="使用该用户名关联的 Passkey 登录" disabled>
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 15a6 6 0 1 1 5.7-4.2L21 18v3h-4v-3h-3l-3.5-3.5A6 6 0 0 1 8 15Z"/><circle cx="7" cy="8" r="1"/>
+          </svg>
+        </button>
+        <span class="passkey-tip" aria-hidden="true">使用该用户名关联的 Passkey 登录</span>
+      </span>
+    </div>
+  </div>
   <label>密码<input required type="password" name="password" autocomplete="current-password"></label>
-  <button class="primary">登录</button>
+  <div>
+    <div class="flex items-center justify-end gap-2">
+      <button type="button" class="button" data-passkey-mode="discoverable" disabled>免用户名 Passkey 登录</button>
+      <button type="submit" class="primary">登录</button>
+    </div>
+    <p role="status" aria-live="polite" class="help" data-passkey-status></p>
+    <noscript>使用 Passkey 需要启用 JavaScript。</noscript>
+  </div>
 </form>
-{% include "/passkey-login.html" %}
+<script defer src="/assets/passkeys.js"></script>
 {% include "/external-login.html" %}
 <a class="button" href="{{ register_url }}">注册或使用邀请码</a>
 </div>
