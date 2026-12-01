@@ -47,7 +47,11 @@ type response struct {
 func request(t *testing.T, c *http.Client, method, target string, input any, want int) response {
 	t.Helper()
 	var body io.Reader
-	if input != nil {
+	contentType := "application/json"
+	if form, ok := input.(url.Values); ok {
+		body = strings.NewReader(form.Encode())
+		contentType = "application/x-www-form-urlencoded"
+	} else if input != nil {
 		b, err := json.Marshal(input)
 		if err != nil {
 			t.Fatal(err)
@@ -59,7 +63,7 @@ func request(t *testing.T, c *http.Client, method, target string, input any, wan
 		t.Fatal(err)
 	}
 	if input != nil {
-		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Content-Type", contentType)
 	}
 	r.Header.Set("Accept", "text/html,application/json")
 	resp, err := c.Do(r)
@@ -109,7 +113,7 @@ func availablePort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
-func startServer(t *testing.T, binary, ui string, shared bool) (controlURL string, dataPort int) {
+func startServer(t *testing.T, binary string, shared bool) (controlURL string, dataPort int) {
 	t.Helper()
 	controlPort := availablePort(t)
 	dataPort = controlPort
@@ -119,7 +123,7 @@ func startServer(t *testing.T, binary, ui string, shared bool) (controlURL strin
 		}
 	}
 	controlURL = fmt.Sprintf("http://localhost:%d", controlPort)
-	config := fmt.Sprintf("[control]\nlisten = \"127.0.0.1:%d\"\npublic_url = %q\nui_dir = %q\n[data]\nlisten = \"127.0.0.1:%d\"\n", controlPort, controlURL, filepath.ToSlash(ui), dataPort)
+	config := fmt.Sprintf("[control]\nlisten = \"127.0.0.1:%d\"\npublic_url = %q\n[data]\nlisten = \"127.0.0.1:%d\"\n", controlPort, controlURL, dataPort)
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "gateway.toml")
 	if err := os.WriteFile(cfg, []byte(config), 0600); err != nil {
@@ -158,7 +162,7 @@ func startServer(t *testing.T, binary, ui string, shared bool) (controlURL strin
 	return "", 0
 }
 
-func assertLoginPage(t *testing.T, res response, control string) string {
+func assertLoginPage(t *testing.T, res response, control string) {
 	t.Helper()
 	if "http://"+res.url.Host != control || res.url.Path != "/login" {
 		t.Fatalf("expected control login page; got %s%s", res.url.Host, res.url.Path)
@@ -167,11 +171,33 @@ func assertLoginPage(t *testing.T, res response, control string) string {
 	if err != nil || cont.IsAbs() || cont.Host != "" || cont.Path != "/oidc/authorize" {
 		t.Fatal("missing local OIDC authorization continuation")
 	}
-	return control + cont.RequestURI()
+	if !bytes.Contains(res.body, []byte("csrf_token")) || !bytes.Contains(res.body, []byte("<form")) {
+		t.Fatal("expected a server-rendered login form")
+	}
+}
+
+func submitLogin(t *testing.T, client *http.Client, page response, control string, username, password string) response {
+	t.Helper()
+	assertLoginPage(t, page, control)
+	form := url.Values{"username": {username}, "password": {password}, "continue": {page.url.Query().Get("continue")}}
+	return submitForm(t, client, page, control+"/login", form)
+}
+
+func submitForm(t *testing.T, client *http.Client, page response, action string, form url.Values) response {
+	t.Helper()
+	for _, cookie := range client.Jar.Cookies(page.url) {
+		if cookie.Name == "hg_console_csrf" && bytes.Contains(page.body, []byte(cookie.Value)) {
+			form.Set("csrf_token", cookie.Value)
+		}
+	}
+	if form.Get("csrf_token") == "" {
+		t.Fatal("rendered form has no matching CSRF token")
+	}
+	return request(t, client, "POST", action, form, 200)
 }
 
 func TestGateway(t *testing.T) {
-	keys := []string{"GATEWAY_TEST_BINARY", "GATEWAY_TEST_UI_DIR", "GATEWAY_TEST_ADMIN_PASSWORD", "DATABASE_URL"}
+	keys := []string{"GATEWAY_TEST_BINARY", "GATEWAY_TEST_ADMIN_PASSWORD", "DATABASE_URL"}
 	if os.Getenv(keys[0]) == "" {
 		t.Skip("set GATEWAY_TEST_BINARY to run PostgreSQL integration tests")
 	}
@@ -184,14 +210,10 @@ func TestGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ui, err := filepath.Abs(os.Getenv(keys[1]))
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, mode := range []string{"shared", "split"} {
 		t.Run(mode, func(t *testing.T) {
 			shared := mode == "shared"
-			control, dataPort := startServer(t, binary, ui, shared)
+			control, dataPort := startServer(t, binary, shared)
 			userAgent, adminAgent := browser(t), browser(t)
 			// Both listener modes must return 404 for an unknown data-plane host.
 			request(t, userAgent, "GET", fmt.Sprintf("http://unknown.test:%d/api/me", dataPort), nil, 404)
@@ -213,7 +235,7 @@ func TestGateway(t *testing.T) {
 				t.Helper()
 				request(t, agent, "POST", control+"/api/login", map[string]string{"username": name, "password": password}, want)
 			}
-			login(adminAgent, "admin", os.Getenv(keys[2]), 200)
+			login(adminAgent, "admin", os.Getenv(keys[1]), 200)
 			tag := strconv.FormatInt(time.Now().UnixNano(), 36)
 			password := "fixture-" + tag
 			user := account{Username: "test-" + tag, Password: password, Role: "user", Enabled: true}
@@ -238,8 +260,8 @@ func TestGateway(t *testing.T) {
 
 			target := siteURL + "/photos/2026?view=grid"
 			request(t, userAgent, "POST", target, struct{}{}, 401)
-			continuation := assertLoginPage(t, request(t, userAgent, "GET", target, nil, 200), control)
-			login(userAgent, user.Username, password, 200)
+			loginPage := request(t, userAgent, "GET", target, nil, 200)
+			landing := submitLogin(t, userAgent, loginPage, control, user.Username, password)
 			var me account
 			current := request(t, userAgent, "GET", control+"/api/me", nil, 200)
 			if json.Unmarshal(current.body, &me) != nil || me.ID != user.ID || me.Role != "user" {
@@ -247,24 +269,29 @@ func TestGateway(t *testing.T) {
 			}
 			request(t, userAgent, "GET", control+"/api/sites", nil, 403)
 			request(t, userAgent, "GET", control+"/api/users", nil, 403)
-			finish := func(cont string) {
+			checkLanding := func(res response) {
 				t.Helper()
-				res := request(t, userAgent, "GET", cont, nil, 200)
 				if res.url.String() != target || string(res.body) != "GET /up/photos/2026?view=grid" {
 					t.Fatalf("OIDC did not return the original upstream resource; got %s", res.url.Path)
 				}
 			}
-			finish(continuation)
-			v.Allowed = []int64{}
-			request(t, adminAgent, "PUT", siteEndpoint, v, 200)
+			checkLanding(landing)
+			formURL := fmt.Sprintf("%s/sites/%d", control, v.ID)
+			editor := request(t, adminAgent, "GET", formURL+"/edit", nil, 200)
+			updated := submitForm(t, adminAgent, editor, formURL, url.Values{
+				"name": {v.Name}, "public_url": {v.PublicURL}, "upstream_url": {v.UpstreamURL},
+				"policy": {"allowlist"}, "enabled": {"on"}, "upstream_host_mode": {"upstream"},
+			})
+			if updated.url.Path != "/sites" {
+				t.Fatal("expected site list after saving the access form")
+			}
 			request(t, userAgent, "GET", target, nil, 403)
 			v.Allowed = []int64{user.ID}
 			request(t, adminAgent, "PUT", siteEndpoint, v, 200)
-			finish(target)
+			checkLanding(request(t, userAgent, "GET", target, nil, 200))
 			request(t, userAgent, "POST", control+"/api/logout", struct{}{}, 204)
-			continuation = assertLoginPage(t, request(t, userAgent, "GET", target, nil, 200), control)
-			login(userAgent, user.Username, password, 200)
-			finish(continuation)
+			loginPage = request(t, userAgent, "GET", target, nil, 200)
+			checkLanding(submitLogin(t, userAgent, loginPage, control, user.Username, password))
 
 			user.Enabled = false
 			request(t, adminAgent, "PUT", userEndpoint, user, 200)

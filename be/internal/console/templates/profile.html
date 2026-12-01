@@ -1,0 +1,9 @@
+{% extends "/base.html" %}
+{% block content %}
+<h1 class="mb-5">我的账户</h1>
+<dl class="card grid max-w-xl grid-cols-[auto_1fr] gap-x-8 gap-y-4 p-6">
+  <dt>用户名</dt><dd>{{ user.Username }}</dd>
+  <dt>角色</dt><dd>{% if user.Role == "admin" %}管理员{% else %}普通用户{% endif %}</dd>
+  <dt>状态</dt><dd>{% if user.Enabled %}已启用{% else %}已停用{% endif %}</dd>
+</dl>
+{% endblock %}

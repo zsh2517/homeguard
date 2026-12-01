@@ -4,55 +4,20 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
-	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
-	"path"
-	"strings"
 	"syscall"
 	"time"
 
+	"homelab-gateway/internal/console"
 	"homelab-gateway/internal/control"
 	"homelab-gateway/internal/identity"
 	"homelab-gateway/internal/store"
 )
-
-func webUI(dir string) (http.Handler, error) {
-	assets := os.DirFS(dir)
-	if _, err := fs.Stat(assets, "index.html"); err != nil {
-		return nil, fmt.Errorf("control UI: build fe with pnpm build: %w", err)
-	}
-	files := http.FileServer(http.FS(assets))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			w.Header().Set("Allow", "GET, HEAD")
-			http.Error(w, "method not allowed", 405)
-			return
-		}
-		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
-		if name != "" {
-			info, err := fs.Stat(assets, name)
-			if err == nil && info.Mode().IsRegular() {
-				files.ServeHTTP(w, r)
-				return
-			}
-		}
-		// Assets or unregistered protocol paths should never return the SPA document.
-		if strings.HasPrefix(name, "assets/") || strings.HasPrefix(name, ".well-known/") || strings.HasPrefix(name, "oidc/") || path.Ext(name) != "" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Cache-Control", "no-cache")
-		clone := r.Clone(r.Context())
-		clone.URL.Path = "/"
-		files.ServeHTTP(w, clone)
-	}), nil
-}
 
 func serve(db *sql.DB) error {
 	cfg, err := loadConfig()
@@ -65,10 +30,6 @@ func serve(db *sql.DB) error {
 		return err
 	}
 	if err := checkSchema(ctx, db); err != nil {
-		return err
-	}
-	ui, err := webUI(cfg.Control.UIDir)
-	if err != nil {
 		return err
 	}
 	s := &store.Store{DB: db}
@@ -88,6 +49,10 @@ func serve(db *sql.DB) error {
 		w.WriteHeader(200)
 	})
 	auth.Register(manager)
+	ui, err := console.New(s, host)
+	if err != nil {
+		return err
+	}
 	manager.Handle("/", ui)
 	data := newDataPlane(s.SiteByDomain, auth.Allow)
 	defer data.verified.CloseIdleConnections()

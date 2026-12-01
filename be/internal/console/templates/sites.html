@@ -1,0 +1,23 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading"><h1>站点管理</h1><a class="primary" href="/sites/new">新建站点</a></div>
+{% if sites %}
+<div class="sheet"><table class="w-full text-left text-sm"><thead><tr><th>站点</th><th>上游地址</th><th>访问权限</th><th>状态</th><th>操作</th></tr></thead><tbody>
+{% for site in sites %}
+  <tr><td><strong>{{ site.Name }}</strong><span class="help">{{ site.PublicURL }}</span></td>
+    <td class="break-all">{{ site.UpstreamURL }}</td>
+    <td>{% if site.Policy == "public" %}公开访问{% elif site.Policy == "authenticated" %}已登录用户{% else %}指定用户{% endif %}</td>
+    <td class="whitespace-nowrap">{% if site.Enabled %}已启用{% else %}已停用{% endif %}</td>
+    <td><div class="flex flex-wrap items-start gap-2">
+      <a class="button" href="/sites/{{ site.ID }}/edit">编辑</a>
+      <details><summary class="button cursor-pointer">删除</summary>
+        <form method="post" action="/sites/{{ site.ID }}/delete" class="mt-2 rounded border border-red-200 bg-red-50 p-3">
+          {% include "/csrf.html" %}<p>删除「{{ site.Name }}」？</p>
+          <button class="button mt-2 text-red-800">确认删除</button>
+        </form>
+      </details>
+    </div></td></tr>
+{% endfor %}
+</tbody></table></div>
+{% else %}<p class="card p-10 text-center text-slate-600">暂无站点</p>{% endif %}
+{% endblock %}

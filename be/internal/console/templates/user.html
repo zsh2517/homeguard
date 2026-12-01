@@ -1,0 +1,16 @@
+{% extends "/base.html" %}
+{% block content %}
+<h1 class="mb-5">{% if account.ID %}编辑用户{% else %}新建用户{% endif %}</h1>
+<form class="editor" method="post" action="{{ action }}">
+  {% include "/csrf.html" %}
+  <label>用户名<input autofocus required name="username" autocomplete="off" value="{{ account.Username }}"></label>
+  <label>{% if account.ID %}新密码（留空保留现有密码）{% else %}密码{% endif %}
+    <input type="password" name="password" autocomplete="new-password" {% if not account.ID %}required{% endif %}></label>
+  <label>角色<select name="role">
+    <option value="user" {% if account.Role == "user" %}selected{% endif %}>普通用户</option>
+    <option value="admin" {% if account.Role == "admin" %}selected{% endif %}>管理员</option>
+  </select></label>
+  <label class="toggle"><input type="checkbox" name="enabled" {% if account.Enabled %}checked{% endif %}>启用账户</label>
+  <div class="actions"><a class="button" href="/users">取消</a><button class="primary">保存</button></div>
+</form>
+{% endblock %}

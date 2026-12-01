@@ -1,0 +1,83 @@
+package console
+
+import (
+	"embed"
+	"fmt"
+	"net/http"
+
+	"github.com/nikolalohinski/gonja/v2"
+	"github.com/nikolalohinski/gonja/v2/config"
+	"github.com/nikolalohinski/gonja/v2/exec"
+	"github.com/nikolalohinski/gonja/v2/loaders"
+)
+
+//go:embed templates/*.html
+var templates embed.FS
+
+//go:embed static/console.css
+var stylesheet []byte
+
+type Renderer struct {
+	pages map[string]*exec.Template
+}
+
+func NewRenderer() (*Renderer, error) {
+	entries, err := templates.ReadDir("templates")
+	if err != nil {
+		return nil, err
+	}
+	sources := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		source, err := templates.ReadFile("templates/" + entry.Name())
+		if err != nil {
+			return nil, err
+		}
+		sources["/"+entry.Name()] = string(source)
+	}
+	loader, err := loaders.NewMemoryLoader(sources)
+	if err != nil {
+		return nil, err
+	}
+	cfg := config.New()
+	cfg.AutoEscape = true
+	r := &Renderer{pages: make(map[string]*exec.Template)}
+	for _, name := range []string{"login.html", "sites.html", "site.html", "users.html", "user.html", "profile.html"} {
+		page, err := exec.NewTemplate("/"+name, cfg, loader, gonja.DefaultEnvironment)
+		if err != nil {
+			return nil, fmt.Errorf("compile %s: %w", name, err)
+		}
+		r.pages[name] = page
+	}
+	return r, nil
+}
+
+func (r *Renderer) Render(w http.ResponseWriter, status int, page string, ctx map[string]any) error {
+	t, ok := r.pages[page]
+	if !ok {
+		return fmt.Errorf("unknown console template %q", page)
+	}
+	body, err := t.ExecuteToBytes(exec.NewContext(ctx))
+	if err != nil {
+		return fmt.Errorf("render %s: %w", page, err)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "same-origin")
+	policy := "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+	if page != "login.html" {
+		policy += "; form-action 'self'"
+	}
+	w.Header().Set("Content-Security-Policy", policy)
+	w.WriteHeader(status)
+	_, err = w.Write(body)
+	return err
+}
+
+func (r *Renderer) Styles(w http.ResponseWriter, req *http.Request) {
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-cache")
+	if req.Method != http.MethodHead {
+		_, _ = w.Write(stylesheet)
+	}
+}

@@ -1,0 +1,10 @@
+{% extends "/base.html" %}
+{% block content %}
+<form method="post" action="/login" class="editor">
+  <h1>账户登录</h1>{% include "/csrf.html" %}
+  <input type="hidden" name="continue" value="{{ continue_path }}">
+  <label>用户名<input autofocus required name="username" autocomplete="username" value="{{ username }}"></label>
+  <label>密码<input required type="password" name="password" autocomplete="current-password"></label>
+  <button class="primary">登录</button>
+</form>
+{% endblock %}

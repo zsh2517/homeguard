@@ -16,9 +16,9 @@ import (
 
 type gatewayConfig struct {
 	Control struct {
-		Listen    string
-		PublicURL string `toml:"public_url"`
-		UIDir     string `toml:"ui_dir"`
+		Listen      string
+		PublicURL   string `toml:"public_url"`
+		LegacyUIDir string `toml:"ui_dir"` // Accepted for configurations written before the console was embedded.
 	}
 	Data struct{ Listen string }
 }
@@ -64,12 +64,6 @@ func loadConfig() (gatewayConfig, error) {
 		return cfg, errors.New("control.public_url must be an absolute HTTP origin")
 	}
 	cfg.Control.PublicURL = "http://" + issuer.Host
-	if cfg.Control.UIDir == "" {
-		return cfg, errors.New("control.ui_dir is required")
-	}
-	if !filepath.IsAbs(cfg.Control.UIDir) {
-		cfg.Control.UIDir = filepath.Join(filepath.Dir(path), cfg.Control.UIDir)
-	}
 	return cfg, nil
 }
 

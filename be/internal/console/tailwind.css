@@ -1,0 +1,32 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body { @apply min-h-screen bg-slate-50 font-sans text-slate-800 antialiased; }
+  h1 { @apply text-2xl font-semibold tracking-tight sm:text-3xl; }
+  :focus-visible { @apply outline outline-2 outline-offset-2 outline-teal-700; }
+  input:not([type=checkbox]):not([type=hidden]), select { @apply mt-1 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-normal; }
+  input[type=checkbox] { @apply h-4 w-4 accent-teal-700; }
+  label { @apply block text-sm font-medium; }
+  th { @apply whitespace-nowrap bg-slate-100 text-left text-sm font-medium text-slate-600; }
+  td, th { @apply border-b border-slate-200 px-4 py-3; }
+  tr:last-child td { @apply border-b-0; }
+}
+@layer components {
+  .brand { @apply inline-flex items-center gap-2 text-xl font-medium tracking-tight; }
+  .mark { @apply grid h-8 w-8 place-content-center rounded-lg bg-emerald-200 text-2xl text-emerald-950; }
+  .shell { @apply mx-auto w-full max-w-6xl px-4 sm:px-8; }
+  .button { @apply inline-flex items-center justify-center rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 hover:border-teal-700; }
+  .primary { @apply rounded-md border border-teal-800 bg-teal-800 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-900; }
+  .card { @apply rounded-xl border border-slate-200 bg-white; }
+  .editor { @apply card grid max-w-2xl gap-5 p-5 sm:p-7; }
+  .toggle { @apply flex items-center gap-2; }
+  .help { @apply mt-1 block text-xs font-normal leading-relaxed text-slate-600; }
+  .actions { @apply flex items-center justify-end gap-2 border-t border-slate-200 pt-4; }
+  .heading { @apply mb-5 flex items-center justify-between gap-3; }
+  .tab { @apply border-b-2 border-transparent py-3 text-sm font-medium; }
+  .tab[aria-current="page"] { @apply border-teal-700 text-teal-800; }
+  .error { @apply mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-900; }
+  .sheet { @apply card overflow-x-auto; }
+}
