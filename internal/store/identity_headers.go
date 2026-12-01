@@ -46,7 +46,7 @@ var identityHeaderName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9-]{0,126}$`)
 func reservedIdentityHeader(name string) bool {
 	switch name {
 	case "host", "connection", "keep-alive", "trailer", "te", "upgrade", "http2-settings",
-		"authorization", "cookie", "set-cookie", "www-authenticate", "forwarded", "via", "x-real-ip",
+		"authorization", "cookie", "set-cookie", "www-authenticate", "forwarded", "via", "x-real-ip", "true-client-ip",
 		"accept", "expect", "range", "max-forwards", "origin", "referer", "user-agent", "cache-control",
 		"pragma", "date", "digest", "x-original-url", "x-rewrite-url", "x-http-method", "x-http-method-override", "x-method-override":
 		return true

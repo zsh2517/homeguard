@@ -21,7 +21,7 @@ func TestIdentityHeaderNames(t *testing.T) {
 		t.Fatalf("custom and default names: %+v, %v", h, err)
 	}
 	for _, name := range []string{
-		"reMOTE-user", "x-homeguard-data", "Host", "Connection", "x-Forwarded-for", "Authorization", "Proxy-Connection", "CF-Connecting-IP",
+		"reMOTE-user", "x-homeguard-data", "Host", "Connection", "x-Forwarded-for", "Authorization", "Proxy-Connection", "CF-Connecting-IP", "True-Client-IP",
 		"Content-Length", "Transfer-Encoding", "X-Auth\r\nFake", "X_Auth", " Foo ", "X.Auth", "TraILer", "Sec-Websocket-Key", "名", strings.Repeat("a", 128),
 	} {
 		copy := h
