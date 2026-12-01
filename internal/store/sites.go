@@ -15,23 +15,27 @@ import (
 )
 
 type Site struct {
-	ID                  int64    `json:"id"`
-	Name                string   `json:"name"`
-	Domain              string   `json:"domain"`
-	PublicURL           string   `json:"public_url"`
-	Aliases             []string `json:"aliases"`
-	UpstreamURL         string   `json:"upstream_url"`
-	UpstreamHostMode    string   `json:"upstream_host_mode"`
-	UpstreamHost        string   `json:"upstream_host"`
-	Policy              string   `json:"policy"`
-	AccessLogMode       string   `json:"access_log_mode"`
-	UserAuth            bool     `json:"user_auth"`
-	PasswordAuth        bool     `json:"password_auth"`
-	Enabled             bool     `json:"enabled"`
-	InsecureSkipVerify  bool     `json:"insecure_skip_verify"`
-	AllowedUserIDs      []int64  `json:"allowed_user_ids"`
-	AllowedUsernames    []string `json:"allowed_usernames"`
-	ActivePasswordCount int      `json:"active_password_count"`
+	ID                     int64            `json:"id"`
+	Name                   string           `json:"name"`
+	Domain                 string           `json:"domain"`
+	PublicURL              string           `json:"public_url"`
+	Aliases                []string         `json:"aliases"`
+	UpstreamURL            string           `json:"upstream_url"`
+	UpstreamHostMode       string           `json:"upstream_host_mode"`
+	UpstreamHost           string           `json:"upstream_host"`
+	Policy                 string           `json:"policy"`
+	AccessLogMode          string           `json:"access_log_mode"`
+	UserAuth               bool             `json:"user_auth"`
+	PasswordAuth           bool             `json:"password_auth"`
+	Enabled                bool             `json:"enabled"`
+	InsecureSkipVerify     bool             `json:"insecure_skip_verify"`
+	AllowedUserIDs         []int64          `json:"allowed_user_ids"`
+	AllowedUsernames       []string         `json:"allowed_usernames"`
+	ActivePasswordCount    int              `json:"active_password_count"`
+	IdentityHeaders        *IdentityHeaders `json:"identity_headers,omitempty"`
+	IdentityHeaderKey      string           `json:"-"`
+	ClearIdentityHeaderKey bool             `json:"-"`
+	identityKeyCipher      []byte
 }
 
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -188,13 +192,13 @@ func resolveAccessLogMode(value, fallback string) (string, error) {
 	}
 }
 
-const siteSettings = "s.upstream_url,s.policy,s.enabled,s.insecure_skip_verify,s.upstream_host_mode,s.upstream_host,s.user_auth,s.password_auth,s.access_log_mode"
+const siteSettings = "s.upstream_url,s.policy,s.enabled,s.insecure_skip_verify,s.upstream_host_mode,s.upstream_host,s.user_auth,s.password_auth,s.access_log_mode,s.identity_headers,s.identity_key_cipher"
 const siteColumns = "s.id,s.name,s.domain,s.public_url," + siteSettings
 
 func scanSite(row interface{ Scan(...any) error }, withAliases, withSummary bool) (Site, error) {
 	var v Site
-	var aliases, ids, usernames []byte
-	dest := []any{&v.ID, &v.Name, &v.Domain, &v.PublicURL, &v.UpstreamURL, &v.Policy, &v.Enabled, &v.InsecureSkipVerify, &v.UpstreamHostMode, &v.UpstreamHost, &v.UserAuth, &v.PasswordAuth, &v.AccessLogMode}
+	var aliases, ids, usernames, identityHeaders []byte
+	dest := []any{&v.ID, &v.Name, &v.Domain, &v.PublicURL, &v.UpstreamURL, &v.Policy, &v.Enabled, &v.InsecureSkipVerify, &v.UpstreamHostMode, &v.UpstreamHost, &v.UserAuth, &v.PasswordAuth, &v.AccessLogMode, &identityHeaders, &v.identityKeyCipher}
 	if withAliases {
 		dest = append(dest, &aliases)
 	}
@@ -202,6 +206,10 @@ func scanSite(row interface{ Scan(...any) error }, withAliases, withSummary bool
 		dest = append(dest, &ids, &usernames, &v.ActivePasswordCount)
 	}
 	if err := row.Scan(dest...); err != nil {
+		return Site{}, err
+	}
+	var err error
+	if v.IdentityHeaders, err = readIdentityHeaders(identityHeaders, len(v.identityKeyCipher) != 0); err != nil {
 		return Site{}, err
 	}
 	if withAliases {
@@ -318,9 +326,9 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 		}
 	}
 	args := []any{v.Name, v.Domain, v.PublicURL, v.UpstreamURL, v.Policy, v.Enabled, v.InsecureSkipVerify, v.UpstreamHostMode, v.UpstreamHost, v.UserAuth, v.PasswordAuth, v.AccessLogMode}
-	query := "INSERT INTO sites(name,domain,public_url,upstream_url,policy,enabled,insecure_skip_verify,upstream_host_mode,upstream_host,user_auth,password_auth,access_log_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id"
+	query := "INSERT INTO sites(name,domain,public_url,upstream_url,policy,enabled,insecure_skip_verify,upstream_host_mode,upstream_host,user_auth,password_auth,access_log_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)"
 	if v.ID != 0 {
-		query = "UPDATE sites SET name=$1,domain=$2,public_url=$3,upstream_url=$4,policy=$5,enabled=$6,insecure_skip_verify=$7,upstream_host_mode=$8,upstream_host=$9,user_auth=$10,password_auth=$11,access_log_mode=$12 WHERE id=$13 RETURNING id"
+		query = "UPDATE sites SET name=$1,domain=$2,public_url=$3,upstream_url=$4,policy=$5,enabled=$6,insecure_skip_verify=$7,upstream_host_mode=$8,upstream_host=$9,user_auth=$10,password_auth=$11,access_log_mode=$12 WHERE id=$13"
 		args = append(args, v.ID)
 		if !v.Enabled || (oldUser && !v.UserAuth) || (oldPassword && !v.PasswordAuth) {
 			_, err = tx.ExecContext(ctx, `DELETE FROM site_sessions WHERE site_id=$1 AND
@@ -331,7 +339,13 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 			}
 		}
 	}
-	if err = tx.QueryRowContext(ctx, query, args...).Scan(&v.ID); err != nil {
+	var storedHeaders []byte
+	if err = tx.QueryRowContext(ctx, query+" RETURNING id,identity_headers,identity_key_cipher", args...).Scan(&v.ID, &storedHeaders, &v.identityKeyCipher); err != nil {
+		return Site{}, err
+	}
+	identityConfigured := v.IdentityHeaders != nil || v.IdentityHeaderKey != "" || v.ClearIdentityHeaderKey
+	keyChanged := v.IdentityHeaderKey != "" || v.ClearIdentityHeaderKey
+	if err = v.saveIdentityHeaders(ctx, tx, storedHeaders); err != nil {
 		return Site{}, err
 	}
 	if v.Aliases == nil {
@@ -370,8 +384,13 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 		ON CONFLICT (site_id,user_id) WHERE deleted_at IS NULL DO NOTHING`, v.ID, v.AllowedUserIDs); err != nil {
 		return Site{}, err
 	}
-	audit.ManagementSettings(ctx, fmt.Sprintf("enabled=%t policy=%s user_auth=%t password_auth=%t allowed_user_ids=%v upstream_host_mode=%s access_log_mode=%s",
-		v.Enabled, v.Policy, v.UserAuth, v.PasswordAuth, v.AllowedUserIDs, v.UpstreamHostMode, v.AccessLogMode))
+	summary := fmt.Sprintf("enabled=%t policy=%s user_auth=%t password_auth=%t allowed_user_ids=%v upstream_host_mode=%s access_log_mode=%s",
+		v.Enabled, v.Policy, v.UserAuth, v.PasswordAuth, v.AllowedUserIDs, v.UpstreamHostMode, v.AccessLogMode)
+	if identityConfigured {
+		summary += fmt.Sprintf(" identity_headers=%t identity_key_set=%t identity_key_changed=%t",
+			v.IdentityHeaders.Enabled, v.IdentityHeaders.HasKey, keyChanged)
+	}
+	audit.ManagementSettings(ctx, summary)
 	return v, audit.CommitManagement(ctx, tx, v.ID, v.ID, v.Name)
 }
 
