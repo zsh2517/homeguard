@@ -95,7 +95,7 @@ func browser(t *testing.T) *http.Client {
 		if err != nil {
 			return nil, err
 		}
-		if host != "localhost" && !strings.HasSuffix(host, ".test") {
+		if host != "localhost" && host != "127.0.0.1" && !strings.HasSuffix(host, ".test") {
 			return nil, fmt.Errorf("unexpected hostname %s", host)
 		}
 		return (&net.Dialer{}).DialContext(ctx, n, net.JoinHostPort("127.0.0.1", port))

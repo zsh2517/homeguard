@@ -39,27 +39,44 @@ type update struct {
 	Revoked  bool      `json:"revoked,omitempty"`
 	Session  string    `json:"session,omitempty"`
 	State    *snapshot `json:"state,omitempty"`
+	Upgrade  *Upgrade  `json:"upgrade,omitempty"`
+	Restart  string    `json:"restart,omitempty"`
 }
 
 type controlService interface {
 	connect(grpc.ServerStream) error
 	admit(context.Context, *wrapperspb.BytesValue) (*wrapperspb.BytesValue, error)
+	downloadUpgrade(grpc.ServerStream) error
+	reportUpgrade(context.Context, *wrapperspb.BytesValue) (*wrapperspb.BytesValue, error)
 }
 
 var serviceDescription = grpc.ServiceDesc{
 	ServiceName: "homeguard.node.v1.Control", HandlerType: (*controlService)(nil), Metadata: "control.proto",
-	Streams: []grpc.StreamDesc{{StreamName: "Connect", ClientStreams: true, ServerStreams: true, Handler: func(s any, stream grpc.ServerStream) error {
-		return s.(controlService).connect(stream)
-	}}},
-	Methods: []grpc.MethodDesc{{MethodName: "Admit", Handler: func(s any, ctx context.Context, decode func(any) error, interceptor grpc.UnaryServerInterceptor) (any, error) {
+	Streams: []grpc.StreamDesc{
+		{StreamName: "Connect", ClientStreams: true, ServerStreams: true, Handler: func(s any, stream grpc.ServerStream) error {
+			return s.(controlService).connect(stream)
+		}},
+		{StreamName: "DownloadUpgrade", ServerStreams: true, Handler: func(s any, stream grpc.ServerStream) error {
+			return s.(controlService).downloadUpgrade(stream)
+		}},
+	},
+	Methods: []grpc.MethodDesc{
+		nodeMethod("Admit", controlService.admit),
+		nodeMethod("ReportUpgrade", controlService.reportUpgrade),
+	},
+}
+
+func nodeMethod(name string, call func(controlService, context.Context, *wrapperspb.BytesValue) (*wrapperspb.BytesValue, error)) grpc.MethodDesc {
+	return grpc.MethodDesc{MethodName: name, Handler: func(s any, ctx context.Context, decode func(any) error, interceptor grpc.UnaryServerInterceptor) (any, error) {
 		message := new(wrapperspb.BytesValue)
 		if err := decode(message); err != nil {
 			return nil, err
 		}
-		handler := s.(controlService).admit
 		if interceptor == nil {
-			return handler(ctx, message)
+			return call(s.(controlService), ctx, message)
 		}
-		return interceptor(ctx, message, &grpc.UnaryServerInfo{Server: s, FullMethod: ServicePrefix + "Admit"}, func(ctx context.Context, m any) (any, error) { return handler(ctx, m.(*wrapperspb.BytesValue)) })
-	}}},
+		return interceptor(ctx, message, &grpc.UnaryServerInfo{Server: s, FullMethod: ServicePrefix + name}, func(ctx context.Context, m any) (any, error) {
+			return call(s.(controlService), ctx, m.(*wrapperspb.BytesValue))
+		})
+	}}
 }

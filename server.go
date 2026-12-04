@@ -4,24 +4,32 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
+	"homelab-gateway/internal/appupgrade"
 	"homelab-gateway/internal/console"
 	"homelab-gateway/internal/control"
 	"homelab-gateway/internal/identity"
+	"homelab-gateway/internal/nodeinstall"
 	"homelab-gateway/internal/nodelink"
 	"homelab-gateway/internal/store"
 )
 
-func newController(db *sql.DB, cfg gatewayConfig) (http.Handler, *nodelink.Server, error) {
+func currentBuild() nodelink.Build {
+	return nodelink.Build{Version: version, OS: runtime.GOOS, Arch: runtime.GOARCH}
+}
+
+func newController(db *sql.DB, cfg gatewayConfig, restart func()) (http.Handler, *nodelink.Server, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := checkRuntimeRole(ctx, db); err != nil {
@@ -54,7 +62,48 @@ func newController(db *sql.DB, cfg gatewayConfig) (http.Handler, *nodelink.Serve
 	})
 	auth.Register(manager)
 	hub := nodelink.NewServer(s, auth.NodeAuthorization, auth.NodeCall)
-	ui, err := console.New(s, cfg.Control.PublicURL, cfg.ExternalOIDC, hub.LastSeen)
+	if nodeinstall.ValidControl(cfg.Control.PublicURL) {
+		manager.HandleFunc("GET "+nodeinstall.ScriptPath, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Cache-Control", "no-store")
+			if r.Method == http.MethodGet {
+				_, _ = io.WriteString(w, nodeinstall.Script)
+			}
+		})
+		manager.HandleFunc("GET "+nodeinstall.BinaryPath, hub.ServeInstallBinary)
+	}
+	if err := hub.ConfigureUpgrade(currentBuild(), nil, 0); err != nil {
+		log.Printf("node version reporting unavailable: %v", err)
+	}
+	// Opening /proc/self/exe pins the running Linux binary even if the path is
+	// replaced on disk while the controller is online.
+	if f, err := os.Open("/proc/self/exe"); err == nil {
+		if info, err := f.Stat(); err == nil {
+			if err := hub.ConfigureUpgrade(currentBuild(), f, info.Size()); err == nil {
+				hub.SetUpgradeSourceClose(f.Close)
+			} else {
+				f.Close()
+				log.Printf("node upgrade source unavailable: %v", err)
+			}
+		} else {
+			f.Close()
+			log.Printf("node upgrade source unavailable: %v", err)
+		}
+	}
+	nodeOptions := console.NodeOptions{
+		Manager: hub, Version: version, RestartControl: restart,
+	}
+	if installer, installErr := appupgrade.NewInstaller(); installErr == nil {
+		nodeOptions.StagedUpdate = installer.Staged
+		nodeOptions.ApplyUpdate = installer.InstallStaged
+	} else {
+		nodeOptions.StagedUpdate = func() (string, string, error) {
+			path, _ := appupgrade.StagedPath()
+			return path, "", installErr
+		}
+	}
+	ui, err := console.New(s, cfg.Control.PublicURL, cfg.ExternalOIDC, nodeOptions)
 	if err != nil {
 		hub.Stop()
 		return nil, nil, err
@@ -68,6 +117,11 @@ func newController(db *sql.DB, cfg gatewayConfig) (http.Handler, *nodelink.Serve
 		}
 		switch r.Method {
 		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+			// Node commands use their existing streams and do not change data-plane configuration.
+			if strings.HasPrefix(r.URL.Path, "/nodes/") &&
+				(strings.HasSuffix(r.URL.Path, "/upgrade") || strings.HasSuffix(r.URL.Path, "/restart")) {
+				break
+			}
 			// Publish committed route and authorization changes before reporting success.
 			w = &nodeUpdateWriter{ResponseWriter: w, notify: func() {
 				if err := hub.NotifyAndWait(r.Context()); err != nil {
@@ -101,17 +155,25 @@ func (w *nodeUpdateWriter) Write(p []byte) (int, error) {
 	return w.ResponseWriter.Write(p)
 }
 
+func (w *nodeUpdateWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 func serve(db *sql.DB, cfg gatewayConfig) error {
 	stop, release := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer release()
+	stop, finish := context.WithCancelCause(stop)
+	defer finish(nil)
+	restart := func() { finish(errRestart) }
 	var addresses []string
 	var handlers []http.Handler
 	if cfg.Control != nil {
-		handler, hub, err := newController(db, cfg)
+		handler, hub, err := newController(db, cfg, restart)
 		if err != nil {
 			return err
 		}
 		defer hub.Stop()
+		defer context.AfterFunc(stop, hub.Stop)()
 		handlers = append(handlers, handler)
 		addresses = append(addresses, cfg.Control.Listen)
 	}
@@ -120,6 +182,18 @@ func serve(db *sql.DB, cfg gatewayConfig) error {
 		if err != nil {
 			return err
 		}
+		var install func(context.Context, nodelink.Upgrade, io.Reader) error
+		if cfg.App.AllowUpgrade {
+			installer, err := appupgrade.NewInstaller()
+			if err != nil {
+				log.Printf("node upgrades disabled: %v", err)
+			} else {
+				install = func(ctx context.Context, upgrade nodelink.Upgrade, source io.Reader) error {
+					return installer.Install(ctx, source, upgrade.Size, upgrade.SHA256)
+				}
+			}
+		}
+		client.ConfigureUpgrade(currentBuild(), install, restart)
 		admission := identity.NewNodeAdmission(client)
 		data := newDataPlane(client.SiteByDomain, admission.Admit, client.IdentityKey)
 		defer data.verified.CloseIdleConnections()
@@ -143,7 +217,11 @@ func serve(db *sql.DB, cfg gatewayConfig) error {
 			addresses = append(addresses, g.Listen)
 		}
 	}
-	return listenAndServe(stop, addresses, handlers, cfg.Control != nil)
+	err := listenAndServe(stop, addresses, handlers, cfg.Control != nil)
+	if errors.Is(context.Cause(stop), errRestart) {
+		return errRestart
+	}
+	return err
 }
 
 func directRPC(r *http.Request, listen string) bool {

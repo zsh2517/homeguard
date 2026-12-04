@@ -1,11 +1,18 @@
 package console
 
 import (
+	"context"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"io/fs"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
 
 	"homelab-gateway/internal/audit"
+	"homelab-gateway/internal/nodelink"
 	"homelab-gateway/internal/store"
 )
 
@@ -14,10 +21,17 @@ func (c console) registerNodes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /nodes/{id}/proxy-config", c.authorized(true, c.exportNodeProxy))
 	mux.HandleFunc("POST /nodes/{id}/proxy-config", c.managed("node.export_proxy", c.exportNodeProxy))
 	mux.HandleFunc("GET /assets/node-proxy-export.js", func(w http.ResponseWriter, r *http.Request) { serveScript(w, r, nodeProxyExportScript) })
+	mux.HandleFunc("GET /assets/node-install.js", func(w http.ResponseWriter, r *http.Request) { serveScript(w, r, nodeInstallScript) })
 	mux.HandleFunc("POST /nodes", c.managed("node.create", c.createNode))
 	mux.HandleFunc("POST /nodes/{id}/rename", c.managed("node.rename", c.renameNode))
 	mux.HandleFunc("POST /nodes/{id}/rotate", c.managed("node.rotate", c.rotateNode))
 	mux.HandleFunc("POST /nodes/{id}/token", c.managed("node.reveal", c.revealNode))
+	mux.HandleFunc("POST /nodes/{id}/upgrade", c.managed("node.upgrade", c.upgradeNode))
+	mux.HandleFunc("POST /nodes/{id}/restart", c.managed("node.restart", c.restartNode))
+	mux.HandleFunc("POST /nodes/restart", c.managed("node.restart_control", c.restartControl))
+	mux.HandleFunc("POST /nodes/upgrade", c.managed("node.upgrade_control", c.upgradeControl))
+	mux.HandleFunc("GET /nodes/{id}/install", c.authorized(true, c.nodeInstall))
+	mux.HandleFunc("POST /nodes/{id}/install", c.managed("node.install", c.nodeInstall))
 	mux.HandleFunc("GET /nodes/{id}/delete", c.authorized(true, c.deleteNode))
 	mux.HandleFunc("POST /nodes/{id}/delete", c.managed("node.delete", c.deleteNode))
 }
@@ -33,7 +47,7 @@ func (c console) rotateNode(w http.ResponseWriter, r *http.Request, u store.User
 		http.Error(w, msg, status)
 		return
 	}
-	c.renderNodes(w, r, u, http.StatusOK, "", n.Name, token)
+	c.renderNodes(w, r, u, http.StatusOK, "", n, token)
 }
 
 func (c console) revealNode(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -62,7 +76,7 @@ func (c console) renameNode(w http.ResponseWriter, r *http.Request, u store.User
 	}
 	if err := c.store.RenameNode(r.Context(), id, r.PostForm.Get("name")); err != nil {
 		status, msg := formResult(err)
-		c.renderNodes(w, r, u, status, msg, "", "")
+		c.renderNodes(w, r, u, status, msg, store.GatewayNode{}, "")
 		return
 	}
 	http.Redirect(w, r, "/nodes", http.StatusSeeOther)
@@ -70,26 +84,232 @@ func (c console) renameNode(w http.ResponseWriter, r *http.Request, u store.User
 
 type gatewayNodeRow struct {
 	store.GatewayNode
-	Seen   string
-	Status string
-	Sites  []store.Site
+	Seen       string
+	Status     string
+	Sites      []store.Site
+	Upgrade    nodeUpgradeView
+	CanRestart bool
+}
+
+type nodeUpgradeView struct {
+	Version, Status, Hint string
+	ShowButton, Available bool
+}
+
+func nodeUpgrade(id int64, live nodelink.UpgradeStatus) nodeUpgradeView {
+	view := nodeUpgradeView{Version: live.Version}
+	if view.Version == "" {
+		view.Version = "—"
+	}
+	if id == store.SelfNodeID {
+		view.Status = "随控制面更新"
+		return view
+	}
+	if !live.Allowed {
+		if live.State == "offline" && live.Version == "" {
+			return view
+		}
+		view.Status = "不允许更新"
+		return view
+	}
+	view.ShowButton = true
+	switch live.State {
+	case "current":
+		view.Hint = "无更新内容"
+	case "available":
+		view.Available = true
+		view.Hint = "更新到 " + live.TargetVersion
+	case "failed":
+		view.Available = true
+		view.Status = "上次更新失败"
+		view.Hint = "重试更新到 " + live.TargetVersion
+	case "queued":
+		view.Status = "等待更新"
+		view.Hint = "更新请求已提交"
+	case "downloading":
+		view.Status = "正在下载"
+		view.Hint = "节点正在接收更新"
+	case "restarting":
+		view.Status = "等待节点重启"
+		view.Hint = "节点重连后显示新版本"
+	case "offline":
+		view.Hint = "节点离线"
+	case "platform":
+		view.Hint = "与当前控制面的平台不匹配"
+	default:
+		view.Hint = "当前控制面无法提供更新"
+	}
+	return view
+}
+
+func (c console) upgradeNode(w http.ResponseWriter, r *http.Request, _ store.User) {
+	c.changeNode(w, r, true)
+}
+
+func (c console) restartNode(w http.ResponseWriter, r *http.Request, _ store.User) {
+	c.changeNode(w, r, false)
+}
+
+func (c console) changeNode(w http.ResponseWriter, r *http.Request, upgrading bool) {
+	id, ok := formID(w, r)
+	if !ok {
+		return
+	}
+	manager := c.nodes.Manager
+	if id == store.SelfNodeID || manager == nil {
+		http.Error(w, "此节点无法单独操作。", http.StatusConflict)
+		return
+	}
+
+	var targetName string
+	if targetName, ok = c.activeNodeName(w, r, id); !ok {
+		return
+	}
+	audit.ManagementTarget(r, id, 0, targetName)
+	request := manager.RequestRestart
+	if upgrading {
+		request = manager.RequestUpgrade
+		status := manager.UpgradeStatus(id)
+		audit.ManagementSettings(r.Context(), "version="+status.Version+" target_version="+status.TargetVersion)
+	}
+	if err := request(id, func() error { return c.recordNodeAction(r, id, targetName) }); err != nil {
+		if errors.Is(err, errNodeActionAudit) {
+			http.Error(w, "无法记录管理操作，请重试。", http.StatusServiceUnavailable)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	http.Redirect(w, r, "/nodes", http.StatusSeeOther)
+}
+
+var errNodeActionAudit = errors.New("cannot record node operation")
+
+func (c console) recordNodeAction(r *http.Request, id int64, target string) error {
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	tx, err := c.store.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return errNodeActionAudit
+	}
+	defer tx.Rollback()
+	if err := audit.CommitManagement(ctx, tx, id, 0, target); err != nil {
+		return errNodeActionAudit
+	}
+	return nil
+}
+
+func (c console) restartControl(w http.ResponseWriter, r *http.Request, u store.User) {
+	c.changeControl(w, r, u, false)
+}
+
+func (c console) upgradeControl(w http.ResponseWriter, r *http.Request, u store.User) {
+	c.changeControl(w, r, u, true)
+}
+
+func (c console) changeControl(w http.ResponseWriter, r *http.Request, u store.User, upgrading bool) {
+	if c.nodes.RestartControl == nil {
+		http.Error(w, "当前控制面无法通过网页重启。", http.StatusConflict)
+		return
+	}
+	if !c.controlAction.CompareAndSwap(false, true) {
+		http.Error(w, "控制面正在处理另一项重启请求。", http.StatusConflict)
+		return
+	}
+	var restarting bool
+	defer func() {
+		if !restarting {
+			c.controlAction.Store(false)
+		}
+	}()
+	checksum := r.PostForm.Get("checksum")
+	if upgrading {
+		if c.nodes.ApplyUpdate == nil || c.nodes.StagedUpdate == nil {
+			http.Error(w, "当前控制面无法应用待更新文件。", http.StatusConflict)
+			return
+		}
+		decoded, err := hex.DecodeString(checksum)
+		if err != nil || len(decoded) != 32 {
+			http.Error(w, "待更新文件的 SHA-256 无效。", http.StatusBadRequest)
+			return
+		}
+		checksum = hex.EncodeToString(decoded)
+		if _, stagedChecksum, err := c.nodes.StagedUpdate(); err != nil || stagedChecksum != checksum {
+			http.Error(w, "待更新文件已变更或不可用。请刷新节点管理页面。", http.StatusConflict)
+			return
+		}
+		audit.ManagementSettings(r.Context(), "sha256="+checksum)
+	}
+	if err := c.recordNodeAction(r, 0, "控制面"); err != nil {
+		http.Error(w, "无法记录管理操作，请重试。", http.StatusServiceUnavailable)
+		return
+	}
+	if upgrading {
+		if err := c.nodes.ApplyUpdate(r.Context(), checksum); err != nil {
+			log.Printf("control update failed: %v", err)
+			http.Error(w, "未能应用待更新文件。请核对文件后刷新节点管理页面。", http.StatusConflict)
+			return
+		}
+	}
+	restarting = true
+	c.render(w, r, http.StatusAccepted, "node-restart.html", map[string]any{"title": "控制面正在重启", "section": "nodes", "user": u})
+	_ = http.NewResponseController(w).Flush()
+	c.nodes.RestartControl()
+}
+
+type controlUpdateView struct {
+	Path, Checksum, Hint string
+	Available            bool
+}
+
+func (c console) stagedControlUpdate() controlUpdateView {
+	if c.nodes.StagedUpdate == nil {
+		return controlUpdateView{Hint: "当前控制面无法应用待更新文件。"}
+	}
+	path, checksum, err := c.nodes.StagedUpdate()
+	view := controlUpdateView{Path: path, Checksum: checksum}
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		view.Hint = "待更新文件尚未就绪。"
+	case err != nil:
+		view.Hint = "无法读取待更新文件。"
+	case c.nodes.ApplyUpdate == nil || c.nodes.RestartControl == nil:
+		view.Hint = "当前控制面无法应用待更新文件。"
+	default:
+		view.Available = true
+	}
+	return view
+}
+
+func (c console) activeNodeName(w http.ResponseWriter, r *http.Request, id int64) (string, bool) {
+	var name string
+	err := c.store.DB.QueryRowContext(r.Context(), "SELECT name FROM gateway_nodes WHERE id=$1 AND deleted_at IS NULL", id).Scan(&name)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		http.NotFound(w, r)
+	case err != nil:
+		dbFailure(w, err)
+	default:
+		return name, true
+	}
+	return "", false
 }
 
 func (c console) listNodes(w http.ResponseWriter, r *http.Request, u store.User) {
-	c.renderNodes(w, r, u, 200, "", "", "")
+	c.renderNodes(w, r, u, 200, "", store.GatewayNode{}, "")
 }
 
 func (c console) createNode(w http.ResponseWriter, r *http.Request, u store.User) {
 	node, token, err := c.store.CreateNode(r.Context(), r.PostForm.Get("name"))
 	if err != nil {
 		status, msg := formResult(err)
-		c.renderNodes(w, r, u, status, msg, "", "")
+		c.renderNodes(w, r, u, status, msg, store.GatewayNode{}, "")
 		return
 	}
-	c.renderNodes(w, r, u, http.StatusCreated, "", node.Name, token)
+	c.renderNodes(w, r, u, http.StatusCreated, "", node, token)
 }
 
-func (c console) renderNodes(w http.ResponseWriter, r *http.Request, u store.User, status int, msg, name, token string) {
+func (c console) renderNodes(w http.ResponseWriter, r *http.Request, u store.User, status int, msg string, credentialNode store.GatewayNode, token string) {
 	nodes, err := c.store.GatewayNodes(r.Context())
 	if err != nil {
 		dbFailure(w, err)
@@ -114,13 +334,17 @@ func (c console) renderNodes(w http.ResponseWriter, r *http.Request, u store.Use
 			seen = *n.LastSeen
 		}
 		online := false
-		if c.nodeActivity != nil {
-			live, connected := c.nodeActivity(n.ID)
+		version := nodelink.UpgradeStatus{State: "offline"}
+		if c.nodes.Manager != nil {
+			live, connected := c.nodes.Manager.LastSeen(n.ID)
 			if live.After(seen) {
 				seen = live
 			}
 			online = connected
+			version = c.nodes.Manager.UpgradeStatus(n.ID)
 		}
+		row.Upgrade = nodeUpgrade(n.ID, version)
+		row.CanRestart = online && version.CanRestart && n.ID != store.SelfNodeID
 		if !seen.IsZero() {
 			row.Seen = seen.In(auditZone).Format("2006-01-02 15:04:05 -07:00")
 			row.Status = "离线"
@@ -128,9 +352,23 @@ func (c console) renderNodes(w http.ResponseWriter, r *http.Request, u store.Use
 		if online {
 			row.Status = "在线"
 		}
+		if version.Restarting {
+			row.Status = "重启中"
+		}
 		rows = append(rows, row)
 	}
-	c.render(w, r, status, "nodes.html", map[string]any{"title": "节点管理", "section": "nodes", "nodes": rows, "user": u, "error": msg, "created_name": name, "token": token, "control_url": c.origin})
+	data := map[string]any{"title": "节点管理", "section": "nodes", "nodes": rows, "user": u, "error": msg,
+		"created_name": credentialNode.Name, "created_id": credentialNode.ID, "token": token, "control_url": c.origin, "control_version": c.nodes.Version,
+		"can_restart_control": c.nodes.RestartControl != nil, "control_update": c.stagedControlUpdate()}
+	if status == http.StatusCreated && token != "" {
+		command, err := defaultNodeInstallCommand(c.origin, token)
+		if err != nil {
+			data["created_script_error"] = err.Error()
+		} else {
+			data["created_script"] = command
+		}
+	}
+	c.render(w, r, status, "nodes.html", data)
 }
 
 func (c console) deleteNode(w http.ResponseWriter, r *http.Request, u store.User) {

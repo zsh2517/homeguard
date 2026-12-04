@@ -26,7 +26,12 @@ type nodeConfig struct {
 	ControlToken string `toml:"control_token"`
 }
 
+type appConfig struct {
+	AllowUpgrade bool `toml:"allowUpgrade"`
+}
+
 type gatewayConfig struct {
+	App          appConfig `toml:"app"`
 	Control      *controlConfig
 	Gateway      *nodeConfig
 	ExternalOIDC []console.ExternalProvider `toml:"external_oidc"`

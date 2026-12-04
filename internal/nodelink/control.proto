@@ -9,4 +9,7 @@ import "google/protobuf/wrappers.proto";
 service Control {
   rpc Connect(stream google.protobuf.UInt64Value) returns (stream google.protobuf.BytesValue);
   rpc Admit(google.protobuf.BytesValue) returns (google.protobuf.BytesValue);
+  // The connected node downloads a previously offered upgrade by job ID.
+  rpc DownloadUpgrade(google.protobuf.StringValue) returns (stream google.protobuf.BytesValue);
+  rpc ReportUpgrade(google.protobuf.BytesValue) returns (google.protobuf.BytesValue);
 }

@@ -102,6 +102,13 @@ type managementResponse struct {
 	sent, blocked bool
 }
 
+func (w *managementResponse) FlushError() error {
+	if !w.sent {
+		w.WriteHeader(http.StatusOK)
+	}
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
 func (w *managementResponse) WriteHeader(status int) {
 	if w.sent {
 		return

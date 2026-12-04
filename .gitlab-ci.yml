@@ -6,7 +6,7 @@ workflow:
       when: never
     - if: '$CI_COMMIT_BRANCH'
 
-stages: [verify, integration, package]
+stages: [verify, integration, package, release]
 
 go:
   stage: verify
@@ -21,10 +21,15 @@ go:
     - go vet ./...
     - go test ./...
     - go build -trimpath -o gateway .
+    - |
+      if [ -n "${CI_COMMIT_TAG:-}" ]; then
+        test "v$(./gateway version)" = "$CI_COMMIT_TAG"
+      fi
+      go build -trimpath -ldflags '-X main.version=0.1.99' -o gateway-upgrade-fixture .
     - go test -c -o gateway-integration ./integration
     - go test -c -o gateway-store-tests ./internal/store
   artifacts:
-    paths: [gateway, gateway-integration, gateway-store-tests]
+    paths: [gateway, gateway-upgrade-fixture, gateway-integration, gateway-store-tests]
     expire_in: 1 day
 
 postgres:
@@ -90,6 +95,7 @@ postgres:
       export GATEWAY_TEST_ADMIN_PASSWORD=ci-only-password
       GATEWAY_BOOTSTRAP_PASSWORD="$GATEWAY_TEST_ADMIN_PASSWORD" ./gateway bootstrap-admin admin
       export GATEWAY_TEST_BINARY="$PWD/gateway"
+      export GATEWAY_TEST_UPGRADE_BINARY="$PWD/gateway-upgrade-fixture"
       export GATEWAY_TEST_SINGLE_ADMIN=1
       GATEWAY_STORE_TEST_DATABASE_URL="$DATABASE_URL" ./gateway-store-tests -test.v -test.timeout 120s
       ./gateway-integration -test.v -test.timeout 120s
@@ -116,3 +122,31 @@ package-linux-amd64:
       - dist/homeguard-linux-amd64.tar.gz
       - dist/SHA256SUMS
     expire_in: 30 days
+
+release-linux-amd64:
+  stage: release
+  image: mirror.gcr.io/library/golang:1.27.4-bookworm
+  needs: [package-linux-amd64]
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+  script:
+    - |
+      set -eu
+      release_api="$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases"
+      auth="JOB-TOKEN: $CI_JOB_TOKEN"
+      registry="$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/homeguard/${CI_COMMIT_TAG#v}"
+      status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+        --header "$auth" "$release_api/$CI_COMMIT_TAG")
+      case "$status" in
+        200) exit 0 ;;
+        404) ;;
+        *) echo "Release lookup failed (HTTP $status)" >&2; exit 1 ;;
+      esac
+      for asset in homeguard-linux-amd64.tar.gz SHA256SUMS; do
+        curl --silent --show-error --fail-with-body --header "$auth" \
+          --upload-file "dist/$asset" "$registry/$asset"
+      done
+      printf '{"tag_name":"%s","name":"HomeGuard %s","description":"Linux x86-64 binary and SHA-256 checksum.","assets":{"links":[{"name":"homeguard-linux-amd64.tar.gz","url":"%s/homeguard-linux-amd64.tar.gz","direct_asset_path":"/homeguard-linux-amd64.tar.gz","link_type":"package"},{"name":"SHA256SUMS","url":"%s/SHA256SUMS","direct_asset_path":"/SHA256SUMS","link_type":"other"}]}}' \
+        "$CI_COMMIT_TAG" "${CI_COMMIT_TAG#v}" "$registry" "$registry" > release.json
+      curl --silent --show-error --fail-with-body --header "$auth" \
+        --header 'Content-Type: application/json' --data-binary @release.json "$release_api"

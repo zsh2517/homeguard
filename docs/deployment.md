@@ -232,7 +232,46 @@ systemctl status homeguard.service --no-pager
 
 配置或 Token 变更后执行 `systemctl restart homeguard`。使用 `journalctl -u homeguard -n 50 --no-pager` 查看启动与连接日志。[systemd 服务执行环境](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html)
 
+### 从节点管理重启或升级
+
+HomeGuard 0.2.0 起，「节点管理」显示控制面版本和各在线网关的版本。管理员可以正常重启控制面或在线网关。由 systemd 运行时，保留 `Restart=on-failure`，服务收到重启请求后会退出，并由 systemd 启动。
+
+需要启用网页更新的主机，使用专用可写的二进制目录。下面的准备命令以 root 执行，原配置和凭据继续放在 `/opt/homeguard`。
+
+```bash
+install -d -o homeguard -g homeguard -m 0750 /opt/homeguard/bin
+install -o homeguard -g homeguard -m 0755 ./homeguard /opt/homeguard/bin/homeguard
+systemctl edit homeguard.service
+```
+
+在 systemd 编辑器中保存以下配置，再重启服务使设置生效。
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/opt/homeguard/bin/homeguard serve
+ReadWritePaths=/opt/homeguard/bin
+```
+
+- **控制面更新。** 通过 SFTP 或 SCP 将新二进制上传至页面显示的路径。本例为 `/opt/homeguard/bin/homeguard.next`。先完成上传，再从同目录重命名到此文件名。刷新「节点管理」，将页面显示的待更新程序 SHA-256 与本地二进制核对，再选择「更新并重启」。正常重启会直接启动当前程序。更新成功后，原二进制保留为 `homeguard.previous`。
+- **远端网关更新。** 在每台允许更新的网关的 `homeguard.toml` 中加上以下配置并重启。保持网关与控制面之间的 HTTPS 连接，或在同一台机器使用 HTTP 回环地址。管理员在「节点管理」点击该网关的「更新」。网关接收当前控制面正在运行的二进制，校验平台和 SHA-256，替换后自动重启。运行相同或更高版本的网关会显示禁用的「更新」。控制面与网关需要同一操作系统和 CPU 架构。
+
+```toml
+[app]
+allowUpgrade = true
+```
+
+0.1.0 的网关需要先手动替换为 0.2.0 并完成上述初始化，之后可以从网页升级。主节点和网关的配置文件可由原版本直接沿用。正式 Linux 构建支持 `homeguard version` 查看版本。
+
 ## 6. 注册网关并分配站点
+
+### 用节点安装脚本
+
+在控制面的「节点管理」创建节点后，可以直接复制默认安装命令，也可以打开「安装脚本」调整配置。已有节点可单独生成。默认使用 Curl + Bash 和 sudo，下载当前控制面运行的 Linux 程序，写入节点配置并启动 systemd 服务。页面可以调整安装目录、监听地址、sudo、运行账号和远程更新权限。运行账号默认是专用的 `homeguard`，也可以指定已有账号或选择 root。已经使用 root 登录时可以取消 sudo。
+
+只下载程序时可跳过配置和启动。需要即时运行时可选前台、tmux 或 screen。已有程序时可仅安装服务，服务管理支持 systemd 和 OpenRC（`/etc/init.d`）。使用 heredoc 时可以把完整脚本直接复制到终端。脚本含该节点的 Token，请仅在目标网关主机执行。安装使用节点 Token 从控制面获取当前二进制，并核对传输中的 SHA-256。公网控制面使用 HTTPS。
+
+### 手动配置
 
 1. 用首个管理员登录控制面，在「节点管理」为网关创建节点，复制生成的 Token。每台网关使用各自的 Token，同一身份只接受一个活动连接。
 2. 在网关主机安装二进制，填写下列两个文件。将 `listen` 换成本机入口地址，把 `control_url` 换成网关能访问的控制面地址。浏览器仍需能访问控制面的 `public_url` 以完成登录。

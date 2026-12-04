@@ -1,18 +1,52 @@
 {% extends "/base.html" %}
 {% block content %}
 <div class="heading"><h1>节点管理</h1><a class="button" href="/nodes">刷新状态</a></div>
+{% if control_version %}
+<div class="mb-5 flex flex-wrap items-center gap-3">
+  <strong>控制面版本 {{ control_version }}</strong>
+  {% if can_restart_control %}<details><summary class="button cursor-pointer">正常重启</summary>
+    <form method="post" action="/nodes/restart">{% include "/csrf.html" %}<p class="help">重启期间会短暂中断管理操作和节点连接。</p><button class="button">确认重启控制面</button></form>
+  </details>{% endif %}
+  <details><summary class="button cursor-pointer">更新并重启</summary>
+    {% if control_update.Path %}<p class="help">待更新文件 <code>{{ control_update.Path }}</code></p>{% endif %}
+    {% if control_update.Checksum %}<p class="help">SHA-256 <code>{{ control_update.Checksum }}</code></p>{% endif %}
+    {% if control_update.Available %}
+      <form method="post" action="/nodes/upgrade">{% include "/csrf.html" %}<input type="hidden" name="checksum" value="{{ control_update.Checksum }}"><button class="button">确认更新并重启控制面</button></form>
+    {% else %}<p class="help">{{ control_update.Hint }}</p>{% endif %}
+  </details>
+</div>
+{% endif %}
 {% if token %}
 <section class="editor mb-5" role="status"><h2>节点「{{ created_name }}」的连接凭据</h2>
   <label>控制面地址<input readonly value="{{ control_url }}"></label>
   <label>节点 Token<input id="node-token" readonly value="{{ token }}" autocomplete="off" spellcheck="false"></label>
-  <p class="help">将地址和 Token 填入节点的 homeguard.toml。</p>
+  {% if created_script %}
+  <label>默认安装命令<textarea id="node-install-command" class="font-mono text-sm" rows="6" spellcheck="false" readonly>{{ created_script }}</textarea></label>
+  <p class="help">在目标节点的 Bash 终端执行，将通过 systemd 安装并启动节点。</p>
+  <script src="/assets/node-install.js" defer></script>
+  {% elif created_script_error %}<p class="help">{{ created_script_error }}</p>{% endif %}
+  <div class="actions">
+    {% if created_script %}<span id="install-copy-control" hidden><button id="copy-install-command" class="button" type="button">复制安装命令</button></span><span id="install-copy-status" role="status"></span>{% endif %}
+    <a class="button" href="/nodes/{{ created_id }}/install">自定义安装脚本</a>
+  </div>
 </section>
 {% endif %}
-<div class="sheet mb-5"><table class="w-full text-left text-sm"><thead><tr><th>ID</th><th>节点</th><th>状态</th><th>最近心跳</th><th>分配的站点</th><th>Token</th><th>操作</th></tr></thead>
-  <tbody>{% for node in nodes %}<tr><td>{{ node.ID }}</td><td><strong>{{ node.Name }}</strong>{% if node.ID == 1 %}<span class="help">保留节点</span>{% endif %}</td><td>{{ node.Status }}</td><td>{{ node.Seen }}</td>
+<div class="sheet mb-5"><table class="w-full text-left text-sm"><thead><tr><th>ID</th><th>节点</th><th>版本</th><th>状态</th><th>最近心跳</th><th>分配的站点</th><th>Token</th><th>操作</th></tr></thead>
+  <tbody>{% for node in nodes %}<tr><td>{{ node.ID }}</td><td><strong>{{ node.Name }}</strong>{% if node.ID == 1 %}<span class="help">保留节点</span>{% endif %}</td>
+    <td><strong>{{ node.Upgrade.Version }}</strong>
+      {% if node.Upgrade.Available %}<form method="post" action="/nodes/{{ node.ID }}/upgrade">{% include "/csrf.html" %}
+        <button class="button" title="{{ node.Upgrade.Hint }}">更新</button>
+      </form>{% elif node.Upgrade.ShowButton %}
+        <span class="inline-block" title="{{ node.Upgrade.Hint }}" tabindex="0" aria-label="{{ node.Upgrade.Hint }}"><button type="button" class="button text-slate-600" title="{{ node.Upgrade.Hint }}" disabled>更新</button></span>
+      {% endif %}
+      {% if node.Upgrade.Status %}<span class="help">{{ node.Upgrade.Status }}</span>{% endif %}
+    </td><td>{{ node.Status }}</td><td>{{ node.Seen }}</td>
     <td>{% for site in node.Sites %}<a class="block underline" href="/sites/{{ site.ID }}/edit">{{ site.Name }}</a>{% else %}暂无站点{% endfor %}</td>
     <td>{% if node.ID == 1 %}由控制面配置管理{% else %}<form method="post" action="/nodes/{{ node.ID }}/token" data-password-actions data-credential-label="Token">{% with credential_label="Token" %}{% include "/password-actions.html" %}{% endwith %}</form>{% endif %}</td>
-    <td><div class="flex flex-wrap gap-2"><a class="button" href="/nodes/{{ node.ID }}/proxy-config">导出前置网关配置</a><details><summary class="button cursor-pointer">重命名</summary>
+    <td><div class="flex flex-wrap gap-2"><a class="button" href="/nodes/{{ node.ID }}/proxy-config">导出前置网关配置</a>
+      {% if node.ID != 1 %}<a class="button" href="/nodes/{{ node.ID }}/install">安装脚本</a>{% endif %}
+      {% if node.CanRestart %}<details><summary class="button cursor-pointer">重启节点</summary><form method="post" action="/nodes/{{ node.ID }}/restart">{% include "/csrf.html" %}<p class="help">重启期间，本站点请求可能短暂中断。</p><button class="button">确认重启</button></form></details>{% endif %}
+      <details><summary class="button cursor-pointer">重命名</summary>
       <form method="post" action="/nodes/{{ node.ID }}/rename">{% include "/csrf.html" %}<label>节点名称<input name="name" value="{{ node.Name }}" required maxlength="120"></label><button class="button">保存</button></form>
     </details>{% if node.ID != 1 %}<details><summary class="button cursor-pointer">轮换 Token</summary><form method="post" action="/nodes/{{ node.ID }}/rotate">{% include "/csrf.html" %}<p>轮换后请更新此网关的配置，使用新 Token 重新连接。</p><button class="button">确认轮换</button></form></details><a class="button text-red-800" href="/nodes/{{ node.ID }}/delete">删除</a>{% endif %}</div></td>
   </tr>{% endfor %}</tbody></table>

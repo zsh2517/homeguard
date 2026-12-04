@@ -1,6 +1,7 @@
 package console
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"database/sql"
@@ -13,24 +14,42 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"homelab-gateway/internal/audit"
+	"homelab-gateway/internal/nodelink"
 	"homelab-gateway/internal/store"
 	"homelab-gateway/internal/turnstile"
 )
 
 type console struct {
-	store        *store.Store
-	renderer     *Renderer
-	domain       string
-	origin       string
-	external     *ExternalLogin
-	nodeActivity func(int64) (time.Time, bool)
+	store         *store.Store
+	renderer      *Renderer
+	domain        string
+	origin        string
+	external      *ExternalLogin
+	nodes         NodeOptions
+	controlAction *atomic.Bool
 }
 
-func New(s *store.Store, publicURL string, providers []ExternalProvider, nodeActivity ...func(int64) (time.Time, bool)) (http.Handler, error) {
+type nodeManager interface {
+	LastSeen(int64) (time.Time, bool)
+	UpgradeStatus(int64) nodelink.UpgradeStatus
+	RequestUpgrade(int64, ...func() error) error
+	RequestRestart(int64, ...func() error) error
+}
+
+type NodeOptions struct {
+	Manager        nodeManager
+	Version        string
+	RestartControl func()
+	StagedUpdate   func() (path, checksum string, err error)
+	ApplyUpdate    func(ctx context.Context, checksum string) error
+}
+
+func New(s *store.Store, publicURL string, providers []ExternalProvider, nodes ...NodeOptions) (http.Handler, error) {
 	origin, err := url.Parse(publicURL)
 	if err != nil || origin.Hostname() == "" {
 		return nil, errors.New("invalid control origin")
@@ -45,11 +64,12 @@ func New(s *store.Store, publicURL string, providers []ExternalProvider, nodeAct
 	}
 	c := console{
 		store: s, renderer: renderer, external: external, origin: publicURL,
-		domain: strings.ToLower(strings.TrimSuffix(origin.Hostname(), ".")),
+		domain:        strings.ToLower(strings.TrimSuffix(origin.Hostname(), ".")),
+		controlAction: new(atomic.Bool),
 	}
 	mux := http.NewServeMux()
-	if len(nodeActivity) > 0 {
-		c.nodeActivity = nodeActivity[0]
+	if len(nodes) > 0 {
+		c.nodes = nodes[0]
 	}
 	c.registerNodes(mux)
 	c.registerSystem(mux)

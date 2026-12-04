@@ -1,0 +1,48 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading"><h1>节点安装脚本</h1><a class="button" href="/nodes">返回节点管理</a></div>
+<form class="editor" method="post" action="/nodes/{{ node.ID }}/install">
+  {% include "/csrf.html" %}
+  <h2>{{ node.Name }}</h2>
+  <label>控制面地址<input value="{{ options.ControlURL }}" readonly></label>
+  <label>输出方式<select name="mode">
+    <option value="curl" {% if options.Mode == "curl" %}selected{% endif %}>curl | Bash</option>
+    <option value="heredoc" {% if options.Mode == "heredoc" %}selected{% endif %}>Bash heredoc</option>
+  </select></label>
+  <label>安装阶段<select name="action">
+    <option value="service" {% if options.Action == "service" %}selected{% endif %}>下载并安装服务</option>
+    <option value="download" {% if options.Action == "download" %}selected{% endif %}>仅下载</option>
+    <option value="run" {% if options.Action == "run" %}selected{% endif %}>下载并运行</option>
+    <option value="service-only" {% if options.Action == "service-only" %}selected{% endif %}>仅安装服务</option>
+  </select></label>
+  <label>服务管理<select name="init">
+    <option value="systemd" {% if options.Init == "systemd" %}selected{% endif %}>systemd</option>
+    <option value="openrc" {% if options.Init == "openrc" %}selected{% endif %}>OpenRC (init.d)</option>
+  </select><span class="help">安装服务时使用。</span></label>
+  <label>直接运行方式<select name="runner">
+    <option value="foreground" {% if options.Runner == "foreground" %}selected{% endif %}>前台 Bash</option>
+    <option value="tmux" {% if options.Runner == "tmux" %}selected{% endif %}>tmux</option>
+    <option value="screen" {% if options.Runner == "screen" %}selected{% endif %}>screen</option>
+  </select><span class="help">下载并运行时使用。</span></label>
+  <label>运行账号<select name="account">
+    <option value="homeguard" {% if account == "homeguard" %}selected{% endif %}>专用账号 homeguard</option>
+    <option value="root" {% if account == "root" %}selected{% endif %}>root</option>
+    <option value="custom" {% if account == "custom" %}selected{% endif %}>自定义系统账号</option>
+  </select></label>
+  <label>自定义用户名<input name="service_user" value="{{ custom_user }}" spellcheck="false" autocomplete="off"><span class="help">选择自定义系统账号时填写。</span></label>
+  <label>安装目录<input name="install_dir" value="{{ options.InstallDir }}" required spellcheck="false"></label>
+  <label>节点监听地址<input name="listen" value="{{ options.Listen }}" spellcheck="false"></label>
+  <label class="toggle"><input type="checkbox" name="sudo" {% if options.Sudo %}checked{% endif %}>通过 sudo 运行安装命令</label>
+  <label class="toggle"><input type="checkbox" name="allow_upgrade" {% if options.AllowUpgrade %}checked{% endif %}>允许控制面更新此节点</label>
+  <div class="actions"><button class="primary">生成安装命令</button><button class="button" name="output" value="download">下载脚本</button></div>
+</form>
+{% if script %}
+<section class="card mt-5 grid gap-3 p-5">
+  <h2>安装命令</h2>
+  <p class="help">在目标节点的 Bash 终端执行。包含节点 Token 的命令请妥善保管。</p>
+  <textarea id="node-install-command" aria-label="安装命令" class="font-mono text-sm" rows="10" spellcheck="false" readonly>{{ script }}</textarea>
+  <div class="actions"><span id="install-copy-control" hidden><button id="copy-install-command" type="button" class="button">复制命令</button></span><span id="install-copy-status" role="status"></span></div>
+</section>
+<script src="/assets/node-install.js" defer></script>
+{% endif %}
+{% endblock %}

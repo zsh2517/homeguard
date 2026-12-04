@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -36,13 +37,18 @@ type localState struct {
 }
 
 type Client struct {
-	conn    *grpc.ClientConn
-	token   string
-	mu      sync.RWMutex
-	state   *localState
-	until   time.Time
-	session string
-	changed chan struct{}
+	conn             *grpc.ClientConn
+	token            string
+	mu               sync.RWMutex
+	state            *localState
+	until            time.Time
+	session          string
+	changed          chan struct{}
+	build            Build
+	upgradeTransport bool
+	install          func(context.Context, Upgrade, io.Reader) error
+	restart          func()
+	upgradeMu        sync.Mutex
 }
 
 func NewClient(origin, token string, authority ...string) (*Client, error) {
@@ -52,6 +58,7 @@ func NewClient(origin, token string, authority ...string) (*Client, error) {
 		return nil, errors.New("node connection requires an HTTP(S) control origin and a token")
 	}
 	port := u.Port()
+	loopback := net.ParseIP(u.Hostname()).IsLoopback()
 	var creds credentials.TransportCredentials
 	if u.Scheme == "https" {
 		creds = credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12})
@@ -65,6 +72,9 @@ func NewClient(origin, token string, authority ...string) (*Client, error) {
 		}
 	}
 	options := []grpc.DialOption{grpc.WithTransportCredentials(creds), grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxMessage), grpc.MaxCallSendMsgSize(maxMessage))}
+	if loopback && u.Scheme == "http" {
+		options = append(options, grpc.WithNoProxy())
+	}
 	if len(authority) > 0 && authority[0] != "" {
 		options = append(options, grpc.WithAuthority(authority[0]))
 	}
@@ -72,7 +82,8 @@ func NewClient(origin, token string, authority ...string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{conn: conn, token: token, changed: make(chan struct{})}, nil
+	return &Client{conn: conn, token: token, changed: make(chan struct{}),
+		upgradeTransport: u.Scheme == "https" || loopback}, nil
 }
 
 func (c *Client) Valid() bool {
@@ -138,7 +149,7 @@ func (c *Client) Run(ctx context.Context) {
 func (c *Client) runStream(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+c.token))
 	defer cancel()
-	stream, err := c.conn.NewStream(ctx, &serviceDescription.Streams[0], ServicePrefix+"Connect")
+	stream, err := c.conn.NewStream(c.upgradeMetadata(ctx), &serviceDescription.Streams[0], ServicePrefix+"Connect")
 	if err != nil {
 		return err
 	}
@@ -146,6 +157,8 @@ func (c *Client) runStream(ctx context.Context) error {
 	// application request arrives to discover its expired lease.
 	timer := time.AfterFunc(lease, cancel)
 	defer timer.Stop()
+	var lastUpgrade string
+	var restartRequested bool
 	for seq := uint64(1); ; seq++ {
 		var wire wrapperspb.BytesValue
 		if err = stream.RecvMsg(&wire); err != nil {
@@ -200,6 +213,7 @@ func (c *Client) runStream(ctx context.Context) error {
 			c.session = frame.Session
 		}
 		c.until = until
+		proof := c.session
 		close(c.changed)
 		c.changed = make(chan struct{})
 		c.mu.Unlock()
@@ -207,6 +221,15 @@ func (c *Client) runStream(ctx context.Context) error {
 			return err
 		}
 		timer.Reset(time.Until(until))
+		if offer := frame.Upgrade; offer != nil && offer.ID != lastUpgrade && c.acceptUpgrade(*offer) {
+			lastUpgrade = offer.ID
+			go c.applyUpgrade(ctx, proof, *offer)
+		}
+		if frame.Restart != "" && !restartRequested && c.restart != nil {
+			restartRequested = true
+			log.Print("HomeGuard restart requested by the connected controller")
+			go c.restart()
+		}
 	}
 }
 

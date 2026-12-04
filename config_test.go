@@ -14,14 +14,17 @@ func TestIndependentControlAndGatewayConfig(t *testing.T) {
 	for _, tc := range []struct {
 		name, config              string
 		control, gateway, invalid bool
+		upgrades                  bool
 	}{
-		{"control only", control, true, false, false},
-		{"gateway only", gateway, false, true, false},
-		{"both", control + gateway, true, true, false},
-		{"neither", "", false, false, true},
-		{"incomplete gateway", control + "[gateway]\nlisten=':8080'\n", false, false, true},
-		{"missing token", "[gateway]\nlisten=':8080'\ncontrol_url='https://idp.example'\n", false, false, true},
-		{"old mode", control + "mode='server'\n", false, false, true},
+		{"control only", control, true, false, false, false},
+		{"gateway only", gateway, false, true, false, false},
+		{"both", control + gateway, true, true, false, false},
+		{"empty app table", "[app]\n" + gateway, false, true, false, false},
+		{"allow upgrade", "[app]\nallowUpgrade=true\n" + gateway, false, true, false, true},
+		{"neither", "", false, false, true, false},
+		{"incomplete gateway", control + "[gateway]\nlisten=':8080'\n", false, false, true, false},
+		{"missing token", "[gateway]\nlisten=':8080'\ncontrol_url='https://idp.example'\n", false, false, true, false},
+		{"old mode", control + "mode='server'\n", false, false, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "homeguard.toml")
@@ -38,6 +41,9 @@ func TestIndependentControlAndGatewayConfig(t *testing.T) {
 			}
 			if (cfg.Control != nil) != tc.control || (cfg.Gateway != nil) != tc.gateway {
 				t.Fatal("wrong active components")
+			}
+			if cfg.App.AllowUpgrade != tc.upgrades {
+				t.Fatal("unexpected app.allowUpgrade")
 			}
 			if cfg.Gateway != nil && (cfg.Gateway.ControlToken != "configured-value" || cfg.Gateway.ControlURL != "http://127.0.0.1:18447") {
 				t.Fatal("gateway token or listening address not resolved")

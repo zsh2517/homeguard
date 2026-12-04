@@ -1,3 +1,6 @@
+[app]
+allowUpgrade = false
+
 [control]
 listen = "127.0.0.1:18447"
 public_url = "http://localhost:18447"

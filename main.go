@@ -15,6 +15,11 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
+// The release pipeline confirms that this version matches the Git tag.
+var version = "0.2.0"
+
+var errRestart = errors.New("HomeGuard restart requested")
+
 func openDatabase(variable string) (*sql.DB, error) {
 	value := os.Getenv(variable)
 	if value == "" {
@@ -64,6 +69,10 @@ func checkSchema(ctx context.Context, db *sql.DB) error {
 }
 
 func run(args []string) error {
+	if len(args) == 1 && (args[0] == "version" || args[0] == "--version") {
+		fmt.Fprintln(os.Stdout, version)
+		return nil
+	}
 	if len(args) > 0 && args[0] == "migrate" {
 		return runMigration(args[1:])
 	}
@@ -84,7 +93,7 @@ func run(args []string) error {
 		return (&store.Store{DB: db}).BootstrapAdmin(ctx, args[1], os.Getenv("GATEWAY_BOOTSTRAP_PASSWORD"))
 	}
 	if len(args) > 1 || (len(args) == 1 && args[0] != "serve") {
-		return errors.New("usage: gateway serve | migrate [up|status|down N] | bootstrap-admin USERNAME")
+		return errors.New("usage: homeguard serve | version | migrate [up|status|down N] | bootstrap-admin USERNAME")
 	}
 	cfg, err := loadConfig()
 	if err != nil {
@@ -103,6 +112,11 @@ func run(args []string) error {
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
+		if errors.Is(err, errRestart) {
+			log.Print(err)
+			// Restart=on-failure also restarts existing installations.
+			os.Exit(75)
+		}
 		log.Fatal(err)
 	}
 }

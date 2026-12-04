@@ -34,6 +34,10 @@ type session struct {
 	proof   string
 	applied uint64
 	seen    time.Time
+	build   nodeBuild
+	revoked bool
+	upgrade *upgradeJob
+	restart *restartJob
 }
 
 type Server struct {
@@ -46,16 +50,28 @@ type Server struct {
 	last           map[int64]time.Time
 	generation     uint64
 	wake, progress chan struct{}
+	build          Build
+	upgradeSource  *upgradeSource
+	nodeBuilds     map[int64]nodeBuild
+	closeSource    func() error
+	closeOnce      sync.Once
 }
 
 func NewServer(nodes directory, authorization func(context.Context) (json.RawMessage, error), bridge func(context.Context, int64, []byte) ([]byte, error)) *Server {
-	s := &Server{nodes: nodes, authorization: authorization, bridge: bridge, active: map[int64]*session{}, last: map[int64]time.Time{}, wake: make(chan struct{}), progress: make(chan struct{}), rpc: grpc.NewServer(grpc.MaxRecvMsgSize(maxMessage), grpc.MaxSendMsgSize(maxMessage))}
+	s := &Server{nodes: nodes, authorization: authorization, bridge: bridge, active: map[int64]*session{}, last: map[int64]time.Time{}, wake: make(chan struct{}), progress: make(chan struct{}), rpc: grpc.NewServer(grpc.MaxRecvMsgSize(maxMessage), grpc.MaxSendMsgSize(maxMessage)), nodeBuilds: map[int64]nodeBuild{}}
 	s.rpc.RegisterService(&serviceDescription, s)
 	return s
 }
 
 func (s *Server) Handler() http.Handler { return s.rpc }
-func (s *Server) Stop()                 { s.rpc.Stop() }
+func (s *Server) Stop() {
+	s.rpc.Stop()
+	s.closeOnce.Do(func() {
+		if s.closeSource != nil {
+			_ = s.closeSource()
+		}
+	})
+}
 
 func (s *Server) LastSeen(id int64) (time.Time, bool) {
 	s.mu.Lock()
@@ -109,7 +125,10 @@ func (s *Server) NotifyAndWait(ctx context.Context) error {
 func (s *Server) signalProgress() { close(s.progress); s.progress = make(chan struct{}) }
 
 func (s *Server) identify(ctx context.Context) (int64, error) {
-	headers := metadata.ValueFromIncomingContext(ctx, "authorization")
+	return s.identifyNode(ctx, metadata.ValueFromIncomingContext(ctx, "authorization"))
+}
+
+func (s *Server) identifyNode(ctx context.Context, headers []string) (int64, error) {
 	if len(headers) != 1 || !strings.HasPrefix(headers[0], "Bearer ") {
 		return 0, status.Error(codes.Unauthenticated, "node token required")
 	}
@@ -155,7 +174,7 @@ func (s *Server) connect(stream grpc.ServerStream) error {
 	if err != nil {
 		return err
 	}
-	p := &session{proof: rand.Text()}
+	p := &session{proof: rand.Text(), build: connectedBuild(ctx)}
 	s.mu.Lock()
 	if s.active[id] != nil {
 		s.mu.Unlock()
@@ -193,6 +212,9 @@ func (s *Server) connect(stream grpc.ServerStream) error {
 			err = status.Error(codes.Unauthenticated, "node identity changed")
 		}
 		if status.Code(err) == codes.Unauthenticated {
+			s.mu.Lock()
+			p.revoked = true
+			s.mu.Unlock()
 			// A connected node clears its authority before acknowledging a
 			// revocation. NotifyAndWait cannot race a last cached admission.
 			if sendErr := sendUpdate(stream, update{Seq: seq, Revoked: true, Deadline: time.Now().Add(lease)}, acks, readErr); sendErr != nil {
@@ -209,6 +231,14 @@ func (s *Server) connect(stream grpc.ServerStream) error {
 		}
 		proxy := s.nodes.ProxySettings()
 		frame := update{Seq: seq, Deadline: time.Now().Add(lease)}
+		s.mu.Lock()
+		if job := p.upgrade; job != nil && job.state == "queued" && time.Now().Before(job.until) {
+			frame.Upgrade = &job.offer
+		}
+		if job := p.restart; job != nil && job.ready && !job.sent && time.Now().Before(job.until) {
+			frame.Restart = job.id
+		}
+		s.mu.Unlock()
 		if seq == 1 {
 			frame.Session = p.proof
 		}
@@ -231,9 +261,13 @@ func (s *Server) connect(stream grpc.ServerStream) error {
 			persisted = now
 		}
 		s.mu.Lock()
+		if job := p.restart; job != nil && job.id == frame.Restart {
+			job.sent = true
+		}
 		p.applied = gen
 		p.seen = now
 		s.last[id] = now
+		s.nodeBuilds[id] = p.build
 		s.signalProgress()
 		s.mu.Unlock()
 		applied = gen

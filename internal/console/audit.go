@@ -25,6 +25,10 @@ var auditMethods = []auditOption{{"account", "账户密码"}, {"passkey", "Passk
 var auditOperations = []auditOption{
 	{"node.create", "添加网关节点"}, {"node.rename", "更改网关节点名称"}, {"node.delete", "删除网关节点"},
 	{"node.rotate", "轮换网关节点 Token"}, {"node.reveal", "查看网关节点 Token"}, {"node.copy", "复制网关节点 Token"},
+	{"node.upgrade", "请求更新网关节点"},
+	{"node.restart", "请求重启网关节点"}, {"node.restart_control", "重启控制面"},
+	{"node.upgrade_control", "请求更新并重启控制面"},
+	{"node.install", "导出节点安装脚本"},
 	{"node.export_proxy", "导出前置网关配置"},
 	{"external_app.create", "创建外部应用"}, {"external_app.update", "修改外部应用或授权"}, {"external_app.rotate", "轮换外部应用密钥"}, {"external_app.delete", "删除外部应用"},
 	{"system.registration", "修改注册策略"}, {"invitation.create", "创建邀请码"}, {"invitation.expiry", "修改邀请到期时间"}, {"invitation.disable", "停用邀请码"},
