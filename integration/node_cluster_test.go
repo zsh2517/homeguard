@@ -19,10 +19,13 @@ import (
 	"time"
 )
 
-// Role-specific processes use the same binary as a real installation. In
-// particular the gateway process has no database credentials of either kind.
+// Use the previous release for the gateway when exercising a rolling upgrade.
+// Only the control plane gets database credentials.
 func runNodeTestProcess(t *testing.T, exe, config string, gatewayOnly bool) func() {
 	t.Helper()
+	if previous := os.Getenv("GATEWAY_TEST_LEGACY_GATEWAY"); gatewayOnly && previous != "" {
+		exe = previous
+	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "homeguard.toml")
 	if err := os.WriteFile(path, []byte(config), 0600); err != nil {

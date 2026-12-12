@@ -8,6 +8,14 @@ workflow:
 
 stages: [verify, integration, package, release]
 
+console-assets:
+  stage: verify
+  image: mirror.gcr.io/library/node:22-alpine
+  script:
+    - for script in internal/console/static/*.js; do node --check "$script" || exit 1; done
+    - npx --yes tailwindcss@3.4.17 -i internal/console/styles.css -o /tmp/console.css --content "./internal/console/templates/*.html,./internal/console/static/*.js" --minify
+    - cmp /tmp/console.css internal/console/static/console.css
+
 go:
   stage: verify
   image: mirror.gcr.io/library/golang:1.27.4-bookworm
@@ -28,8 +36,9 @@ go:
       go build -trimpath -ldflags '-X main.version=0.1.99' -o gateway-upgrade-fixture .
     - go test -c -o gateway-integration ./integration
     - go test -c -o gateway-store-tests ./internal/store
+    - go test -c -o gateway-migration-tests .
   artifacts:
-    paths: [gateway, gateway-upgrade-fixture, gateway-integration, gateway-store-tests]
+    paths: [gateway, gateway-upgrade-fixture, gateway-integration, gateway-store-tests, gateway-migration-tests]
     expire_in: 1 day
 
 postgres:
@@ -72,6 +81,7 @@ postgres:
       CREATE SCHEMA AUTHORIZATION :"runtime_role";
       SQL
     - ./gateway migrate status
+    - GATEWAY_MIGRATION_TEST_DATABASE_URL="$MIGRATION_DATABASE_URL" ./gateway-migration-tests -test.run '^TestPrivateAccessMigration$' -test.v
     - test "$(psql -XAtqc "SELECT to_regclass('public.schema_migrations') IS NULL")" = t
     - env -u MIGRATION_RUNTIME_ROLE ./gateway migrate up
     - env -u DATABASE_URL ./gateway migrate up
@@ -109,6 +119,8 @@ package-linux-amd64:
   stage: package
   image: mirror.gcr.io/library/postgres:18.7-alpine
   needs:
+    - job: console-assets
+      artifacts: false
     - job: go
       artifacts: true
     - job: postgres
