@@ -38,6 +38,26 @@ type Site struct {
 	ClearIdentityHeaderKey bool             `json:"-"`
 	ShowSiteNameOnError    bool             `json:"-"`
 	identityKeyCipher      []byte
+	private                privateAccess
+}
+
+// Inactive login preferences are only loaded for administration, never for
+// routing or node snapshots. The effective flags stay on Site itself.
+type privateAccess struct {
+	policy         string
+	user, password bool
+}
+
+// PrivateAccess supplies the editor's private controls even for a public site.
+// Old public rows with no login preferences start with a restricted allowlist.
+func (v Site) PrivateAccess() (policy string, user, password bool) {
+	if v.Policy != "public" {
+		return v.Policy, v.UserAuth, v.PasswordAuth
+	}
+	if !v.private.user && !v.private.password {
+		return "allowlist", true, false
+	}
+	return v.private.policy, v.private.user, v.private.password
 }
 
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -106,6 +126,15 @@ func normalizeOrigin(raw, controlDomain string) (domain, origin string, err erro
 	return h, u.String(), nil
 }
 
+// AliasError identifies an invalid additional origin without changing API text.
+type AliasError struct {
+	Position int
+	Err      error
+}
+
+func (e *AliasError) Error() string { return e.Err.Error() }
+func (e *AliasError) Unwrap() error { return e.Err }
+
 func (v *Site) Normalize(controlDomain string) error {
 	v.Name = strings.TrimSpace(v.Name)
 	if v.Name == "" || len(v.Name) > 160 {
@@ -119,13 +148,13 @@ func (v *Site) Normalize(controlDomain string) error {
 	if v.Aliases != nil {
 		seenDomains := map[string]bool{v.Domain: true}
 		aliases := make([]string, 0, len(v.Aliases))
-		for _, raw := range v.Aliases {
+		for i, raw := range v.Aliases {
 			domain, origin, err := normalizeOrigin(raw, controlDomain)
 			if err != nil {
-				return err
+				return &AliasError{i + 1, err}
 			}
 			if seenDomains[domain] {
-				return fmt.Errorf("duplicate site hostname %q", domain)
+				return &AliasError{i + 1, fmt.Errorf("duplicate site hostname %q", domain)}
 			}
 			seenDomains[domain] = true
 			aliases = append(aliases, origin)
@@ -168,9 +197,6 @@ func (v *Site) Normalize(controlDomain string) error {
 		}
 		seen[id] = true
 	}
-	if v.AllowedUserIDs == nil {
-		v.AllowedUserIDs = []int64{}
-	}
 	return nil
 }
 
@@ -200,6 +226,11 @@ const siteSettings = `s.upstream_url,s.policy,s.enabled,s.insecure_skip_verify,s
 	COALESCE((SELECT show_site_name_on_error FROM system_misc WHERE singleton),false)`
 const siteColumns = "s.id,s.name,s.domain,s.public_url," + siteSettings
 
+// Version 25 may have public sites created via the API with either login
+// flag set. Preserve those choices without inferring any archived grants.
+const privateColumns = `COALESCE(s.private_policy, 'allowlist'),
+	COALESCE(s.private_user_auth, s.user_auth), COALESCE(s.private_password_auth, s.password_auth)`
+
 func scanSite(row interface{ Scan(...any) error }, withAliases, withSummary bool) (Site, error) {
 	var v Site
 	var aliases, ids, usernames, identityHeaders, nodeIDs []byte
@@ -208,7 +239,8 @@ func scanSite(row interface{ Scan(...any) error }, withAliases, withSummary bool
 		dest = append(dest, &aliases)
 	}
 	if withSummary {
-		dest = append(dest, &ids, &usernames, &v.ActivePasswordCount, &nodeIDs)
+		dest = append(dest, &ids, &usernames, &v.ActivePasswordCount, &nodeIDs,
+			&v.private.policy, &v.private.user, &v.private.password)
 	}
 	if err := row.Scan(dest...); err != nil {
 		return Site{}, err
@@ -236,9 +268,8 @@ func scanSite(row interface{ Scan(...any) error }, withAliases, withSummary bool
 	return v, nil
 }
 
-func (s *Store) Sites(ctx context.Context) ([]Site, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+siteColumns+`,
-		COALESCE(o.aliases,'[]'::json), COALESCE(g.ids,'[]'::json), COALESCE(g.names,'[]'::json), COALESCE(p.active,0), `+siteNodeIDs+`
+const managedSites = `SELECT ` + siteColumns + `,
+		COALESCE(o.aliases,'[]'::json), COALESCE(g.ids,'[]'::json), COALESCE(g.names,'[]'::json), COALESCE(p.active,0), ` + siteNodeIDs + `, ` + privateColumns + `
 		FROM sites s
 		LEFT JOIN (SELECT site_id,json_agg(origin ORDER BY position) AS aliases
 			FROM site_origins WHERE deleted_at IS NULL AND position>0 GROUP BY site_id) o ON o.site_id=s.id
@@ -246,7 +277,16 @@ func (s *Store) Sites(ctx context.Context) ([]Site, error) {
 			FROM site_grants a JOIN users u ON u.id=a.user_id WHERE a.deleted_at IS NULL AND u.deleted_at IS NULL GROUP BY a.site_id) g ON g.site_id=s.id
 		LEFT JOIN (SELECT site_id,count(*) AS active FROM site_passwords
 			WHERE deleted_at IS NULL AND enabled AND (expires_at IS NULL OR expires_at>now()) GROUP BY site_id) p ON p.site_id=s.id
-		WHERE s.deleted_at IS NULL ORDER BY s.id`)
+		WHERE s.deleted_at IS NULL`
+
+// SiteForEdit includes disabled sites, inactive access choices and the full
+// grant list. Keep SiteByID restricted to enabled sites for authentication.
+func (s *Store) SiteForEdit(ctx context.Context, id int64) (Site, error) {
+	return scanSite(s.DB.QueryRowContext(ctx, managedSites+" AND s.id=$1", id), true, true)
+}
+
+func (s *Store) Sites(ctx context.Context) ([]Site, error) {
+	rows, err := s.DB.QueryContext(ctx, managedSites+" ORDER BY s.id")
 	if err != nil {
 		return nil, err
 	}
@@ -280,6 +320,30 @@ func (s *Store) SaveSite(ctx context.Context, v Site) (Site, error) {
 	return s.SaveSiteAPI(ctx, v, &v.UserAuth, &v.PasswordAuth)
 }
 
+// The locked row, not stale hidden controls, owns inactive preferences.
+// Switching back to private restores omitted flags for legacy API callers.
+func (v *Site) resolveAccess(old Site, userAuth, passwordAuth *bool) {
+	policy, user, password := old.PrivateAccess()
+	v.UserAuth, v.PasswordAuth = user, password
+	if userAuth != nil {
+		v.UserAuth = *userAuth
+	}
+	if passwordAuth != nil {
+		v.PasswordAuth = *passwordAuth
+	}
+	v.private = privateAccess{}
+	if v.Policy == "public" {
+		if v.ID == 0 && (v.UserAuth || v.PasswordAuth) {
+			user, password = v.UserAuth, v.PasswordAuth
+		}
+		v.private = privateAccess{policy, user, password}
+		v.UserAuth, v.PasswordAuth = false, false
+	} else if v.ID != 0 && !v.UserAuth {
+		// Password-only mode has no active account scope.
+		v.Policy = policy
+	}
+}
+
 // Older API clients omit these flags. Preserve stored settings on edit
 // and use the original account-based authentication when creating a site.
 func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth *bool) (Site, error) {
@@ -288,10 +352,11 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 		return Site{}, err
 	}
 	defer tx.Rollback()
-	oldUser, oldPassword := true, false
-	oldAccessLogMode := "off"
+	old := Site{Policy: "allowlist", UserAuth: true, AccessLogMode: "off"}
 	if v.ID != 0 {
-		err = tx.QueryRowContext(ctx, "SELECT user_auth, password_auth, access_log_mode FROM sites WHERE id=$1 AND deleted_at IS NULL FOR UPDATE", v.ID).Scan(&oldUser, &oldPassword, &oldAccessLogMode)
+		err = tx.QueryRowContext(ctx, `SELECT s.policy,s.user_auth,s.password_auth,s.access_log_mode,`+privateColumns+`
+			FROM sites s WHERE s.id=$1 AND s.deleted_at IS NULL FOR UPDATE`, v.ID).Scan(
+			&old.Policy, &old.UserAuth, &old.PasswordAuth, &old.AccessLogMode, &old.private.policy, &old.private.user, &old.private.password)
 		if err != nil {
 			return Site{}, err
 		}
@@ -307,22 +372,33 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 			}
 		}
 	}
-	v.UserAuth, v.PasswordAuth = oldUser, oldPassword
-	if userAuth != nil {
-		v.UserAuth = *userAuth
-	}
-	if passwordAuth != nil {
-		v.PasswordAuth = *passwordAuth
-	}
+	v.resolveAccess(old, userAuth, passwordAuth)
 	if err := v.ValidateAuth(); err != nil {
 		return Site{}, err
 	}
-	v.AccessLogMode, err = resolveAccessLogMode(v.AccessLogMode, oldAccessLogMode)
+	v.AccessLogMode, err = resolveAccessLogMode(v.AccessLogMode, old.AccessLogMode)
 	if err != nil {
 		return Site{}, err
 	}
+	// On update only an explicit list in active allowlist mode can replace
+	// grants. New API sites can also seed a list before enabling it.
+	replaceGrants := v.AllowedUserIDs != nil && (v.ID == 0 || (v.Policy == "allowlist" && v.UserAuth))
+	if !replaceGrants && v.ID == 0 {
+		v.AllowedUserIDs = []int64{}
+	} else if !replaceGrants {
+		var ids []byte
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(json_agg(g.user_id ORDER BY g.user_id),'[]'::json)
+			FROM site_grants g JOIN users u ON g.user_id=u.id
+			WHERE g.site_id=$1 AND g.deleted_at IS NULL AND u.deleted_at IS NULL`, v.ID).Scan(&ids)
+		if err != nil {
+			return Site{}, err
+		}
+		if err = json.Unmarshal(ids, &v.AllowedUserIDs); err != nil {
+			return Site{}, err
+		}
+	}
 	// Lock active accounts before grant or session changes so deletion cannot race a new binding.
-	if len(v.AllowedUserIDs) > 0 {
+	if replaceGrants && len(v.AllowedUserIDs) > 0 {
 		var liveCount int
 		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT id FROM users
 			WHERE id=ANY($1::bigint[]) AND deleted_at IS NULL ORDER BY id FOR SHARE) AS live`, v.AllowedUserIDs).Scan(&liveCount)
@@ -334,11 +410,18 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 		}
 	}
 	args := []any{v.Name, v.Domain, v.PublicURL, v.UpstreamURL, v.Policy, v.Enabled, v.InsecureSkipVerify, v.UpstreamHostMode, v.UpstreamHost, v.UserAuth, v.PasswordAuth, v.AccessLogMode}
-	query := "INSERT INTO sites(name,domain,public_url,upstream_url,policy,enabled,insecure_skip_verify,upstream_host_mode,upstream_host,user_auth,password_auth,access_log_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)"
+	if v.Policy == "public" {
+		args = append(args, v.private.policy, v.private.user, v.private.password)
+	} else {
+		args = append(args, nil, nil, nil)
+	}
+	query := `INSERT INTO sites(name,domain,public_url,upstream_url,policy,enabled,insecure_skip_verify,upstream_host_mode,upstream_host,user_auth,password_auth,access_log_mode,
+		private_policy,private_user_auth,private_password_auth) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`
 	if v.ID != 0 {
-		query = "UPDATE sites SET name=$1,domain=$2,public_url=$3,upstream_url=$4,policy=$5,enabled=$6,insecure_skip_verify=$7,upstream_host_mode=$8,upstream_host=$9,user_auth=$10,password_auth=$11,access_log_mode=$12 WHERE id=$13"
+		query = `UPDATE sites SET name=$1,domain=$2,public_url=$3,upstream_url=$4,policy=$5,enabled=$6,insecure_skip_verify=$7,upstream_host_mode=$8,upstream_host=$9,
+			user_auth=$10,password_auth=$11,access_log_mode=$12,private_policy=$13,private_user_auth=$14,private_password_auth=$15 WHERE id=$16`
 		args = append(args, v.ID)
-		if !v.Enabled || (oldUser && !v.UserAuth) || (oldPassword && !v.PasswordAuth) {
+		if !v.Enabled || (old.UserAuth && !v.UserAuth) || (old.PasswordAuth && !v.PasswordAuth) {
 			_, err = tx.ExecContext(ctx, `DELETE FROM site_sessions WHERE site_id=$1 AND
 				(NOT $2::boolean OR (control_id IS NOT NULL AND NOT $3::boolean) OR
 				(site_password_id IS NOT NULL AND NOT $4::boolean))`, v.ID, v.Enabled, v.UserAuth, v.PasswordAuth)
@@ -395,14 +478,16 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 		v.ID, domains, origins); err != nil {
 		return Site{}, err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE site_grants g SET deleted_at=now() WHERE g.site_id=$1 AND g.deleted_at IS NULL
-		AND NOT EXISTS (SELECT FROM unnest($2::bigint[]) wanted(id) WHERE wanted.id=g.user_id)`, v.ID, v.AllowedUserIDs); err != nil {
-		return Site{}, err
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO site_grants(site_id,user_id)
-		SELECT $1, wanted.id FROM unnest($2::bigint[]) wanted(id)
-		ON CONFLICT (site_id,user_id) WHERE deleted_at IS NULL DO NOTHING`, v.ID, v.AllowedUserIDs); err != nil {
-		return Site{}, err
+	if replaceGrants {
+		if _, err = tx.ExecContext(ctx, `UPDATE site_grants g SET deleted_at=now() WHERE g.site_id=$1 AND g.deleted_at IS NULL
+			AND NOT EXISTS (SELECT FROM unnest($2::bigint[]) wanted(id) WHERE wanted.id=g.user_id)`, v.ID, v.AllowedUserIDs); err != nil {
+			return Site{}, err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO site_grants(site_id,user_id)
+			SELECT $1, wanted.id FROM unnest($2::bigint[]) wanted(id)
+			ON CONFLICT (site_id,user_id) WHERE deleted_at IS NULL DO NOTHING`, v.ID, v.AllowedUserIDs); err != nil {
+			return Site{}, err
+		}
 	}
 	summary := fmt.Sprintf("enabled=%t policy=%s user_auth=%t password_auth=%t allowed_user_ids=%v upstream_host_mode=%s access_log_mode=%s",
 		v.Enabled, v.Policy, v.UserAuth, v.PasswordAuth, v.AllowedUserIDs, v.UpstreamHostMode, v.AccessLogMode)

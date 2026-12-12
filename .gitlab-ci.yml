@@ -76,6 +76,8 @@ postgres:
     - env -u MIGRATION_RUNTIME_ROLE ./gateway migrate up
     - env -u DATABASE_URL ./gateway migrate up
     - test "$(psql -XAtqc "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname = 'ci-owner'")" = 0
+    - test "$(./gateway migrate status)" = 'version=26 dirty=false'
+    - ./gateway migrate down 1
     - test "$(./gateway migrate status)" = 'version=25 dirty=false'
     - |
       psql "$MIGRATION_DATABASE_URL" -Xv ON_ERROR_STOP=1 <<'SQL'
@@ -83,7 +85,10 @@ postgres:
         ('rollback-upstream','rollback-upstream.test','http://rollback-upstream.test','http://localhost:8000','public',false,'upstream_no_port'),
         ('rollback-request','rollback-request.test','http://rollback-request.test','http://localhost:8000','public',false,'request_no_port');
       SQL
-    - ./gateway migrate down 21
+    - ./gateway migrate up
+    - test "$(./gateway migrate status)" = 'version=26 dirty=false'
+    - test "$(psql -XAtqc "SELECT count(*) FROM sites WHERE domain IN ('rollback-request.test','rollback-upstream.test') AND policy='public' AND NOT enabled AND user_auth AND NOT password_auth AND private_policy IS NULL AND private_user_auth IS NULL AND private_password_auth IS NULL")" = 2
+    - ./gateway migrate down 22
     - test "$(./gateway migrate status)" = 'version=4 dirty=false'
     - test "$(psql -XAtqc "SELECT string_agg(upstream_host_mode, ',' ORDER BY domain) FROM sites WHERE domain IN ('rollback-request.test','rollback-upstream.test')")" = 'request,upstream'
     - ./gateway migrate up

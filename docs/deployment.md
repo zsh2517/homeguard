@@ -135,7 +135,7 @@ MIGRATION_RUNTIME_ROLE='hg_service'
 
 已有安装如果只配置了迁移连接串，迁移器可以沿用 `public.users` 上唯一直接持有 SELECT、INSERT 和 UPDATE 权限的非所有者角色。初次安装或有多个候选角色时，须通过上述任一方式指定。若服务登录账号通过成员关系继承已有业务权限，`MIGRATION_RUNTIME_ROLE` 应填写直接持有授权的角色，`DATABASE_URL` 填实际登录账号。
 
-**全新安装**使用二进制内嵌的 SQL 迁移导入表结构。在管理机执行，确认三条命令均成功。空库首次查询显示 `version=none dirty=false`。本版本导入后应显示 `version=25 dirty=false`。已有 HomeGuard 备份时，先按文末的恢复步骤导入备份。
+**全新安装**使用二进制内嵌的 SQL 迁移导入表结构。在管理机执行，确认三条命令均成功。空库首次查询显示 `version=none dirty=false`。本版本导入后应显示 `version=26 dirty=false`。已有 HomeGuard 备份时，先按文末的恢复步骤导入备份。由版本 25 升级前请阅读[权限配置保留与回滚说明](access-settings.md)。
 
 ```bash
 (

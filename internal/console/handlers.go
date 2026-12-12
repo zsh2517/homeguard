@@ -550,6 +550,8 @@ func submittedSite(form url.Values, id int64) (store.Site, error) {
 	if !v.UserAuth || v.Policy == "authenticated" {
 		return v, nil
 	}
+	// An editable list with no checked users is an explicit revocation.
+	v.AllowedUserIDs = []int64{}
 	for _, raw := range form["allowed_user_ids"] {
 		n, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || n <= 0 {
@@ -573,7 +575,7 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 	}
 	v := store.Site{ID: id, Enabled: true, UserAuth: true, Policy: "allowlist", UpstreamHostMode: "upstream", AccessLogMode: "off", NodeIDs: []int64{store.SelfNodeID}}
 	status := 200
-	msg := ""
+	msg, field := "", ""
 	if r.Method == http.MethodPost {
 		var err error
 		v, err = submittedSite(r.PostForm, id)
@@ -582,12 +584,13 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 			err = normalized.Normalize(c.domain)
 		}
 		if err != nil {
-			status, msg = 400, err.Error()
+			status = http.StatusBadRequest
+			msg, field = siteValidationError(err)
 		} else {
 			var saved store.Site
 			saved, err = c.store.SaveSite(r.Context(), normalized)
 			if err == nil {
-				if id == 0 && normalized.PasswordAuth {
+				if (id == 0 || r.PostForm.Get("after_save") == "passwords") && normalized.PasswordAuth && normalized.Policy != "public" {
 					http.Redirect(w, r, passwordAnchor(saved.ID), http.StatusSeeOther)
 					return
 				}
@@ -601,31 +604,38 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 			v.IdentityHeaderKey = ""
 		}
 	}
+	privatePolicy := v.Policy
 	if id > 0 {
 		// The administrator can edit disabled sites and their current grants.
-		all, err := c.store.Sites(r.Context())
+		stored, err := c.store.SiteForEdit(r.Context(), id)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.NotFound(w, r)
+			return
+		}
 		if err != nil {
 			dbFailure(w, err)
 			return
 		}
-		var found bool
-		for _, candidate := range all {
-			if candidate.ID == id {
-				if r.Method != http.MethodPost {
-					v = candidate
-				} else if v.IdentityHeaders == nil {
-					v.IdentityHeaders = candidate.IdentityHeaders
-				} else if candidate.IdentityHeaders != nil {
-					v.IdentityHeaders.HasKey = candidate.IdentityHeaders.HasKey
-				}
-				found = true
-				break
-			}
+		if r.Method != http.MethodPost {
+			v = stored
+		} else if v.IdentityHeaders == nil {
+			v.IdentityHeaders = stored.IdentityHeaders
+		} else if stored.IdentityHeaders != nil {
+			v.IdentityHeaders.HasKey = stored.IdentityHeaders.HasKey
 		}
-		if !found {
-			http.NotFound(w, r)
-			return
+		// Only populate inactive controls on the editor copy. Validation errors
+		// must preserve explicit changes (including an empty active list).
+		privatePolicy = v.Policy
+		if v.Policy == "public" {
+			privatePolicy, v.UserAuth, v.PasswordAuth = stored.PrivateAccess()
+		} else if !v.UserAuth {
+			privatePolicy, _, _ = stored.PrivateAccess()
 		}
+		if v.AllowedUserIDs == nil {
+			v.AllowedUserIDs = stored.AllowedUserIDs
+		}
+	} else if v.Policy == "public" {
+		privatePolicy, v.UserAuth = "allowlist", true
 	}
 	if v.IdentityHeaders == nil {
 		defaults := store.DefaultIdentityHeaders()
@@ -650,7 +660,7 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 		}
 		passwords = passwordRows(items)
 	}
-	c.render(w, r, status, "site.html", map[string]any{"title": title, "user": current, "site": v, "nodes": nodes, "aliases": strings.Join(v.Aliases, "\n"), "users": users, "passwords": passwords, "action": action, "error": msg, "identity_fields": identityHeaderFields(v.IdentityHeaders)})
+	c.render(w, r, status, "site.html", map[string]any{"title": title, "user": current, "site": v, "nodes": nodes, "aliases": strings.Join(v.Aliases, "\n"), "users": users, "passwords": passwords, "action": action, "error": msg, "error_field": field, "private_policy": privatePolicy, "identity_fields": identityHeaderFields(v.IdentityHeaders)})
 }
 
 func (c console) deleteSite(w http.ResponseWriter, r *http.Request, _ store.User) {

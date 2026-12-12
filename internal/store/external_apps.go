@@ -165,6 +165,11 @@ func (s *Store) CreateExternalApp(ctx context.Context, a ExternalApp) (ExternalA
 
 func setExternalUsers(ctx context.Context, tx *sql.Tx, a ExternalApp) error {
 	audit.ManagementSettings(ctx, fmt.Sprintf("client_type=%s subject_source=%s consent_policy=%s enabled=%t all_users=%t selected_users=%d", a.ClientType, a.SubjectSource, a.ConsentPolicy, a.Enabled, a.AllUsers, len(a.AllowedUserIDs)))
+	if a.AllUsers {
+		// Access is determined by all_users. Keep the previous selection for
+		// the editor without applying changes from hidden fields.
+		return nil
+	}
 	ids := a.AllowedUserIDs
 	if ids == nil {
 		ids = []int64{}

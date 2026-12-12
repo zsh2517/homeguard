@@ -123,6 +123,21 @@ func TestExternalAppIdentityAndRevocation(t *testing.T) {
 	if sub(a) != pairwise {
 		t.Fatal("re-allowing the user changed their pairwise subject")
 	}
+	a.AllUsers, a.AllowedUserIDs = true, nil
+	if err := s.UpdateExternalApp(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	a, err = s.ExternalApp(ctx, a.ClientID)
+	if err != nil || !a.AllUsers || len(a.AllowedUserIDs) != 1 || a.AllowedUserIDs[0] != first.ID {
+		t.Fatalf("all-users mode lost the saved selection: %v", err)
+	}
+	a.AllUsers = false
+	if err := s.UpdateExternalApp(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := s.ExternalAppAllowed(ctx, a.ClientID, first.ID); err != nil || !allowed {
+		t.Fatalf("previously selected user lost access: %v", err)
+	}
 	a.SubjectSource = "id"
 	if err := s.UpdateExternalApp(ctx, a); err == nil {
 		t.Fatal("changed immutable subject type")

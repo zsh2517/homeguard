@@ -96,9 +96,10 @@
       <p class="mode-off">在<a class="underline" href="#basic">基础信息</a>中选择非公开并启用账户登录，即可配置用户授权。</p>
       <div class="mode-settings grid gap-4">
         <label>允许的用户<select form="site-settings" name="policy">
-          <option value="allowlist" {% if site.Policy != "authenticated" %}selected{% endif %}>指定用户</option>
-          <option value="authenticated" {% if site.Policy == "authenticated" %}selected{% endif %}>所有已登录用户</option>
+          <option value="allowlist" {% if private_policy != "authenticated" and site.Policy != "authenticated" %}selected{% endif %}>指定用户</option>
+          <option value="authenticated" {% if private_policy == "authenticated" or site.Policy == "authenticated" %}selected{% endif %}>所有已登录用户</option>
         </select></label>
+        <p class="help">切换为所有已登录用户后，指定名单会保留，切回指定用户时重新生效。</p>
         <fieldset class="user-list"><legend>授权名单</legend>
           {% for member in users %}<label class="toggle"><input type="checkbox" form="site-settings" name="allowed_user_ids" value="{{ member.ID }}" {% if member.ID in site.AllowedUserIDs %}checked{% endif %}>
             {{ member.Username }}{% if not member.Enabled %}（已停用）{% endif %}</label>
