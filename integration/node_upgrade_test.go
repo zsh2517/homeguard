@@ -167,7 +167,10 @@ func TestNodeUpgradeAndManagedRestart(t *testing.T) {
 		workerExit := startManagedTestProcess(t, workerBin, workerCfg)
 		waitNodeStatus(t, admin, workerURL, 404)
 		if allow {
-			trigger(node+"/upgrade", 303)
+			form := url.Values{"csrf_token": {csrf}, "target_version": {"0.0.1"}}
+			request(t, &commands, "POST", controlURL+node+"/upgrade", form, http.StatusConflict)
+			form.Set("target_version", strings.TrimSpace(string(version)))
+			request(t, &commands, "POST", controlURL+node+"/upgrade", form, http.StatusSeeOther)
 		} else {
 			trigger(node+"/upgrade", 409)
 			trigger(node+"/restart", 303)

@@ -156,7 +156,15 @@ func TestControlPasskeys(t *testing.T) {
 			key := testPasskey{key: private, id: make([]byte, 32), handle: options.Options.PublicKey.User.ID}
 			rand.Read(key.id)
 			finish := url.Values{"csrf_token": {csrf}, "ceremony": {options.Ceremony}, "credential": {key.response(t, options, control, true)}}
-			request(t, owner, "POST", control+"/profile/passkeys/finish", finish, 200)
+			created := request(t, owner, "POST", control+"/profile/passkeys/finish", finish, 200)
+			var result struct{ Redirect string }
+			if json.Unmarshal(created.body, &result) != nil || result.Redirect != "/profile?added=1#passkeys" {
+				t.Fatal("successful registration must refresh the saved passkey list")
+			}
+			profile := request(t, owner, "GET", control+result.Redirect, nil, 200)
+			if !strings.Contains(string(profile.body), mode+"-device") || !strings.Contains(string(profile.body), "通行密钥已添加") {
+				t.Fatal("profile missing registered passkey or confirmation")
+			}
 			request(t, owner, "POST", control+"/profile/passkeys/finish", finish, 400)
 			var id int64
 			if err := db.QueryRow("SELECT id FROM passkeys WHERE user_id=$1 AND label=$2 AND deleted_at IS NULL", u.ID, mode+"-device").Scan(&id); err != nil {

@@ -314,9 +314,6 @@ func (s *Store) SiteByID(ctx context.Context, id int64) (Site, error) {
 }
 
 func (s *Store) SaveSite(ctx context.Context, v Site) (Site, error) {
-	if v.Aliases == nil {
-		v.Aliases = []string{}
-	}
 	return s.SaveSiteAPI(ctx, v, &v.UserAuth, &v.PasswordAuth)
 }
 

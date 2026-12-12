@@ -82,6 +82,17 @@
         const result = await post(beginURL.replace(/\/begin$/, "/finish"), new URLSearchParams({
           csrf_token: body.get("csrf_token"), ceremony: begin.ceremony, credential: JSON.stringify(credentialJSON(credential))
         }));
+        if (register) {
+          status.textContent = "已添加通行密钥。";
+          form.reset();
+          // A second registration can target the same URL, in which case
+          // navigating to the fragment alone leaves the old list in place.
+          const target = new URL(result.redirect, location.href);
+          if (location.pathname === target.pathname && location.search === target.search) {
+            location.reload();
+            return;
+          }
+        }
         location.assign(result.redirect);
       } catch (error) {
         status.textContent = error.name === "NotAllowedError" ? "已取消或等待超时，您可以重试。" : error.message;

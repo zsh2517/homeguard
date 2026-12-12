@@ -4,11 +4,22 @@
 {% if user.Role == "admin" %}
 <p class="help mb-5">通过 OpenID Connect 使用网关账户登录外部应用。<a class="underline" href="{{ discovery }}">查看服务发现文档</a></p>
 {% endif %}
-<div class="sheet"><table class="w-full text-left text-sm"><thead><tr><th>应用名称</th>{% if user.Role == "admin" %}<th>客户端类型</th><th>允许的用户</th><th>状态</th>{% endif %}<th>登录</th>{% if user.Role == "admin" %}<th>管理</th>{% endif %}</tr></thead>
-<tbody>{% for app in apps %}<tr><td>{{ app.Name }}</td>
-  {% if user.Role == "admin" %}<td>{% if app.ClientType == "public" %}公共客户端{% else %}机密客户端{% endif %}</td><td>{% if app.AllUsers %}所有用户{% else %}指定用户（{{ app.AllowedUserIDs|length }}）{% endif %}</td><td>{% if app.Enabled %}已启用{% else %}已停用{% endif %}</td>{% endif %}
-  <td>{% if app.ClientID in eligible %}{% if app.InitiateLoginURI %}<a class="button" href="/apps/{{ app.ClientID }}/launch">登录应用</a>{% else %}请从应用发起登录{% endif %}{% else %}当前账户不可用{% endif %}</td>
-  {% if user.Role == "admin" %}<td><div class="flex gap-2"><a class="button" href="/apps/{{ app.ClientID }}">编辑</a><a class="button text-red-800" href="/apps/{{ app.ClientID }}/delete">删除</a></div></td>{% endif %}
+{% if user.Role != "admin" %}
+<div class="portal">
+  {% for app in apps %}<article class="card">
+    <h2>{{ app.Name }}</h2>
+    {% if app.ClientID in eligible and app.InitiateLoginURI %}<a class="primary" href="/apps/{{ app.ClientID }}/launch">登录应用</a>
+    {% else %}<p class="help">请从应用发起登录</p>{% endif %}
+  </article>
+  {% else %}<p class="card empty-state">暂无可用的外部应用。</p>{% endfor %}
+</div>
+{% else %}
+<div class="sheet responsive-table"><table class="w-full text-left text-sm"><thead><tr><th>应用名称</th>{% if user.Role == "admin" %}<th>客户端类型</th><th>允许的用户</th><th>状态</th>{% endif %}<th>登录</th>{% if user.Role == "admin" %}<th>管理</th>{% endif %}</tr></thead>
+<tbody>{% for app in apps %}<tr><td><a class="row-link" href="/apps/{{ app.ClientID }}">{{ app.Name }}</a></td>
+  {% if user.Role == "admin" %}<td data-label="客户端">{% if app.ClientType == "public" %}公共客户端{% else %}机密客户端{% endif %}</td><td data-label="允许用户">{% if app.AllUsers %}所有用户{% else %}指定用户（{{ app.AllowedUserIDs|length }}）{% endif %}</td><td data-label="状态"><div>{% if app.Enabled %}<span class="badge badge-ok">已启用</span>{% else %}<span class="badge">已停用</span>{% endif %}</div></td>{% endif %}
+  <td data-label="登录">{% if app.ClientID in eligible %}{% if app.InitiateLoginURI %}<a class="button" href="/apps/{{ app.ClientID }}/launch">登录应用</a>{% else %}请从应用发起登录{% endif %}{% else %}当前账户不可用{% endif %}</td>
+  {% if user.Role == "admin" %}<td><div class="row-actions"><a class="button" href="/apps/{{ app.ClientID }}">编辑</a><a class="button text-red-800" href="/apps/{{ app.ClientID }}/delete">删除</a></div></td>{% endif %}
 </tr>{% else %}<tr><td {% if user.Role == "admin" %}colspan="6"{% else %}colspan="2"{% endif %}>暂无可用的外部应用。</td></tr>{% endfor %}
 </tbody></table></div>
+{% endif %}
 {% endblock %}

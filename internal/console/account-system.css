@@ -1,0 +1,76 @@
+/* Keep account and system forms readable without forcing long identifiers or
+   individual settings to dictate the width of the whole page. */
+.account-layout, .settings-layout, .account-sections {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:20px;
+  align-items:start;
+}
+.account-layout, .settings-layout { max-width:1130px; }
+.account-sections .editor, .settings-content .editor { max-width:none; }
+.account-summary { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:18px; }
+.account-summary .account-name { width:100%; font-size:17px; }
+.account-summary nav {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:4px;
+  width:100%;
+  margin-top:6px;
+  padding-top:10px;
+  border-top:1px solid var(--line);
+}
+.account-summary nav a, .settings-nav a {
+  padding:10px;
+  border-radius:7px;
+  font-size:14px;
+  font-weight:550;
+  color:#475569;
+}
+.account-summary nav a:hover, .settings-nav a:hover { background:#f1f5f9; }
+.settings-nav a[aria-current],
+.account-layout:has(#passkeys:target) a[href="#passkeys"],
+.account-layout:has(#external-login:target) a[href="#external-login"],
+.account-layout:not(:has(#passkeys:target,#external-login:target)) a[href="#personal-info"] {
+  color:#115e59;
+  background:#e6f7f3;
+}
+.account-sections .editor { scroll-margin-top:16px; }
+.account-success { padding:12px 16px; border-radius:8px; color:#115e59; background:#e9f8f4; font-size:14px; }
+.email-choices { display:flex; flex-wrap:wrap; gap:8px; }
+.email-choices:not(:empty) { margin-top:10px; }
+.email-choices .button { min-width:0; white-space:normal; overflow-wrap:anywhere; }
+.settings-switch summary { padding:13px 18px; color:#115e59; font-weight:600; }
+.settings-nav { display:grid; gap:4px; padding:10px; }
+.smtp-endpoint { display:grid; grid-template-columns:minmax(0,1fr) minmax(6rem, 24%); gap:12px; }
+.settings-content [hidden] { display:none !important; }
+
+.login-card, .register-card { gap:18px; }
+.login-card form, .login-card .grid { grid-template-columns:minmax(0,1fr); }
+.login-card .button, .login-card .primary { min-height:44px; white-space:normal; overflow-wrap:anywhere; }
+.login-card:has(#login-username:placeholder-shown) [data-passkey-mode="named"],
+.login-card [data-passkey-status]:empty { display:none; }
+#external-sign-in {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  color:var(--muted);
+  font-size:13px;
+  font-weight:500;
+}
+#external-sign-in::before, #external-sign-in::after { content:""; flex:1; height:1px; background:var(--line); }
+@media (min-width:900px) {
+  .settings-layout { grid-template-columns:185px minmax(0,1fr); gap:24px; }
+  .account-layout { grid-template-columns:235px minmax(0,1fr); gap:24px; }
+  .settings-switch, .account-summary { position:sticky; top:20px; }
+  .settings-switch[open] summary { display:none; }
+  .account-summary nav { display:grid; }
+}
+@media (max-width:520px) {
+  .account-summary { padding:14px; }
+  .account-summary nav a { flex:1; padding-inline:2px; text-align:center; }
+  .smtp-endpoint { grid-template-columns:minmax(0,1fr); }
+  #invitation-list td:has(input), #invitation-list td:last-child { grid-template-columns:minmax(0,1fr); }
+  #invitation-list td:last-child::before { display:none; }
+  #invitation-list td:last-child > div { justify-content:flex-end; }
+}

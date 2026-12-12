@@ -9,7 +9,7 @@
     {% for provider in external_providers %}
       <form class="flex items-center justify-between gap-3" method="post" action="/profile/external/{{ provider.ID }}">
         {% include "/csrf.html" %}
-        <div><strong>{{ provider.Name }}</strong><span class="help">{% if provider.Enabled %}已启用{% else %}未启用{% endif %}</span></div>
+        <div class="min-w-0"><strong>{{ provider.Name }}</strong><span class="help">{% if provider.Enabled %}已启用{% else %}未启用{% endif %}</span></div>
         {% if provider.Enabled %}
           <button class="button" name="enabled" value="false" aria-label="停用 {{ provider.Name }}">停用</button>
         {% elif user_emails %}

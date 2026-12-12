@@ -145,6 +145,23 @@ func TestAccountProfileAndStableUsername(t *testing.T) {
 	check("网关用户", primary, secondary, primary)
 
 	page := request(t, user, "GET", origin+"/profile", nil, 200)
+	csrf := formValue(t, page, "csrf_token")
+	incomplete := url.Values{"csrf_token": {csrf}, "nickname": {"未保存"}, "primary_email": {primary}}
+	request(t, user, "POST", origin+"/profile", incomplete, 400)
+	incomplete.Set("emails", "not-an-address")
+	failed := request(t, user, "POST", origin+"/profile", incomplete, 400)
+	if !bytes.Contains(failed.body, []byte("未保存")) || !bytes.Contains(failed.body, []byte("not-an-address")) {
+		t.Fatal("profile form lost the submitted values after email validation")
+	}
+	check("网关用户", primary, secondary, primary)
+	updated := submitForm(t, user, page, origin+"/profile", url.Values{
+		"nickname": {"已保存昵称"}, "primary_email": {secondary}, "emails": {primary},
+	})
+	if !bytes.Contains(updated.body, []byte("个人资料已保存")) {
+		t.Fatal("profile completion missing")
+	}
+	check("已保存昵称", secondary, secondary, primary)
+	// Both pre-upgrade forms still work.
 	submitForm(t, user, page, origin+"/profile/nickname", url.Values{"nickname": {"另一个昵称"}})
 	submitForm(t, user, page, origin+"/profile/emails", url.Values{"primary_email": {secondary}, "emails": {primary}})
 	check("另一个昵称", secondary, secondary, primary)

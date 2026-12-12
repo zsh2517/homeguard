@@ -3,6 +3,7 @@ package console
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -33,6 +34,31 @@ func TestNodeInstallPageDefaultsAndProtectedOutput(t *testing.T) {
 		strings.Contains(result, "</textarea><script>fixture</script>") || !strings.Contains(result, "&lt;script&gt;fixture&lt;/script&gt;") ||
 		out.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("installation output was not rendered as confidential text")
+	}
+}
+
+func TestNodeInstallDownloadWithoutRuntimeFields(t *testing.T) {
+	const origin = "https://home.test"
+	req := httptest.NewRequest(http.MethodPost, origin+"/nodes/9/install", nil)
+	req.PostForm = url.Values{"action": {"download"}, "mode": {"curl"}, "install_dir": {"/opt/homeguard"}}
+	opts, account, _, err := nodeInstallOptions(req, origin)
+	if err != nil || opts.Action != "download" || account != "homeguard" || opts.AllowUpgrade {
+		t.Fatalf("download-only selection should not require runtime fields: %+v %s %v", opts, account, err)
+	}
+	renderer, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := httptest.NewRecorder()
+	err = renderer.Render(out, 200, "node-install.html", map[string]any{
+		"node": store.GatewayNode{ID: 9}, "options": opts, "account": account,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := out.Body.String()
+	if !strings.Contains(body, `src="/assets/node-install.js"`) || strings.Contains(body, `id="node-install-command"`) {
+		t.Fatal("conditional fields must work before a command is generated")
 	}
 }
 

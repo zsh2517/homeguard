@@ -92,7 +92,7 @@ func TestCleanupPageGeneratesTextWithoutStore(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/audit/cleanup", nil))
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login" {
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login?continue=%2Faudit%2Fcleanup" {
 		t.Fatal("anonymous guide access")
 	}
 }

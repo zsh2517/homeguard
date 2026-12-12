@@ -92,7 +92,7 @@ func (c console) createPassword(w http.ResponseWriter, r *http.Request, user sto
 		return
 	}
 	audit.ManagementTarget(r, password.ID, id, "")
-	http.Redirect(w, r, passwordAnchor(id), http.StatusSeeOther)
+	http.Redirect(w, r, fmt.Sprintf("/sites/%d/edit?saved=password#passwords", id), http.StatusSeeOther)
 }
 
 func (c console) editPassword(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -114,7 +114,7 @@ func (c console) editPassword(w http.ResponseWriter, r *http.Request, user store
 		c.passwordError(w, r, user, siteID, err)
 		return
 	}
-	http.Redirect(w, r, passwordAnchor(siteID), http.StatusSeeOther)
+	http.Redirect(w, r, fmt.Sprintf("/sites/%d/edit?saved=password#passwords", siteID), http.StatusSeeOther)
 }
 
 func (c console) revealPassword(w http.ResponseWriter, r *http.Request, user store.User) {

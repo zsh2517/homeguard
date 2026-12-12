@@ -49,6 +49,11 @@ func TestRegistrationAndInvitations(t *testing.T) {
 	request(t, guest, "POST", origin+"/register", signup(name, "", ""), 403)
 	setMode("domains", "", 400)
 	setMode("domains", "@Example.COM\nlab.test", 200)
+	closed := request(t, admin, "POST", origin+"/system/registration", url.Values{"csrf_token": {adminCSRF}, "mode": {"closed"}}, 200)
+	if !bytes.Contains(closed.body, []byte("example.com")) || !bytes.Contains(closed.body, []byte("lab.test")) {
+		t.Fatal("changing registration mode discarded the hidden domain list")
+	}
+	setMode("domains", "@Example.COM\nlab.test", 200)
 	for _, email := range []string{"", "u@evil-example.com", "u@sub.example.com"} {
 		request(t, guest, "POST", origin+"/register", signup(name, email, ""), 403)
 	}

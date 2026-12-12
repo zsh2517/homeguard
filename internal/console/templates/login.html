@@ -1,42 +1,26 @@
 {% extends "/base.html" %}
 {% block content %}
-<div class="grid gap-4">
-{% if registered %}<p role="status" class="card p-4">注册成功，请登录。</p>{% endif %}
-{% if turnstile_key %}<section class="editor" aria-label="登录人机验证">
-  <h2 class="text-xl font-semibold">登录人机验证</h2>
-  {% include "/turnstile.html" %}
-</section>{% endif %}
-<form method="post" action="/login" class="editor" data-passkey="login" data-passkey-begin="/passkeys/login/begin" data-origin="{{ control_origin }}">
-  <h1>账户登录</h1>{% include "/csrf.html" %}
-  <input type="hidden" name="continue" value="{{ continue_path }}">
-  <div>
-    <label for="login-username">用户名</label>
-    <div class="flex items-end gap-2">
-      <input id="login-username" class="min-w-0" autofocus required name="username" autocomplete="username" placeholder=" " value="{{ username }}">
-      <span class="named-passkey relative">
-        <button type="button" class="button h-10 w-10 p-0" data-passkey-mode="named" aria-label="使用该用户名关联的 Passkey 登录" disabled>
-          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M8 15a6 6 0 1 1 5.7-4.2L21 18v3h-4v-3h-3l-3.5-3.5A6 6 0 0 1 8 15Z"/><circle cx="7" cy="8" r="1"/>
-          </svg>
-        </button>
-        <span class="passkey-tip" aria-hidden="true">使用该用户名关联的 Passkey 登录</span>
-      </span>
-    </div>
-  </div>
-  <label>密码<input required type="password" name="password" autocomplete="current-password"></label>
-  <div>
-    <div class="flex items-center justify-end gap-2">
-      <button type="button" class="button" data-passkey-mode="discoverable" disabled>免用户名 Passkey 登录</button>
+<div class="editor login-card">
+  <h1>账户登录</h1>
+  {% if registered %}<p role="status" class="account-success">注册成功，请登录。</p>{% endif %}
+  <form method="post" action="/login" class="grid gap-4" data-passkey="login" data-passkey-begin="/passkeys/login/begin" data-origin="{{ control_origin }}">
+    {% include "/csrf.html" %}
+    <input type="hidden" name="continue" value="{{ continue_path }}">
+    <label>用户名<input id="login-username" autofocus required name="username" autocomplete="username" placeholder=" " value="{{ username }}"></label>
+    <label>密码<input required type="password" name="password" autocomplete="current-password"></label>
+    {% include "/turnstile.html" %}
+    <div class="grid gap-2">
       <button type="submit" class="primary">登录</button>
+      <button type="button" class="button" data-passkey-mode="named" disabled>使用此用户名的通行密钥登录</button>
+      <button type="button" class="button" data-passkey-mode="discoverable" disabled>通行密钥登录 · 免输用户名</button>
+      <p role="status" aria-live="polite" class="help" data-passkey-status></p>
+      <noscript>使用通行密钥需要启用 JavaScript。</noscript>
     </div>
-    <p role="status" aria-live="polite" class="help" data-passkey-status></p>
-    <noscript>使用 Passkey 需要启用 JavaScript。</noscript>
-  </div>
-</form>
-<script defer src="/assets/passkeys.js"></script>
-{% include "/external-login.html" %}
-<a class="button" href="{{ register_url }}">注册或使用邀请码</a>
+  </form>
+  <script defer src="/assets/passkeys.js"></script>
+  {% include "/external-login.html" %}
 </div>
+<p class="mt-5 text-center text-sm"><a class="font-medium text-teal-800 hover:underline" href="{{ register_url }}">注册或使用邀请码</a></p>
 {% if filing %}{% if filing.ICP or filing.Police or filing.Other %}
 <footer aria-label="备案信息" class="mt-8 flex flex-wrap justify-center gap-x-4 gap-y-2 text-center text-xs text-slate-600">
   {% if filing.ICP %}<a href="{{ icp_portal }}" target="_blank" rel="noopener noreferrer">{{ filing.ICP }}</a>{% endif %}

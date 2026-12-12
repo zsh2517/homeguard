@@ -38,6 +38,21 @@ func optionalField(r *http.Request, field string) *string {
 	return &value
 }
 
+// The profile editor submits all three fields atomically. Keep the separate
+// endpoints below for forms opened before an upgrade.
+func (c console) saveProfile(w http.ResponseWriter, r *http.Request, u store.User) {
+	audit.ManagementTarget(r, u.ID, 0, u.Username)
+	nickname, primary := optionalField(r, "nickname"), optionalField(r, "primary_email")
+	if nickname == nil || primary == nil || !r.PostForm.Has("emails") {
+		http.Error(w, "个人资料不完整，请刷新页面后重试。", http.StatusBadRequest)
+		return
+	}
+	lines := r.PostForm.Get("emails")
+	err := c.store.SetOwnProfile(r.Context(), u.ID, submittedEmails(lines), primary, nickname)
+	u.Nickname = *nickname
+	c.finishProfileEdit(w, r, u, err, map[string]any{"primary_email": *primary, "email_lines": lines})
+}
+
 func (c console) saveProfileNickname(w http.ResponseWriter, r *http.Request, u store.User) {
 	audit.ManagementTarget(r, u.ID, 0, u.Username)
 	nickname := optionalField(r, "nickname")
@@ -76,5 +91,5 @@ func (c console) finishProfileEdit(w http.ResponseWriter, r *http.Request, u sto
 		c.renderProfile(w, r, u, status, msg, overrides)
 		return
 	}
-	http.Redirect(w, r, "/profile", http.StatusSeeOther)
+	http.Redirect(w, r, "/profile?saved=1", http.StatusSeeOther)
 }

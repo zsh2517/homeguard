@@ -15,7 +15,11 @@ import (
 //go:embed static/police-filing.png
 var policeIcon []byte
 
+//go:embed static/account-system.js
+var accountSystemScript []byte
+
 func (c console) registerSystem(mux *http.ServeMux) {
+	mux.HandleFunc("GET /assets/account-system.js", func(w http.ResponseWriter, r *http.Request) { serveScript(w, r, accountSystemScript) })
 	mux.HandleFunc("GET /system", c.authorized(true, func(w http.ResponseWriter, r *http.Request, _ store.User) {
 		http.Redirect(w, r, "/system/registration", http.StatusSeeOther)
 	}))
@@ -98,6 +102,7 @@ func (c console) mailPage(w http.ResponseWriter, r *http.Request, u store.User) 
 		dbFailure(w, err)
 		return
 	}
+	saved := cfg
 	message, status := "", 200
 	if r.Method == http.MethodPost {
 		cfg.Mode = r.PostForm.Get("mode")
@@ -120,7 +125,12 @@ func (c console) mailPage(w http.ResponseWriter, r *http.Request, u store.User) 
 			return
 		}
 	}
-	c.render(w, r, status, "system-mail.html", map[string]any{"user": u, "title": "邮件服务", "section": "system", "system_tab": "mail", "mail": cfg, "error": message, "saved": r.URL.Query().Get("saved") == "1" && status == 200, "sent": r.URL.Query().Get("sent") == "1" && status == 200})
+	c.render(w, r, status, "system-mail.html", map[string]any{
+		"user": u, "title": "邮件服务", "section": "system", "system_tab": "mail",
+		"mail": cfg, "stored_mail": saved, "error": message,
+		"saved": r.URL.Query().Get("saved") == "1" && status == 200,
+		"sent":  r.URL.Query().Get("sent") == "1" && status == 200,
+	})
 }
 
 func (c console) testMail(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -139,5 +149,5 @@ func (c console) testMail(w http.ResponseWriter, r *http.Request, u store.User) 
 		}
 		status, message = 502, "发送失败，请检查 SMTP 地址、端口、加密方式和登录凭据。"
 	}
-	c.render(w, r, status, "system-mail.html", map[string]any{"user": u, "title": "邮件服务", "section": "system", "system_tab": "mail", "mail": cfg, "recipient": to, "error": message})
+	c.render(w, r, status, "system-mail.html", map[string]any{"user": u, "title": "邮件服务", "section": "system", "system_tab": "mail", "mail": cfg, "stored_mail": cfg, "recipient": to, "error": message})
 }

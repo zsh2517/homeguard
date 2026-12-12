@@ -44,13 +44,23 @@ func TestExternalAppPortal(t *testing.T) {
 	portal := func(visible bool) {
 		t.Helper()
 		result := request(t, member, "GET", origin+"/apps", nil, 200)
-		if strings.Contains(string(result.body), name+"</td>") != visible || strings.Contains(string(result.body), "/apps/new") {
+		if strings.Contains(string(result.body), "<h2>"+name+"</h2>") != visible || strings.Contains(string(result.body), "/apps/new") {
 			t.Fatalf("wrong visibility or management entry in member's portal, expected visible=%t", visible)
 		}
 	}
 	portal(false)
 	request(t, member, "GET", appURL, nil, 403)
 	request(t, member, "GET", appURL+"/launch", nil, 404)
+	form.Set("allowed_user", id)
+	request(t, admin, "POST", appURL, form, 200)
+	portal(true)
+	form.Set("access", "all")
+	form.Del("allowed_user")
+	hidden := request(t, admin, "POST", appURL, form, 200)
+	if !strings.Contains(string(hidden.body), `name="allowed_user" value="`+id+`" checked`) {
+		t.Fatal("inactive app grant was not retained for editing")
+	}
+	form.Set("access", "selected")
 	form.Set("allowed_user", id)
 	request(t, admin, "POST", appURL, form, 200)
 	portal(true)

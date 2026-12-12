@@ -1,11 +1,12 @@
 <section id="passkeys" class="editor" aria-labelledby="passkey-heading">
-  <h2 id="passkey-heading" class="text-xl font-semibold">Passkey</h2>
+  <h2 id="passkey-heading" class="text-xl font-semibold">通行密钥 · Passkey</h2>
+  {% if passkey_saved %}<p role="status" class="account-success">通行密钥已添加，可在登录时使用。</p>{% endif %}
   {% if passkeys %}
   <ul>
     {% for key in passkeys %}
     <li class="flex items-center justify-between gap-3 py-2">
-      <div><strong>{{ key.Label }}</strong><div class="help">{% if key.Discoverable %}可免输用户名{% else %}需输入用户名{% endif %}</div></div>
-      <form method="post" action="/profile/passkeys/{{ key.ID }}/delete">{% include "/csrf.html" %}<button class="button" aria-label="移除 {{ key.Label }}">移除</button></form>
+      <div class="min-w-0"><strong>{{ key.Label }}</strong><div class="help">{% if key.Discoverable %}可免输用户名{% else %}需输入用户名{% endif %}</div></div>
+      <form class="shrink-0" method="post" action="/profile/passkeys/{{ key.ID }}/delete" data-confirm="移除通行密钥「{{ key.Label }}」后，无法再使用它登录此账户。">{% include "/csrf.html" %}<button class="button danger" aria-label="移除 {{ key.Label }}">移除</button></form>
     </li>
     {% endfor %}
   </ul>

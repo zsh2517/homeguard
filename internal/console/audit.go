@@ -2,6 +2,7 @@ package console
 
 import (
 	"database/sql"
+	_ "embed"
 	"errors"
 	"net/http"
 	"net/netip"
@@ -16,6 +17,9 @@ import (
 )
 
 var auditZone = time.FixedZone("UTC+8", 8*60*60)
+
+//go:embed static/audit.js
+var auditScript []byte
 
 type auditOption struct{ Value, Label string }
 
@@ -35,7 +39,7 @@ var auditOperations = []auditOption{
 	{"system.filing", "修改备案信息"}, {"system.proxy", "修改前置代理"}, {"system.captcha", "修改验证码设置"}, {"system.mail", "修改邮件服务"}, {"system.mail_test", "发送测试邮件"},
 	{"system.misc", "修改杂项设置"},
 	{"user.bootstrap", "初始化管理员"}, {"user.create", "创建用户"}, {"user.update", "修改用户"}, {"user.delete", "删除用户"},
-	{"user.nickname", "修改账户昵称"}, {"user.emails", "修改账户邮箱"}, {"user.external_login", "设置外部登录方式"}, {"passkey.create", "添加 Passkey"}, {"passkey.delete", "移除 Passkey"},
+	{"user.profile", "修改个人资料"}, {"user.nickname", "修改账户昵称"}, {"user.emails", "修改账户邮箱"}, {"user.external_login", "设置外部登录方式"}, {"passkey.create", "添加 Passkey"}, {"passkey.delete", "移除 Passkey"},
 	{"site.create", "创建站点"}, {"site.update", "修改站点或授权"}, {"site.delete", "删除站点"},
 	{"site.identity_key.reveal", "查看上游身份传递密钥"}, {"site.identity_key.copy", "请求复制上游身份传递密钥"},
 	{"password.create", "添加独立密码"}, {"password.update", "修改独立密码设置"},
@@ -100,21 +104,44 @@ func auditFilters(q url.Values) (audit.Filter, error) {
 }
 
 func (c console) registerAudit(mux *http.ServeMux) {
+	mux.HandleFunc("GET /assets/audit.js", func(w http.ResponseWriter, r *http.Request) { serveScript(w, r, auditScript) })
 	mux.HandleFunc("GET /audit", c.authorized(true, c.auditPage))
 	mux.HandleFunc("POST /audit", c.managed("audit.reveal", c.auditPage))
 }
 
 type auditEntry struct {
 	audit.Row
-	When, Secret string
-	Masked       bool
+	When, Secret, Explanation string
+	Masked                    bool
+}
+
+var auditExplanations = map[string]string{
+	"invalid_credentials": "用户名或密码错误", "invalid_password": "独立密码错误",
+	"password_expired": "独立密码已过期", "password_disabled": "独立密码已停用",
+	"session_expired": "站点会话已过期", "account_session_expired": "账户会话已过期",
+	"access_denied": "站点拒绝访问", "app_access_denied": "未获应用授权",
+	"consent_denied": "用户拒绝授权", "method_disabled": "登录方式已关闭",
+	"captcha_required": "需要人机验证", "captcha_unavailable": "人机验证暂不可用",
+	"login_required": "需要登录", "authentication_required": "需要身份验证",
+	"admin_required": "需要管理员权限", "unavailable": "服务暂不可用",
+}
+
+func advancedFilterCount(f audit.Filter) int {
+	n := 0
+	for _, field := range []string{f.Method, f.Operation, f.Target, f.App, f.Reason, f.RequestMethod, f.RequestPath, f.RequestQuery} {
+		if field != "" {
+			n++
+		}
+	}
+	return n
 }
 
 func (c console) auditPage(w http.ResponseWriter, r *http.Request, u store.User) {
 	q := r.URL.Query()
 	f, err := auditFilters(q)
 	data := map[string]any{"user": u, "section": "audit", "title": "审计", "filter": f,
-		"from": q.Get("from"), "until": q.Get("until"), "kinds": auditKinds, "methods": auditMethods, "results": auditResults, "operations": auditOperations}
+		"advanced_count": advancedFilterCount(f),
+		"from":           q.Get("from"), "until": q.Get("until"), "kinds": auditKinds, "methods": auditMethods, "results": auditResults, "operations": auditOperations}
 	if err != nil {
 		data["error"] = err.Error()
 		c.render(w, r, 400, "audit.html", data)
@@ -178,7 +205,7 @@ func (c console) auditPage(w http.ResponseWriter, r *http.Request, u store.User)
 		row.Operation = auditLabel(auditOperations, row.Operation)
 		row.Result = auditLabel(auditResults, row.Result)
 		row.Method = auditLabel(auditMethods, row.Method)
-		entry := auditEntry{Row: row, Masked: masked, When: row.Time.In(auditZone).Format("2006-01-02 15:04:05")}
+		entry := auditEntry{Row: row, Masked: masked, When: row.Time.In(auditZone).Format("2006-01-02 15:04:05"), Explanation: auditExplanations[row.Reason]}
 		if row.ID == selected {
 			entry.Secret = secret
 		}
@@ -186,6 +213,8 @@ func (c console) auditPage(w http.ResponseWriter, r *http.Request, u store.User)
 	}
 	data["entries"] = entries
 	if f.Page > 1 {
+		q.Del("page")
+		data["first"] = "/audit?" + q.Encode()
 		q.Set("page", strconv.Itoa(f.Page-1))
 		data["prev"] = "/audit?" + q.Encode()
 	}

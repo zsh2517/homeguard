@@ -79,8 +79,8 @@ client_id="test"
 	save("registration")
 	page := hasWidget(controlURL+"/register", true)
 	r := request(t, guest, "POST", controlURL+"/register", url.Values{"csrf_token": {formValue(t, page, "csrf_token")}, "invite": {"sample-invitation"}, "username": {"anonymous"}}, 403)
-	if !bytes.Contains(r.body, []byte("人机验证")) {
-		t.Fatal("registration did not require CAPTCHA")
+	if !bytes.Contains(r.body, []byte("人机验证")) || !bytes.Contains(r.body, []byte(`value="anonymous"`)) || !bytes.Contains(r.body, []byte(`value="sample-invitation"`)) {
+		t.Fatal("registration must require CAPTCHA and preserve the submitted username and invite")
 	}
 	hasWidget(controlURL+"/login", false)
 	hasWidget(siteURL+"/_gateway/login", false)

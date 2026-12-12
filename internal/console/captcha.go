@@ -4,8 +4,6 @@ import (
 	_ "embed"
 	"errors"
 	"net/http"
-	"net/url"
-	"strings"
 
 	"homelab-gateway/internal/audit"
 	"homelab-gateway/internal/store"
@@ -53,31 +51,16 @@ func (c console) checkCaptcha(w http.ResponseWriter, r *http.Request, action tur
 		return true
 	}
 	status, reason, message := turnstile.Failure(err)
-	kind := "account_login"
-	retry := "/login"
-	retryLabel := "返回登录"
-	q := url.Values{}
-	if action == turnstile.Registration {
-		kind = "registration"
-		method = "public"
-		retry = "/register"
-		retryLabel = "返回注册"
-		if invite := strings.TrimSpace(r.PostForm.Get("invite")); invite != "" {
-			q.Set("invite", invite)
-			method = "invitation"
-		}
-	}
-	if next, ok := continuation(r.PostForm.Get("continue")); ok && next != "" {
-		q.Set("continue", next)
-	}
-	if len(q) > 0 {
-		retry += "?" + q.Encode()
-	}
-	audit.Write(c.store.DB, r, audit.Event{Kind: kind, Method: method, Result: "failure", Reason: reason, Username: username})
+	audit.Write(c.store.DB, r, audit.Event{Kind: "account_login", Method: method, Result: "failure", Reason: reason, Username: username})
 	if method == "passkey" {
 		http.Error(w, message, status)
 	} else {
-		c.render(w, r, status, "external-error.html", map[string]any{"title": "人机验证", "error": message, "retry": retry, "retry_label": retryLabel})
+		next, _ := continuation(r.PostForm.Get("continue"))
+		c.render(w, r, status, "login.html", map[string]any{
+			"title": "登录", "error": message, "username": username,
+			"continue_path": next, "register_url": registerURL(next),
+			"external_providers": c.external.loginOptions(), "control_origin": c.origin,
+		})
 	}
 	return false
 }

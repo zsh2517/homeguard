@@ -17,6 +17,9 @@ var templates embed.FS
 //go:embed static/console.css
 var stylesheet []byte
 
+//go:embed static/console.js
+var consoleScript []byte
+
 //go:embed static/site-editor.js
 var siteScript []byte
 
@@ -84,7 +87,7 @@ func (r *Renderer) Render(w http.ResponseWriter, status int, page string, ctx ma
 	}
 	if siteKey, _ := ctx["turnstile_key"].(string); siteKey != "" {
 		policy += "; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self'"
-	} else if page == "site.html" || page == "audit.html" || page == "password.html" || page == "login.html" || page == "profile.html" || page == "nodes.html" || page == "node-proxy-export.html" || page == "node-install.html" {
+	} else if ctx["user"] != nil || page == "site.html" || page == "audit.html" || page == "password.html" || page == "login.html" || page == "register.html" || page == "profile.html" || page == "nodes.html" || page == "node-proxy-export.html" || page == "node-install.html" {
 		policy += "; script-src 'self'; connect-src 'self'"
 	}
 	if page != "login.html" && page != "oidc-interaction.html" {
@@ -106,6 +109,9 @@ func (r *Renderer) Styles(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodHead {
 		_, _ = w.Write(stylesheet)
 	}
+}
+func (r *Renderer) ConsoleScript(w http.ResponseWriter, req *http.Request) {
+	serveScript(w, req, consoleScript)
 }
 func (r *Renderer) SiteScript(w http.ResponseWriter, req *http.Request) {
 	serveScript(w, req, siteScript)

@@ -27,11 +27,11 @@ func TestLoginFormSharesUsernameWithPasskeys(t *testing.T) {
 		t.Fatal("password and Passkey login must share the prefilled account form")
 	}
 	buttons := regexp.MustCompile(`<button\b[^>]*>`).FindAllString(form, -1)
-	if len(buttons) != 3 || !strings.Contains(buttons[0], `data-passkey-mode="named"`) ||
-		!strings.Contains(buttons[1], `data-passkey-mode="discoverable"`) || !strings.Contains(buttons[2], `type="submit"`) {
-		t.Fatal("expected named Passkey, username-free Passkey, and password login controls in order")
+	if len(buttons) != 3 || !strings.Contains(buttons[0], `type="submit"`) ||
+		!strings.Contains(buttons[1], `data-passkey-mode="named"`) || !strings.Contains(buttons[2], `data-passkey-mode="discoverable"`) {
+		t.Fatal("expected password login followed by named and username-free Passkey controls")
 	}
-	for _, button := range buttons[:2] {
+	for _, button := range buttons[1:] {
 		if !strings.Contains(button, `type="button"`) {
 			t.Fatal("Passkey controls must not capture the default password form submission")
 		}
@@ -164,7 +164,7 @@ func TestSiteEditorSectionsAndHostModes(t *testing.T) {
 			_, sidebar, _ := strings.Cut(html, `<nav aria-label="页面目录">`)
 			nav, body, _ := strings.Cut(sidebar, "</nav>")
 			sections := make(map[string]string)
-			for _, key := range []string{"basic", "identity-headers", "user-access", "passwords"} {
+			for _, key := range []string{"basic", "upstream", "user-access", "passwords", "identity-headers", "access-log"} {
 				var linkFound, sectionFound bool
 				_, nav, linkFound = strings.Cut(nav, `href="#`+key+`"`)
 				_, body, sectionFound = strings.Cut(body, `<section id="`+key+`"`)
@@ -176,13 +176,18 @@ func TestSiteEditorSectionsAndHostModes(t *testing.T) {
 			if !strings.Contains(nav, `form="site-settings"`) || !strings.Contains(nav, ">保存站点</button>") || strings.Count(html, ">保存站点</button>") != 1 {
 				t.Fatal("expected one save button at the end of the sidebar")
 			}
+			for _, want := range []string{`name="visibility"`, `name="user_auth"`, `name="password_auth"`} {
+				if !strings.Contains(sections["user-access"], want) {
+					t.Errorf("missing access setting %q", want)
+				}
+			}
 			basic := sections["basic"]
 			if strings.Contains(basic, `name="policy"`) || !strings.Contains(sections["user-access"], `form="site-settings" name="policy"`) {
 				t.Fatal("user authorization isn't in its own section")
 			}
-			for _, want := range []string{`name="visibility"`, `name="user_auth"`, `name="password_auth"`, `name="upstream_url"`, `value="` + tc.mode + `" selected>` + tc.label} {
-				if !strings.Contains(basic, want) {
-					t.Errorf("missing basic setting %q", want)
+			for _, want := range []string{`name="upstream_url"`, `value="` + tc.mode + `" selected>` + tc.label} {
+				if !strings.Contains(sections["upstream"], want) {
+					t.Errorf("missing upstream setting %q", want)
 				}
 			}
 		})

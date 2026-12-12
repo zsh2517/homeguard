@@ -1,6 +1,6 @@
 {% extends "/system-base.html" %}
 {% block settings %}
-<form method="post" action="/system/captcha" class="editor">
+<form method="post" action="/system/captcha" class="editor" data-dirty-guard>
   {% include "/csrf.html" %}
   <h2 class="text-xl font-semibold">Cloudflare Turnstile</h2>
   <label>Site Key<input name="site_key" value="{{ captcha.SiteKey }}" maxlength="256" autocomplete="off" spellcheck="false"></label>
@@ -11,6 +11,7 @@
     <label class="flex items-center gap-2"><input type="checkbox" name="site_password"{% if captcha.SitePassword %} checked{% endif %}>站点独立密码验证</label>
   </fieldset>
   <p class="help">三项共用一组密钥。请在 Cloudflare 中将控制平面及使用独立密码的站点域名加入允许列表。</p>
+  {% if captcha.HasSecret %}<p class="help text-amber-800">当前已保存密钥。更换站点时请同时替换两项。如需移除密钥，请先关闭全部验证并清空 Site Key，再保存设置。</p>{% endif %}
   <div class="actions"><button class="primary">保存验证码设置</button></div>
 </form>
 {% endblock %}

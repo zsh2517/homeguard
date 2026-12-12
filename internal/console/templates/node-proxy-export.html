@@ -2,7 +2,7 @@
 {% block content %}
 <div class="heading"><h1>导出前置网关配置</h1><a class="button" href="/nodes">返回节点管理</a></div>
 {% if sites %}
-<form class="editor" method="post" id="export-options" action="/nodes/{{ node.ID }}/proxy-config">
+<form class="editor" method="post" id="export-options" action="/nodes/{{ node.ID }}/proxy-config" data-dirty-guard>
   {% include "/csrf.html" %}
   <fieldset class="user-list"><legend>节点「{{ node.Name }}」的站点</legend>
     {% if sites|length > 1 %}<div id="site-selection-actions" hidden>

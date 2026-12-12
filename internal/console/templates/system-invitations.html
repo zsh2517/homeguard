@@ -4,29 +4,41 @@
 {% if issued_code %}
 <section class="editor" aria-label="新建的邀请码">
   <h2 class="text-xl font-semibold">邀请码已创建</h2>
-  <label>一次性邀请码<input readonly value="{{ issued_code }}"></label>
-  <label>邀请链接<input readonly value="{{ issued_link }}"></label>
+  <label>一次性邀请码<input id="issued-code" readonly value="{{ issued_code }}"></label>
+  <div><button class="button" type="button" data-copy-target="issued-code" hidden>复制邀请码</button></div>
+  <label>邀请链接<input id="issued-link" readonly value="{{ issued_link }}"></label>
+  <div><button class="button" type="button" data-copy-target="issued-link" hidden>复制邀请链接</button></div>
   <p class="help">请保存邀请码或链接，离开此页后仅能查看使用状态。</p>
 </section>
 {% endif %}
-<form class="editor" method="post" action="/system/invitations">
+<form class="editor" method="post" action="/system/invitations" data-dirty-guard>
   {% include "/csrf.html" %}
   <h2 class="text-xl font-semibold">创建邀请码</h2>
   <label>到期时间（UTC+8）<input type="datetime-local" name="expires_at" step="any"><span class="help">留空时自创建时起 7 天有效。每个邀请码可注册一个普通账户。</span></label>
   <div class="actions"><button class="primary">创建邀请码</button></div>
 </form>
 {% if invites %}
-<div class="sheet"><table class="w-full text-sm">
+<h2 class="text-xl font-semibold">邀请记录</h2>
+<div>
+<div class="filter-bar" data-filter-bar="invitation-list" hidden>
+  <select aria-label="筛选邀请状态" data-filter="status"><option value="">全部状态</option><option>可使用</option><option>已过期</option><option>已停用</option><option>已使用</option></select>
+  <button type="button" class="button" data-reset>重置</button><output></output>
+</div>
+<div class="sheet responsive-table" id="invitation-list"><table class="w-full text-sm">
   <thead><tr><th>编号</th><th>创建时间（UTC+8）</th><th>状态</th><th>注册用户</th><th>到期时间（UTC+8）</th><th>操作</th></tr></thead>
-  <tbody>{% for item in invites %}<tr>
-    <td>#{{ item.ID }}</td><td>{{ item.Created }}</td><td>{{ item.Status }}</td><td>{% if item.Username %}{{ item.Username }}{% else %}—{% endif %}</td>
-    <td>{% if item.Editable %}<input form="expiry-{{ item.ID }}" aria-label="邀请码 {{ item.ID }} 到期时间" type="datetime-local" step="any" name="expires_at" value="{{ item.Expiry }}" required>{% else %}{{ item.Expiry }}{% endif %}</td>
-    <td>{% if item.Editable %}<div class="flex gap-2">
-      <form id="expiry-{{ item.ID }}" action="/system/invitations/{{ item.ID }}/expiry" method="post">{% include "/csrf.html" %}<button class="button whitespace-nowrap">保存时间</button></form>
-      <form action="/system/invitations/{{ item.ID }}/disable" method="post">{% include "/csrf.html" %}<button class="button">停用</button></form>
+  <tbody>{% for item in invites %}<tr data-record data-status="{{ item.Status }}">
+    <td data-label="编号">#{{ item.ID }}</td><td data-label="创建时间">{{ item.Created }}</td>
+    <td data-label="状态"><span class="badge{% if item.Status == "可使用" %} badge-ok{% elif item.Status == "已过期" %} badge-warn{% endif %}">{{ item.Status }}</span></td>
+    <td data-label="注册用户">{% if item.Username %}{{ item.Username }}{% else %}—{% endif %}</td>
+    <td data-label="到期时间（UTC+8）">{% if item.Editable %}<input form="expiry-{{ item.ID }}" aria-label="邀请码 {{ item.ID }} 到期时间" type="datetime-local" step="any" name="expires_at" value="{{ item.Expiry }}" required>{% else %}{{ item.Expiry }}{% endif %}</td>
+    <td data-label="操作">{% if item.Editable %}<div class="flex flex-wrap gap-2">
+      <form id="expiry-{{ item.ID }}" data-dirty-guard action="/system/invitations/{{ item.ID }}/expiry" method="post">{% include "/csrf.html" %}<button class="button whitespace-nowrap">保存时间</button></form>
+      <form action="/system/invitations/{{ item.ID }}/disable" method="post" data-confirm="停用邀请码 #{{ item.ID }} 后，已有邀请链接将无法再用于注册。">{% include "/csrf.html" %}<button class="button danger">停用</button></form>
     </div>{% else %}—{% endif %}</td>
   </tr>{% endfor %}</tbody>
 </table></div>
+<p data-no-results class="card empty-state" hidden>没有符合此状态的邀请记录。</p>
+</div>
 {% else %}<p class="card p-5">暂无邀请码。</p>{% endif %}
 </div>
 {% endblock %}

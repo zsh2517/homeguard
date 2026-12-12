@@ -117,14 +117,16 @@ func (c console) externalAppEditor(w http.ResponseWriter, r *http.Request, u sto
 	app.InitiateLoginURI = strings.TrimSpace(r.PostForm.Get("initiate_login_uri"))
 	app.AllUsers = r.PostForm.Get("access") == "all"
 	app.Enabled = r.PostForm.Has("enabled")
-	app.AllowedUserIDs = nil
-	for _, raw := range r.PostForm["allowed_user"] {
-		id, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || id <= 0 {
-			c.renderExternalApp(w, r, u, app, 400, "用户选择无效", "")
-			return
+	if !app.AllUsers {
+		app.AllowedUserIDs = nil
+		for _, raw := range r.PostForm["allowed_user"] {
+			id, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || id <= 0 {
+				c.renderExternalApp(w, r, u, app, 400, "用户选择无效", "")
+				return
+			}
+			app.AllowedUserIDs = append(app.AllowedUserIDs, id)
 		}
-		app.AllowedUserIDs = append(app.AllowedUserIDs, id)
 	}
 	var err error
 	if app.ClientID == "" {
@@ -136,13 +138,13 @@ func (c console) externalAppEditor(w http.ResponseWriter, r *http.Request, u sto
 				c.renderExternalApp(w, r, u, created, 201, "", secret)
 				return
 			}
-			http.Redirect(w, r, "/apps/"+created.ClientID, 303)
+			http.Redirect(w, r, "/apps/"+created.ClientID+"?saved=1", http.StatusSeeOther)
 			return
 		}
 	} else {
 		err = c.store.UpdateExternalApp(r.Context(), app)
 		if err == nil {
-			http.Redirect(w, r, "/apps/"+app.ClientID, 303)
+			http.Redirect(w, r, "/apps/"+app.ClientID+"?saved=1", http.StatusSeeOther)
 			return
 		}
 	}

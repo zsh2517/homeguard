@@ -34,6 +34,15 @@ func (c console) registrationSettings(w http.ResponseWriter, r *http.Request, u 
 	data := map[string]any{"user": u, "title": "注册与登录", "system_tab": "registration", "section": "system", "saved": r.Method == http.MethodGet && r.URL.Query().Get("saved") == "1"}
 	if r.Method == http.MethodPost {
 		mode, lines := r.PostForm.Get("mode"), r.PostForm.Get("domains")
+		if mode != "domains" && !r.PostForm.Has("domains") {
+			// Hidden controls are disabled. Do not erase the saved list.
+			stored, err := c.store.RegistrationPolicy(r.Context())
+			if err != nil {
+				dbFailure(w, err)
+				return
+			}
+			lines = strings.Join(stored.Domains, "\n")
+		}
 		p, err := store.ParseRegistrationPolicy(mode, lines)
 		if err != nil {
 			data["mode"], data["domains"], data["error"] = mode, lines, err.Error()
@@ -69,6 +78,24 @@ func registrationError(err error) (int, string) {
 	}
 }
 
+func registrationField(err error, username string) (string, string) {
+	switch {
+	case errors.Is(err, store.ErrRegistrationInput):
+		if !store.ValidUser(store.User{Username: username, Role: "user"}) {
+			return "username", "用户名须以英文字母或数字开头，长度不超过 64 个字符，只能包含英文字母、数字及 . _ @ -。"
+		}
+		return "password", "密码须为 8 至 72 字节，请重新填写。"
+	case errors.Is(err, store.ErrRegistrationName):
+		return "username", ""
+	case errors.Is(err, store.ErrInvalidInvite), errors.Is(err, store.ErrRegistrationClosed):
+		return "invite", ""
+	case errors.Is(err, store.ErrRegistrationDomain), errors.Is(err, store.ErrInvalidEmail), errors.Is(err, store.ErrEmailInUse):
+		return "email", ""
+	default:
+		return "", ""
+	}
+}
+
 func (c console) registerAccount(w http.ResponseWriter, r *http.Request) {
 	form := r.URL.Query()
 	if r.Method == http.MethodPost {
@@ -99,12 +126,17 @@ func (c console) registerAccount(w http.ResponseWriter, r *http.Request) {
 		"continue_path": next, "invite": invite, "username": username, "nickname": form.Get("nickname"), "email": email}
 	status := 200
 	if r.Method == http.MethodPost {
-		if !c.checkCaptcha(w, r, turnstile.Registration, "registration", username) {
-			return
-		}
 		event := audit.Event{Kind: "registration", Result: "success", Method: "public", Username: username}
 		if invite != "" {
 			event.Method = "invitation"
+		}
+		if err := turnstile.Check(r, c.store.DB, turnstile.Registration, r.PostForm.Get(turnstile.Field)); err != nil {
+			status, reason, message := turnstile.Failure(err)
+			event.Result, event.Reason = "failure", reason
+			audit.Write(c.store.DB, r, event)
+			data["error"] = message
+			c.render(w, r, status, "register.html", data)
+			return
 		}
 		_, err = c.store.Register(r.Context(), username, form.Get("nickname"), form.Get("password"), email, invite)
 		if err == nil {
@@ -114,6 +146,11 @@ func (c console) registerAccount(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		status, data["error"] = registrationError(err)
+		field, message := registrationField(err, username)
+		data["error_field"] = field
+		if message != "" {
+			data["error"] = message
+		}
 		event.Result = "failure"
 		event.Reason = http.StatusText(status)
 		audit.Write(c.store.DB, r, event)

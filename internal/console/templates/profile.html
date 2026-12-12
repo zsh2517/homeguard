@@ -1,19 +1,29 @@
 {% extends "/base.html" %}
 {% block content %}
-<h1 class="mb-5">我的账户</h1>
-<div class="grid max-w-2xl gap-5">
-<dl class="card grid grid-cols-[auto_1fr] gap-x-8 gap-y-4 p-6">
-  <dt>用户名</dt><dd>{{ user.Username }}</dd>
-  <dt>角色</dt><dd>{% if user.Role == "admin" %}管理员{% else %}普通用户{% endif %}</dd>
-  <dt>状态</dt><dd>{% if user.Enabled %}已启用{% else %}已停用{% endif %}</dd>
-</dl>
-<form class="editor" method="post" action="/profile/nickname">
-  {% include "/csrf.html" %}
-  <label>昵称<input name="nickname" autocomplete="nickname" value="{{ user.Nickname }}"></label>
-  <div class="actions"><button class="primary">保存昵称</button></div>
-</form>
-{% include "/profile-emails.html" %}
-{% include "/external-profile.html" %}
-{% include "/passkey-profile.html" %}
+<div class="heading"><h1>我的账户</h1></div>
+<div class="account-layout">
+  <section class="card account-summary" aria-label="账户概览">
+    <strong class="account-name">{{ user.Username }}</strong>
+    <span class="text-sm text-slate-600">{% if user.Role == "admin" %}管理员{% else %}普通用户{% endif %}</span>
+    {% if user.Enabled %}<span class="badge badge-ok">已启用</span>{% else %}<span class="badge">已停用</span>{% endif %}
+    <nav aria-label="账户设置">
+      <a href="#personal-info">个人资料</a>
+      <a href="#passkeys">通行密钥</a>
+      <a href="#external-login">外部登录</a>
+    </nav>
+  </section>
+  <div class="account-sections">
+    <form id="personal-info" class="editor" method="post" action="/profile" data-dirty-guard>
+      {% include "/csrf.html" %}
+      <h2 class="text-xl font-semibold">个人资料</h2>
+      {% if profile_saved %}<p role="status" class="account-success">个人资料已保存。</p>{% endif %}
+      <label>昵称<input name="nickname" autocomplete="nickname" value="{{ user.Nickname }}"></label>
+      {% include "/profile-emails.html" %}
+      <div class="actions"><button class="primary">保存个人资料</button></div>
+    </form>
+    {% include "/passkey-profile.html" %}
+    {% include "/external-profile.html" %}
+  </div>
 </div>
+<script defer src="/assets/account-system.js"></script>
 {% endblock %}

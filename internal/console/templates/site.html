@@ -1,17 +1,25 @@
 {% extends "/base.html" %}
 {% block content %}
 {% if site.IdentityHeaders %}{% set identity_enabled = site.IdentityHeaders.Enabled %}{% set has_identity_key = site.IdentityHeaders.HasKey %}{% endif %}
-<div class="heading"><h1>{{ title }}</h1><a class="button" href="/sites">返回站点列表</a></div>
+<div class="heading">
+  <div><h1>{{ title }}</h1>{% if site.ID %}<p class="page-subtitle">{{ site.Name }} · {{ site.PublicURL }}</p>{% endif %}</div>
+  <a class="button" href="/sites">返回站点列表</a>
+</div>
 <div class="site-layout">
   <aside class="site-aside"><nav aria-label="页面目录">
     <a href="#basic" aria-current="location">基础信息</a>
+    <a href="#upstream">节点与回源</a>
+    <a href="#user-access">访问控制</a>
+    <a href="#passwords">独立密码</a>
     <a href="#identity-headers">上游身份传递</a>
-    <a href="#user-access">鉴权：用户授权</a>
-    <a href="#passwords">鉴权：独立密码</a>
-    <button type="submit" form="site-settings" class="primary">保存站点</button>
+    <a href="#access-log">访问记录</a>
+    <div class="site-submit">
+      <span id="site-draft" role="status" hidden>站点设置未保存</span>
+      <button type="submit" form="site-settings" class="primary">保存站点</button>
+    </div>
   </nav></aside>
-  <div class="min-w-0 grid gap-5">
-    <form id="site-settings" method="post" action="{{ action }}" class="grid gap-5">
+  <div class="site-sections">
+    <form id="site-settings" method="post" action="{{ action }}" data-dirty-guard{% if error %} data-unsaved{% endif %}>
       {% include "/csrf.html" %}
       <section id="basic" class="form-section">
         <h2>基础信息</h2>
@@ -21,7 +29,10 @@
         <label>附加入口地址<textarea rows="3" name="aliases" aria-describedby="aliases-help" placeholder="https://alias.example.net">{{ aliases }}</textarea>
           <span class="help" id="aliases-help">每行填写一个 HTTP 或 HTTPS 入口地址，可包含端口。</span></label>
         <label class="toggle"><input type="checkbox" name="enabled" {% if site.Enabled %}checked{% endif %}>启用站点</label>
-        <fieldset class="settings-group"><legend>承接此站点的网关节点</legend>
+      </section>
+      <section id="upstream" class="form-section">
+        <h2>节点与回源</h2>
+        <fieldset class="settings-group node-selection"><legend>承接此站点的网关节点</legend>
           <input type="hidden" name="node_ids_present" value="1">
           {% for node in nodes %}<label class="toggle"><input type="checkbox" name="node_ids" value="{{ node.ID }}" {% if node.ID in site.NodeIDs %}checked{% endif %}>{{ node.Name }}</label>{% endfor %}
           <p class="help">所选节点承接主域名及全部别名。清空选择可暂停所有节点上的访问。</p>
@@ -39,37 +50,68 @@
           <label class="custom-host">自定义 Host<input name="upstream_host" placeholder="app.internal:8443" value="{{ site.UpstreamHost }}"></label>
           <label class="toggle"><input type="checkbox" name="insecure_skip_verify" {% if site.InsecureSkipVerify %}checked{% endif %}>跳过上游 HTTPS 证书校验</label>
         </fieldset>
+      </section>
+    </form>
+    <section id="user-access" class="form-section">
+      <h2>访问控制</h2>
         <fieldset class="settings-group permissions">
           <legend>访问权限</legend>
           <div class="flex flex-wrap gap-5">
-            <label class="toggle"><input type="radio" name="visibility" value="public" {% if site.Policy == "public" %}checked{% endif %}>公开</label>
-            <label class="toggle"><input type="radio" name="visibility" value="private" {% if site.Policy != "public" %}checked{% endif %}>非公开</label>
+            <label class="toggle"><input form="site-settings" type="radio" name="visibility" value="public" {% if site.Policy == "public" %}checked{% endif %}>公开</label>
+            <label class="toggle"><input form="site-settings" type="radio" name="visibility" value="private" {% if site.Policy != "public" %}checked{% endif %}>非公开</label>
           </div>
           <div class="private-settings">
-            <label class="toggle"><input type="checkbox" name="user_auth" {% if site.UserAuth %}checked{% endif %}>启用账户登录</label>
-            <label class="toggle"><input type="checkbox" name="password_auth" {% if site.PasswordAuth %}checked{% endif %}>启用独立密码</label>
+            <label class="toggle"><input form="site-settings" type="checkbox" name="user_auth" {% if site.UserAuth %}checked{% endif %}>启用账户登录</label>
+            <label class="toggle"><input form="site-settings" type="checkbox" name="password_auth" {% if site.PasswordAuth %}checked{% endif %}>启用独立密码</label>
+          </div>
+          <p class="help">公开后，任何人都能访问本站。关闭登录方式或改为公开时，已保存的设置和名单会保留，重新启用后生效。</p>
+        </fieldset>
+      <div class="mode-settings grid gap-4">
+        <label>允许的用户<select form="site-settings" name="policy">
+          <option value="allowlist" {% if private_policy != "authenticated" and site.Policy != "authenticated" %}selected{% endif %}>指定用户</option>
+          <option value="authenticated" {% if private_policy == "authenticated" or site.Policy == "authenticated" %}selected{% endif %}>所有已登录用户</option>
+        </select></label>
+        <p class="help">切换为所有已登录用户后，指定名单会保留，切回指定用户时重新生效。</p>
+        <fieldset class="user-list"><legend>授权名单</legend>
+          <input type="search" hidden data-member-filter="members" aria-label="搜索授权用户" placeholder="搜索用户名">
+          <div class="member-grid" id="members">
+          {% for member in users %}<label class="toggle"><input type="checkbox" form="site-settings" name="allowed_user_ids" value="{{ member.ID }}" {% if member.ID in site.AllowedUserIDs %}checked{% endif %}>
+            {{ member.Username }}{% if not member.Enabled %}（已停用）{% endif %}</label>
+          {% else %}<p>暂无可选用户。</p>{% endfor %}
           </div>
         </fieldset>
-        <label>访问记录<select name="access_log_mode" aria-describedby="access-log-help">
-          <option value="off" {% if not site.AccessLogMode or site.AccessLogMode == "off" %}selected{% endif %}>关闭</option>
-          <option value="brief" {% if site.AccessLogMode == "brief" %}selected{% endif %}>简略</option>
-          <option value="detailed" {% if site.AccessLogMode == "detailed" %}selected{% endif %}>详细</option>
-        </select><span id="access-log-help" class="help">简略模式记录鉴权结果。详细模式还记录请求方法、路径和 URL 查询参数，省略请求正文。</span></label>
-      </section>
-    </form>
+      </div>
+    </section>
+    <section id="passwords" class="form-section">
+      <h2>独立密码</h2>
+      {% if password_notice %}<p role="status" class="notice">{{ password_notice }}</p>{% endif %}
+      <p class="mode-off">在<a class="underline" href="#user-access">访问控制</a>中选择非公开并启用独立密码，即可管理站点密码。</p>
+      <div class="mode-settings grid gap-4">
+        <div class="password-prereq" hidden>
+          <p>请先保存站点设置，再管理独立密码。每条密码单独保存。</p>
+          <button form="site-settings" type="submit" name="after_save" value="passwords" class="button">保存站点并继续管理密码</button>
+        </div>
+        <div class="password-editor">
+        {% if not site.ID %}<p>保存站点后即可在这里添加第一条密码。</p>
+        {% else %}{% include "/password-table.html" %}{% endif %}
+        </div>
+      </div>
+    </section>
     <section id="identity-headers" class="form-section">
       <h2>上游身份传递</h2>
       <input type="hidden" form="site-settings" name="identity_headers_present" value="1">
       <label class="toggle"><input type="checkbox" form="site-settings" name="identity_headers_enabled" {% if identity_enabled %}checked{% endif %}>向上游传递网关认证结果</label>
       <p class="help">启用后，网关会清除客户端传入的同名请求头，再按勾选项写入身份信息。上游服务可使用这些请求头识别访客。</p>
-      <div class="overflow-x-auto">
+      <details class="identity-fields"{% if identity_enabled or error %} open{% endif %}>
+        <summary>字段映射与请求头加密</summary>
+        <div class="responsive-table">
         <table class="w-full text-left text-sm">
           <thead><tr><th scope="col">传递字段</th><th scope="col">请求头名称</th></tr></thead>
           <tbody>{% for field in identity_fields %}
             <tr><td>
               <label class="toggle"><input type="checkbox" form="site-settings" name="identity_{{ field.Code }}_enabled" {% if field.Header.Enabled %}checked{% endif %}>{{ field.Label }}</label>
               <span class="help">{{ field.Help }}</span>
-            </td><td><input form="site-settings" name="identity_{{ field.Code }}_name" aria-label="{{ field.Label }}请求头名称" value="{{ field.Header.Name }}" spellcheck="false"></td></tr>
+            </td><td data-label="请求头"><input form="site-settings" name="identity_{{ field.Code }}_name" aria-label="{{ field.Label }}请求头名称" value="{{ field.Header.Name }}" spellcheck="false"></td></tr>
           {% endfor %}</tbody>
         </table>
       </div>
@@ -90,30 +132,15 @@
           <label class="toggle"><input type="checkbox" form="site-settings" name="clear_identity_header_key" {% if site.ClearIdentityHeaderKey %}checked{% endif %}>清除密钥，改为明文传递</label>
         {% endif %}
       </fieldset>
+      </details>
     </section>
-    <section id="user-access" class="form-section">
-      <h2>鉴权：用户授权</h2>
-      <p class="mode-off">在<a class="underline" href="#basic">基础信息</a>中选择非公开并启用账户登录，即可配置用户授权。</p>
-      <div class="mode-settings grid gap-4">
-        <label>允许的用户<select form="site-settings" name="policy">
-          <option value="allowlist" {% if private_policy != "authenticated" and site.Policy != "authenticated" %}selected{% endif %}>指定用户</option>
-          <option value="authenticated" {% if private_policy == "authenticated" or site.Policy == "authenticated" %}selected{% endif %}>所有已登录用户</option>
-        </select></label>
-        <p class="help">切换为所有已登录用户后，指定名单会保留，切回指定用户时重新生效。</p>
-        <fieldset class="user-list"><legend>授权名单</legend>
-          {% for member in users %}<label class="toggle"><input type="checkbox" form="site-settings" name="allowed_user_ids" value="{{ member.ID }}" {% if member.ID in site.AllowedUserIDs %}checked{% endif %}>
-            {{ member.Username }}{% if not member.Enabled %}（已停用）{% endif %}</label>
-          {% else %}<p>暂无可选用户。</p>{% endfor %}
-        </fieldset>
-      </div>
-    </section>
-    <section id="passwords" class="form-section">
-      <h2>鉴权：独立密码</h2>
-      <p class="mode-off">在<a class="underline" href="#basic">基础信息</a>中选择非公开并启用独立密码，即可管理站点密码。</p>
-      <div class="mode-settings grid gap-4">
-        {% if not site.ID %}<p>保存站点后即可在这里添加第一条密码。</p>
-        {% else %}{% include "/password-table.html" %}{% endif %}
-      </div>
+    <section id="access-log" class="form-section">
+      <h2>访问记录</h2>
+        <label>记录模式<select form="site-settings" name="access_log_mode" aria-describedby="access-log-help">
+          <option value="off" {% if not site.AccessLogMode or site.AccessLogMode == "off" %}selected{% endif %}>关闭</option>
+          <option value="brief" {% if site.AccessLogMode == "brief" %}selected{% endif %}>简略</option>
+          <option value="detailed" {% if site.AccessLogMode == "detailed" %}selected{% endif %}>详细</option>
+        </select><span id="access-log-help" class="help">简略模式记录鉴权结果。详细模式还记录请求方法、路径和 URL 查询参数，省略请求正文。</span></label>
     </section>
   </div>
 </div>

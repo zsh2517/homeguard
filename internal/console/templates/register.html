@@ -1,17 +1,18 @@
 {% extends "/base.html" %}
 {% block content %}
-<form class="editor" method="post" action="/register">
+<form class="editor register-card" method="post" action="/register">
   <h1>注册账户</h1>
   {% include "/csrf.html" %}
   <input type="hidden" name="continue" value="{{ continue_path }}">
   {% if mode == "closed" %}<p class="text-sm">当前仅接受邀请码注册。</p>{% endif %}
   {% if mode == "domains" %}<p class="text-sm">开放注册的邮箱域名为 {{ domains }}。使用有效邀请码可直接注册。</p>{% endif %}
-  <label>用户名<input name="username" autocomplete="username" maxlength="64" value="{{ username }}" required autofocus><span class="help">创建后不可修改。</span></label>
+  <label>用户名<input name="username" autocomplete="username" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._@\-]{0,63}" value="{{ username }}" required {% if not error_field or error_field == "username" %}autofocus{% endif %} {% if error_field == "username" %}aria-invalid="true"{% endif %}><span class="help">1 至 64 个字符，以英文字母或数字开头，可包含 . _ @ -，创建后不可修改。</span></label>
   <label>昵称（选填）<input name="nickname" autocomplete="nickname" value="{{ nickname }}"></label>
-  <label>密码<input name="password" type="password" autocomplete="new-password" minlength="8" required><span class="help">8 至 72 字节。</span></label>
-  <label>主邮箱<input name="email" type="email" autocomplete="email" value="{{ email }}">{% if mode != "domains" %}<span class="help">选填，可在注册后设置。</span>{% endif %}</label>
-  <label>邀请码<input name="invite" autocomplete="off" value="{{ invite }}"{% if mode == "closed" %} required{% endif %}></label>
+  <label>密码<input name="password" type="password" autocomplete="new-password" required {% if error_field == "password" %}aria-invalid="true" autofocus{% endif %}><span class="help" data-password-length>8 至 72 字节，每个汉字通常占 3 字节。</span></label>
+  <label>主邮箱<input name="email" type="email" autocomplete="email" value="{{ email }}" {% if error_field == "email" %}aria-invalid="true" autofocus{% endif %}><span class="help">{% if mode == "domains" %}没有邀请码时必填。{% else %}选填，可在注册后设置。{% endif %}</span></label>
+  <label>邀请码{% if mode != "closed" %}（选填）{% endif %}<input name="invite" autocomplete="off" value="{{ invite }}"{% if mode == "closed" %} required{% endif %}{% if error_field == "invite" %} aria-invalid="true" autofocus{% endif %}></label>
   {% include "/turnstile.html" %}
   <div class="actions"><a class="button" href="{{ login_url }}">返回登录</a><button class="primary">注册</button></div>
 </form>
+<script src="/assets/account-system.js" defer></script>
 {% endblock %}

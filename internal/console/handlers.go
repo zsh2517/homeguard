@@ -12,6 +12,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -81,6 +82,7 @@ func New(s *store.Store, publicURL string, providers []ExternalProvider, nodes .
 	c.registerAudit(mux)
 	mux.HandleFunc("GET /audit/cleanup", c.authorized(true, c.auditCleanup))
 	mux.HandleFunc("GET /assets/console.css", renderer.Styles)
+	mux.HandleFunc("GET /assets/console.js", renderer.ConsoleScript)
 	mux.HandleFunc("GET /assets/site-editor.js", renderer.SiteScript)
 	mux.HandleFunc("GET /assets/password-actions.js", renderer.PasswordScript)
 	mux.HandleFunc("GET /login", c.login)
@@ -88,6 +90,7 @@ func New(s *store.Store, publicURL string, providers []ExternalProvider, nodes .
 	mux.HandleFunc("POST /logout", checkedForm(c.logout))
 	mux.HandleFunc("GET /{$}", c.authorized(false, c.home))
 	mux.HandleFunc("GET /profile", c.authorized(false, c.profile))
+	mux.HandleFunc("POST /profile", audit.Manage(s.DB, "console", "user.profile", checkedForm(c.authorized(false, c.saveProfile))))
 	mux.HandleFunc("POST /profile/nickname", audit.Manage(s.DB, "console", "user.nickname", checkedForm(c.authorized(false, c.saveProfileNickname))))
 	mux.HandleFunc("POST /profile/emails", audit.Manage(s.DB, "console", "user.emails", checkedForm(c.authorized(false, c.saveProfileEmails))))
 	mux.HandleFunc("GET /sites", c.authorized(true, c.sites))
@@ -189,19 +192,38 @@ func (c console) render(w http.ResponseWriter, r *http.Request, status int, page
 	case "profile.html":
 		data["section"] = "profile"
 	}
+	if r.Method == http.MethodGet && status == http.StatusOK {
+		switch page {
+		case "sites.html", "users.html", "external-app.html":
+			if r.URL.Query().Get("saved") == "1" {
+				data["notice"] = map[string]string{"sites.html": "站点设置已保存。", "users.html": "用户信息已保存。", "external-app.html": "应用设置已保存。"}[page]
+			}
+		case "site.html":
+			switch r.URL.Query().Get("saved") {
+			case "site":
+				data["password_notice"] = "站点设置已保存，可以管理独立密码了。"
+			case "password":
+				data["password_notice"] = "独立密码已保存。"
+			}
+		}
+	}
 	if err := c.renderer.Render(w, status, page, data); err != nil {
 		log.Printf("render %s: %v", page, err)
 		http.Error(w, "无法显示页面", 500)
 	}
 }
 
-// The only external-to-console continuation is the local provider's authorization endpoint.
+// Keep return targets to known read-only pages. In particular, do not accept
+// launch/redirect endpoints, escaped paths, network-path references or POSTs.
+var consoleReturn = regexp.MustCompile(`^/(sites(/new|/[0-9]+/edit)?|users(/new|/[0-9]+/edit)?|nodes(/[0-9]+/(install|proxy-config))?|audit(/cleanup)?|profile|apps(/[A-Za-z0-9_-]+)?|system(/(registration|invitations|filing|proxy|captcha|mail|misc))?)$`)
+
 func continuation(raw string) (string, bool) {
 	if raw == "" {
 		return "", true
 	}
 	u, err := url.ParseRequestURI(raw)
-	if err != nil || u.IsAbs() || u.Host != "" || u.EscapedPath() != "/oidc/authorize" || u.Fragment != "" {
+	if err != nil || u.IsAbs() || u.Host != "" || strings.ContainsAny(raw, "#\\") ||
+		(u.EscapedPath() != "/oidc/authorize" && !consoleReturn.MatchString(u.EscapedPath())) {
 		return "", false
 	}
 	return u.RequestURI(), true
@@ -218,6 +240,9 @@ func (c console) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := map[string]any{"title": "登录", "continue_path": next, "external_providers": c.external.loginOptions(), "control_origin": c.origin}
+	if r.Method == http.MethodGet && r.URL.Query().Get("expired") == "1" {
+		data["error"] = "登录已过期，本次操作没有保存。请重新登录后再试。"
+	}
 	data["register_url"] = registerURL(next)
 	data["registered"] = r.Method == http.MethodGet && r.URL.Query().Get("registered") == "1"
 	destination := next
@@ -298,7 +323,15 @@ func (c console) authorized(admin bool, next userHandler) http.HandlerFunc {
 		user, session, err := c.store.ControlSession(r.Context(), r)
 		if errors.Is(err, sql.ErrNoRows) {
 			audit.ManagementFailed(r, "login_required")
-			http.Redirect(w, r, "/login", 303)
+			target := "/login"
+			if r.Method == http.MethodGet {
+				if next, ok := continuation(r.URL.RequestURI()); ok {
+					target += "?" + url.Values{"continue": {next}}.Encode()
+				}
+			} else if r.Method == http.MethodPost {
+				target += "?expired=1"
+			}
+			http.Redirect(w, r, target, http.StatusSeeOther)
 			return
 		}
 		if err != nil {
@@ -329,7 +362,10 @@ func (c console) home(w http.ResponseWriter, r *http.Request, u store.User) {
 }
 
 func (c console) profile(w http.ResponseWriter, r *http.Request, u store.User) {
-	c.renderProfile(w, r, u, http.StatusOK, "", nil)
+	c.renderProfile(w, r, u, http.StatusOK, "", map[string]any{
+		"profile_saved": r.URL.Query().Get("saved") == "1",
+		"passkey_saved": r.URL.Query().Get("added") == "1",
+	})
 }
 
 func (c console) renderProfile(w http.ResponseWriter, r *http.Request, u store.User, status int, message string, overrides map[string]any) {
@@ -360,12 +396,29 @@ func (c console) sites(w http.ResponseWriter, r *http.Request, u store.User) {
 		dbFailure(w, err)
 		return
 	}
-	c.render(w, r, 200, "sites.html", map[string]any{"title": "站点管理", "user": u, "sites": siteRows(sites)})
+	nodes, err := c.store.GatewayNodes(r.Context())
+	if err != nil {
+		dbFailure(w, err)
+		return
+	}
+	names := make(map[int64]string, len(nodes))
+	for _, node := range nodes {
+		names[node.ID] = node.Name
+	}
+	rows := siteRows(sites)
+	for i := range rows {
+		for _, id := range rows[i].NodeIDs {
+			rows[i].NodeNames = append(rows[i].NodeNames, names[id])
+		}
+	}
+	c.render(w, r, 200, "sites.html", map[string]any{"title": "站点管理", "user": u, "sites": rows, "nodes": nodes})
 }
 
 type siteRow struct {
 	store.Site
 	HostLabel string
+	NodeNames []string
+	AuditURL  string
 }
 
 func siteRows(sites []store.Site) []siteRow {
@@ -388,7 +441,7 @@ func siteRows(sites []store.Site) []siteRow {
 				}
 			}
 		}
-		rows = append(rows, siteRow{Site: site, HostLabel: host})
+		rows = append(rows, siteRow{Site: site, HostLabel: host, AuditURL: "/audit?site=" + url.QueryEscape(site.Domain)})
 	}
 	return rows
 }
@@ -489,7 +542,7 @@ func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.
 		if msg == "" {
 			_, err := c.store.SaveUserProfile(r.Context(), account, hash, optionalField(r, "nickname"), optionalField(r, "primary_email"))
 			if err == nil {
-				http.Redirect(w, r, "/users", 303)
+				http.Redirect(w, r, "/users?saved=1", http.StatusSeeOther)
 				return
 			}
 			status, msg = formResult(err)
@@ -524,6 +577,10 @@ func submittedSite(form url.Values, id int64) (store.Site, error) {
 		}
 	}
 	readIdentityHeaderForm(form, &v)
+	if form.Has("aliases") {
+		// Empty text explicitly clears aliases. Older forms can omit the field.
+		v.Aliases = []string{}
+	}
 	for line := range strings.SplitSeq(form.Get("aliases"), "\n") {
 		if origin := strings.TrimSpace(line); origin != "" {
 			v.Aliases = append(v.Aliases, origin)
@@ -591,10 +648,10 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 			saved, err = c.store.SaveSite(r.Context(), normalized)
 			if err == nil {
 				if (id == 0 || r.PostForm.Get("after_save") == "passwords") && normalized.PasswordAuth && normalized.Policy != "public" {
-					http.Redirect(w, r, passwordAnchor(saved.ID), http.StatusSeeOther)
+					http.Redirect(w, r, fmt.Sprintf("/sites/%d/edit?saved=site#passwords", saved.ID), http.StatusSeeOther)
 					return
 				}
-				http.Redirect(w, r, "/sites", 303)
+				http.Redirect(w, r, "/sites?saved=1", http.StatusSeeOther)
 				return
 			}
 			status, msg = formResult(err)
@@ -630,9 +687,19 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 			privatePolicy, v.UserAuth, v.PasswordAuth = stored.PrivateAccess()
 		} else if !v.UserAuth {
 			privatePolicy, _, _ = stored.PrivateAccess()
+			v.Policy = privatePolicy
 		}
 		if v.AllowedUserIDs == nil {
 			v.AllowedUserIDs = stored.AllowedUserIDs
+		}
+		if v.Aliases == nil {
+			v.Aliases = stored.Aliases
+		}
+		if v.NodeIDs == nil {
+			v.NodeIDs = stored.NodeIDs
+		}
+		if v.AccessLogMode == "" {
+			v.AccessLogMode = stored.AccessLogMode
 		}
 	} else if v.Policy == "public" {
 		privatePolicy, v.UserAuth = "allowlist", true

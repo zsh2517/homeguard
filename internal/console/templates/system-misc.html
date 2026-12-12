@@ -1,9 +1,10 @@
 {% extends "/system-base.html" %}
 {% block settings %}
-<form class="editor" method="post" action="/system/misc">
+<form class="editor" method="post" action="/system/misc" data-dirty-guard>
   {% include "/csrf.html" %}
   <h2 class="text-xl font-semibold">杂项设置</h2>
   <label class="toggle"><input type="checkbox" name="show_site_name_on_error"{% if misc.ShowSiteNameOnError %} checked{% endif %}>错误页面显示站点名称</label>
+  <p class="help">关闭后，未授权访问等错误页面会隐藏站点名称。正常登录页仍将显示站点名称。</p>
   <div class="actions"><button class="primary">保存杂项设置</button></div>
 </form>
 {% endblock %}

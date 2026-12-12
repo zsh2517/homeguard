@@ -3,7 +3,9 @@ package console
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"log"
@@ -16,8 +18,13 @@ import (
 	"homelab-gateway/internal/store"
 )
 
+//go:embed static/nodes.js
+var nodesScript []byte
+
 func (c console) registerNodes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /nodes", c.authorized(true, c.listNodes))
+	mux.HandleFunc("GET /nodes/status", c.authorized(true, c.nodeStatus))
+	mux.HandleFunc("GET /assets/nodes.js", func(w http.ResponseWriter, r *http.Request) { serveScript(w, r, nodesScript) })
 	mux.HandleFunc("GET /nodes/{id}/proxy-config", c.authorized(true, c.exportNodeProxy))
 	mux.HandleFunc("POST /nodes/{id}/proxy-config", c.managed("node.export_proxy", c.exportNodeProxy))
 	mux.HandleFunc("GET /assets/node-proxy-export.js", func(w http.ResponseWriter, r *http.Request) { serveScript(w, r, nodeProxyExportScript) })
@@ -85,6 +92,7 @@ func (c console) renameNode(w http.ResponseWriter, r *http.Request, u store.User
 type gatewayNodeRow struct {
 	store.GatewayNode
 	Seen       string
+	SeenUnix   int64
 	Status     string
 	Sites      []store.Site
 	Upgrade    nodeUpgradeView
@@ -92,12 +100,12 @@ type gatewayNodeRow struct {
 }
 
 type nodeUpgradeView struct {
-	Version, Status, Hint string
-	ShowButton, Available bool
+	Version, TargetVersion, Status, Hint string
+	ShowButton, Available                bool
 }
 
 func nodeUpgrade(id int64, live nodelink.UpgradeStatus) nodeUpgradeView {
-	view := nodeUpgradeView{Version: live.Version}
+	view := nodeUpgradeView{Version: live.Version, TargetVersion: live.TargetVersion}
 	if view.Version == "" {
 		view.Version = "—"
 	}
@@ -171,6 +179,11 @@ func (c console) changeNode(w http.ResponseWriter, r *http.Request, upgrading bo
 		request = manager.RequestUpgrade
 		status := manager.UpgradeStatus(id)
 		audit.ManagementSettings(r.Context(), "version="+status.Version+" target_version="+status.TargetVersion)
+		// Forms opened before this release do not include the selected version.
+		if r.PostForm.Has("target_version") && r.PostForm.Get("target_version") != status.TargetVersion {
+			http.Error(w, "目标版本已变更，请刷新节点管理页面并重新确认。", http.StatusConflict)
+			return
+		}
 	}
 	if err := request(id, func() error { return c.recordNodeAction(r, id, targetName) }); err != nil {
 		if errors.Is(err, errNodeActionAudit) {
@@ -299,6 +312,62 @@ func (c console) listNodes(w http.ResponseWriter, r *http.Request, u store.User)
 	c.renderNodes(w, r, u, 200, "", store.GatewayNode{}, "")
 }
 
+func (c console) nodeRow(n store.GatewayNode) gatewayNodeRow {
+	row := gatewayNodeRow{GatewayNode: n, Status: "未连接", Seen: "—"}
+	var seen time.Time
+	if n.LastSeen != nil {
+		seen = *n.LastSeen
+	}
+	online := false
+	version := nodelink.UpgradeStatus{State: "offline"}
+	if c.nodes.Manager != nil {
+		live, connected := c.nodes.Manager.LastSeen(n.ID)
+		if live.After(seen) {
+			seen = live
+		}
+		online = connected
+		version = c.nodes.Manager.UpgradeStatus(n.ID)
+	}
+	row.Upgrade = nodeUpgrade(n.ID, version)
+	row.CanRestart = online && version.CanRestart && n.ID != store.SelfNodeID
+	if !seen.IsZero() {
+		row.Seen = seen.In(auditZone).Format("2006-01-02 15:04:05 -07:00")
+		row.SeenUnix = seen.Unix()
+		row.Status = "离线"
+	}
+	if online {
+		row.Status = "在线"
+	}
+	if version.Restarting {
+		row.Status = "重启中"
+	}
+	return row
+}
+
+// Keep polling independent of the site list, credentials and staged binary checksum.
+func (c console) nodeStatus(w http.ResponseWriter, r *http.Request, _ store.User) {
+	w.Header().Set("Cache-Control", "no-store")
+	nodes, err := c.store.GatewayNodes(r.Context())
+	if err != nil {
+		dbFailure(w, err)
+		return
+	}
+	type snapshot struct {
+		Name, Status, Seen string
+		SeenUnix           int64
+		CanRestart         bool
+		Upgrade            nodeUpgradeView
+	}
+	result := make(map[int64]snapshot, len(nodes))
+	for _, n := range nodes {
+		row := c.nodeRow(n)
+		result[n.ID] = snapshot{n.Name, row.Status, row.Seen, row.SeenUnix, row.CanRestart, row.Upgrade}
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_ = json.NewEncoder(w).Encode(result)
+}
+
 func (c console) createNode(w http.ResponseWriter, r *http.Request, u store.User) {
 	node, token, err := c.store.CreateNode(r.Context(), r.PostForm.Get("name"))
 	if err != nil {
@@ -327,39 +396,26 @@ func (c console) renderNodes(w http.ResponseWriter, r *http.Request, u store.Use
 		}
 	}
 	rows := make([]gatewayNodeRow, 0, len(nodes))
+	online, updates := 0, 0
 	for _, n := range nodes {
-		row := gatewayNodeRow{GatewayNode: n, Status: "未连接", Seen: "—", Sites: byNode[n.ID]}
-		var seen time.Time
-		if n.LastSeen != nil {
-			seen = *n.LastSeen
+		row := c.nodeRow(n)
+		row.Sites = byNode[n.ID]
+		if row.Status == "在线" {
+			online++
 		}
-		online := false
-		version := nodelink.UpgradeStatus{State: "offline"}
-		if c.nodes.Manager != nil {
-			live, connected := c.nodes.Manager.LastSeen(n.ID)
-			if live.After(seen) {
-				seen = live
-			}
-			online = connected
-			version = c.nodes.Manager.UpgradeStatus(n.ID)
-		}
-		row.Upgrade = nodeUpgrade(n.ID, version)
-		row.CanRestart = online && version.CanRestart && n.ID != store.SelfNodeID
-		if !seen.IsZero() {
-			row.Seen = seen.In(auditZone).Format("2006-01-02 15:04:05 -07:00")
-			row.Status = "离线"
-		}
-		if online {
-			row.Status = "在线"
-		}
-		if version.Restarting {
-			row.Status = "重启中"
+		if row.Upgrade.Available {
+			updates++
 		}
 		rows = append(rows, row)
 	}
 	data := map[string]any{"title": "节点管理", "section": "nodes", "nodes": rows, "user": u, "error": msg,
+		"online": online, "updates": updates,
 		"created_name": credentialNode.Name, "created_id": credentialNode.ID, "token": token, "control_url": c.origin, "control_version": c.nodes.Version,
 		"can_restart_control": c.nodes.RestartControl != nil, "control_update": c.stagedControlUpdate()}
+	if status >= http.StatusBadRequest && r.URL.Path == "/nodes" {
+		data["new_name"] = r.PostForm.Get("name")
+		data["create_failed"] = true
+	}
 	if status == http.StatusCreated && token != "" {
 		command, err := defaultNodeInstallCommand(c.origin, token)
 		if err != nil {

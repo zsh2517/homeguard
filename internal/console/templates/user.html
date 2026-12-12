@@ -1,12 +1,12 @@
 {% extends "/base.html" %}
 {% block content %}
 <h1 class="mb-5">{% if account.ID %}编辑用户{% else %}新建用户{% endif %}</h1>
-<form class="editor" method="post" action="{{ action }}">
+<form class="editor" method="post" action="{{ action }}" data-dirty-guard{% if error %} data-unsaved{% endif %}>
   {% include "/csrf.html" %}
-  <label>用户名<input required name="username" autocomplete="off" value="{{ account.Username }}" {% if account.ID %}readonly{% else %}autofocus{% endif %}><span class="help">创建后不可修改。</span></label>
+  <label>用户名<input required name="username" autocomplete="off" value="{{ account.Username }}" {% if account.ID %}readonly{% else %}autofocus maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._@\-]{0,63}"{% endif %}><span class="help">以英文字母或数字开头，后续可使用 . _ @ -，最多 64 个字符。创建后不可修改。</span></label>
   <label>昵称<input name="nickname" autocomplete="nickname" value="{{ account.Nickname }}"></label>
   <label>{% if account.ID %}新密码（留空保留现有密码）{% else %}密码{% endif %}
-    <input type="password" name="password" autocomplete="new-password" {% if not account.ID %}required{% endif %}></label>
+    <input type="password" name="password" autocomplete="new-password" {% if not account.ID %}required{% endif %}><span class="help">密码须为 8 至 72 字节。</span></label>
   {% include "/email-field.html" %}
   <label>角色<select name="role">
     <option value="user" {% if account.Role == "user" %}selected{% endif %}>普通用户</option>

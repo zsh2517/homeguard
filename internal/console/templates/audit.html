@@ -1,31 +1,89 @@
 {% extends "/base.html" %}
 {% block content %}
-<div class="heading"><h1>审计</h1><a class="button" href="/audit/cleanup">手动清理指引</a></div>
-<form method="get" action="/audit" class="card grid gap-3 p-5 sm:grid-cols-3">
-  <label>事件<select name="kind"><option value="">全部事件</option>{% for item in kinds %}<option value="{{ item.Value }}"{% if filter.Kind == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
-  <label>结果<select name="result"><option value="">全部结果</option>{% for item in results %}<option value="{{ item.Value }}"{% if filter.Result == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
-  <label>方式或来源<select name="method"><option value="">全部方式</option>{% for item in methods %}<option value="{{ item.Value }}"{% if filter.Method == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
-  <label>管理操作<select name="operation"><option value="">全部操作</option>{% for item in operations %}<option value="{{ item.Value }}"{% if filter.Operation == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
-  <label>操作对象<input name="target" placeholder="名称或对象 ID" value="{{ filter.Target }}"></label>
-  <label>站点域名<input name="site" value="{{ filter.Site }}"></label>
-  <label>外部应用<input name="app" placeholder="应用名称、ID 或 Client ID" value="{{ filter.App }}"></label>
-  <label>用户名<input name="username" value="{{ filter.Username }}"></label>
-  <label>来源 IP 或网段<input name="ip" value="{{ filter.IP }}"></label>
-  <label>开始时间（UTC+8）<input type="datetime-local" name="from" value="{{ from }}"></label>
-  <label>结束时间（UTC+8）<input type="datetime-local" name="until" value="{{ until }}"></label>
-  <label>原因代码<input name="reason" value="{{ filter.Reason }}"></label>
-  <label>HTTP 方法<input name="request_method" placeholder="GET" value="{{ filter.RequestMethod }}"></label>
-  <label>路径包含<input name="path" placeholder="/photos" value="{{ filter.RequestPath }}"></label>
-  <label>查询参数包含<input name="query" placeholder="view=grid" value="{{ filter.RequestQuery }}"></label>
-  <div class="flex items-center gap-2"><button class="primary">查询</button><a class="button" href="/audit">重置</a></div>
+<div class="heading"><h1>审计日志</h1><a class="button" href="/audit/cleanup">手动清理指引</a></div>
+<form method="get" action="/audit" class="card audit-filters" id="audit-filters">
+  <div class="audit-primary">
+    <label>事件<select name="kind"><option value="">全部事件</option>{% for item in kinds %}<option value="{{ item.Value }}"{% if filter.Kind == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
+    <label>结果<select name="result"><option value="">全部结果</option>{% for item in results %}<option value="{{ item.Value }}"{% if filter.Result == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
+    <label>站点域名<input name="site" value="{{ filter.Site }}" placeholder="nas.example.net"></label>
+    <label>用户名<input name="username" value="{{ filter.Username }}" autocomplete="off"></label>
+    <label>来源 IP 或网段<input name="ip" value="{{ filter.IP }}" placeholder="192.168.1.0/24"{% if error == "请输入有效的 IP 或网段" %} aria-invalid="true" autofocus{% endif %}></label>
+  </div>
+  <div class="audit-dates">
+    <label hidden id="quick-range">快捷时间<select>
+      <option value="all">不限时间</option>
+      <option value="15">最近 15 分钟</option><option value="60">最近 1 小时</option>
+      <option value="1440">最近 24 小时</option><option value="today">今天</option>
+      <option value="10080">最近 7 天</option><option value="custom">自定义时间</option>
+    </select></label>
+    <label>开始时间（UTC+8）<input type="datetime-local" name="from" value="{{ from }}"></label>
+    <label>结束时间（UTC+8）<input type="datetime-local" name="until" value="{{ until }}"></label>
+    <div class="node-tools"><button class="primary">查询</button><a class="button" href="/audit">重置</a></div>
+  </div>
+  <details class="audit-advanced"{% if advanced_count %} open{% endif %}>
+    <summary>高级筛选{% if advanced_count %}（已使用 {{ advanced_count }} 项）{% endif %}</summary>
+    <div class="audit-conditions">
+      <label>方式或来源<select name="method"><option value="">全部方式</option>{% for item in methods %}<option value="{{ item.Value }}"{% if filter.Method == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
+      <label>管理操作<select name="operation"><option value="">全部操作</option>{% for item in operations %}<option value="{{ item.Value }}"{% if filter.Operation == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
+      <label>操作对象<input name="target" placeholder="名称或对象 ID" value="{{ filter.Target }}"></label>
+      <label>外部应用<input name="app" placeholder="应用名称、ID 或 Client ID" value="{{ filter.App }}"></label>
+      <label>原因代码<input name="reason" value="{{ filter.Reason }}"></label>
+      <label>HTTP 方法<input name="request_method" placeholder="GET" value="{{ filter.RequestMethod }}"></label>
+      <label>路径包含<input name="path" placeholder="/photos" value="{{ filter.RequestPath }}"></label>
+      <label>查询参数包含<input name="query" placeholder="view=grid" value="{{ filter.RequestQuery }}"></label>
+    </div>
+  </details>
 </form>
 {% if entries %}
-<div class="sheet mt-5"><table class="w-full text-left text-sm"><thead><tr><th>时间（UTC+8）</th><th>事件 / 方式</th><th>站点 / 用户</th><th>请求</th><th>来源 IP</th><th>结果 / 原因</th><th>凭据</th></tr></thead>
-<tbody>{% for entry in entries %}<tr><td>{{ entry.When }}</td><td>{% if entry.Operation %}{{ entry.Operation }}{% else %}{{ entry.Kind }}{% endif %}<span class="help">{{ entry.Method }}</span>{% if entry.TargetID or entry.TargetName %}<span class="help">对象：{{ entry.TargetName }}{% if entry.TargetID %} #{{ entry.TargetID }}{% endif %}</span>{% endif %}
-{% if entry.Settings %}<details class="help"><summary class="cursor-pointer">已保存的设置</summary><span class="break-all">{{ entry.Settings }}</span></details>{% endif %}</td>
-<td>{{ entry.Site }}<span class="help">{{ entry.Username }}</span></td><td>{% if entry.RequestMethod %}<code>{{ entry.RequestMethod }} {{ entry.RequestPath }}{% if entry.RequestQuery %}?{{ entry.RequestQuery }}{% endif %}</code>{% else %}—{% endif %}</td><td>{{ entry.IP }}</td><td>{{ entry.Result }}<span class="help">{{ entry.Reason }}</span></td>
-<td>{% if entry.CanReveal %}<form method="post" action="{{ action }}" data-password-actions><input type="hidden" name="audit_id" value="{{ entry.ID }}">{% set revealed_password = entry.Secret %}{% set hide_url = action %}{% include "/password-actions.html" %}</form>{% elif entry.Masked %}********{% else %}—{% endif %}</td></tr>{% endfor %}</tbody></table></div>
-<div class="actions">{% if prev %}<a class="button" href="{{ prev }}">上一页</a>{% endif %}{% if next %}<a class="button" href="{{ next }}">下一页</a>{% endif %}</div>
-{% else %}<p class="card mt-5 p-5">没有匹配的审计记录。</p>{% endif %}
+<div class="card audit-results">
+  <table aria-label="审计记录">
+    <thead><tr><th>时间（UTC+8）</th><th>事件 / 方式</th><th>站点 / 用户</th><th>来源 IP</th><th>结果</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for entry in entries %}
+    <tr>
+      <td>{{ entry.When }}</td>
+      <td>{% if entry.Operation %}{{ entry.Operation }}{% else %}{{ entry.Kind }}{% endif %}<span class="help">{{ entry.Method }}</span></td>
+      <td>{{ entry.Site }}<span class="help">{{ entry.Username }}</span>{% if entry.TargetName %}<span class="help">对象：{{ entry.TargetName }}</span>{% elif not entry.Site and not entry.Username %}—{% endif %}</td>
+      <td>{% if entry.IP %}{{ entry.IP }}{% else %}—{% endif %}</td>
+      <td><span class="badge{% if entry.Result == "成功" %} badge-ok{% elif entry.Result == "失败" %} badge-danger{% endif %}">{{ entry.Result }}</span>
+        {% if entry.Explanation %}<span class="help">{{ entry.Explanation }}</span>{% endif %}
+      </td>
+      <td>
+        <details{% if entry.Secret %} open{% endif %}>
+          <summary>详情</summary>
+          <dl class="audit-detail">
+            <dt>事件类型</dt><dd>{{ entry.Kind }}{% if entry.Method %} · {{ entry.Method }}{% endif %}</dd>
+            {% if entry.TargetID or entry.TargetName %}<dt>操作对象</dt><dd>{{ entry.TargetName }}{% if entry.TargetID %} #{{ entry.TargetID }}{% endif %}</dd>{% endif %}
+            {% if entry.RequestMethod %}<dt>请求</dt><dd><code>{{ entry.RequestMethod }} {{ entry.RequestPath }}{% if entry.RequestQuery %}?{{ entry.RequestQuery }}{% endif %}</code></dd>{% endif %}
+            {% if entry.Reason %}<dt>原因代码</dt><dd><code>{{ entry.Reason }}</code></dd>{% endif %}
+            {% if entry.Settings %}<dt>已保存的设置</dt><dd><code>{{ entry.Settings }}</code></dd>{% endif %}
+            {% if entry.CanReveal or entry.Masked %}
+            <dt>凭据</dt>
+            <dd>{% if entry.CanReveal %}
+              <form method="post" action="{{ action }}" data-password-actions><input type="hidden" name="audit_id" value="{{ entry.ID }}">{% set revealed_password = entry.Secret %}{% set hide_url = action %}{% include "/password-actions.html" %}</form>
+            {% else %}********{% endif %}</dd>
+            {% endif %}
+          </dl>
+        </details>
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% elif not error %}
+<div class="card empty-state mt-5">
+  {% if prev %}<p>此页已超出当前记录范围。</p><a class="button" href="{{ first }}">返回第一页</a>
+  {% else %}<p>没有匹配的审计记录。</p><a class="button" href="/audit">清除筛选条件</a>{% endif %}
+</div>
+{% endif %}
+{% if prev or next %}
+<nav class="audit-pages" aria-label="审计分页">
+  <span>第 {{ filter.Page }} 页</span>
+  {% if prev %}<a class="button" href="{{ prev }}">上一页</a>{% endif %}
+  {% if next %}<a class="button" href="{{ next }}">下一页</a>{% endif %}
+</nav>
+{% endif %}
+<script src="/assets/audit.js" defer></script>
 <script src="/assets/password-actions.js" defer></script>
 {% endblock %}

@@ -12,12 +12,12 @@ import (
 )
 
 func TestContinuation(t *testing.T) {
-	for _, ok := range []string{"", "/oidc/authorize?client_id=2&state=abc"} {
+	for _, ok := range []string{"", "/oidc/authorize?client_id=2&state=abc", "/sites/42/edit", "/audit?site=gallery.test&result=failure", "/system/mail", "/users"} {
 		if path, valid := continuation(ok); !valid || path != ok {
 			t.Errorf("rejected %q", ok)
 		}
 	}
-	for _, bad := range []string{"//elsewhere.test/oidc/authorize", "http://elsewhere.test/oidc/authorize", "/sites", "/oidc/%61uthorize", "/oidc/authorize/../sites"} {
+	for _, bad := range []string{"//elsewhere.test/oidc/authorize", "http://elsewhere.test/oidc/authorize", "/sites/2/delete", "/oidc/%61uthorize", "/oidc/authorize/../sites", "/apps/sample/launch", "/login", "/sites%2fnew", "/sites#evil", "/sites/../audit", "/logout"} {
 		if _, valid := continuation(bad); valid {
 			t.Errorf("accepted %q", bad)
 		}
@@ -69,7 +69,7 @@ func TestConsoleLoginForm(t *testing.T) {
 	}
 	anon := httptest.NewRecorder()
 	handler.ServeHTTP(anon, httptest.NewRequest("GET", "/users", nil))
-	if anon.Code != 303 || anon.Header().Get("Location") != "/login" {
+	if anon.Code != 303 || anon.Header().Get("Location") != "/login?continue=%2Fusers" {
 		t.Errorf("anonymous visitor reached management page: %d", anon.Code)
 	}
 }

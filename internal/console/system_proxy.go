@@ -17,7 +17,10 @@ func (c console) proxySettings(w http.ResponseWriter, r *http.Request, u store.U
 	mode, ranges := policy.Mode, policy.Ranges()
 	status, message := http.StatusOK, ""
 	if r.Method == http.MethodPost {
-		mode, ranges = r.PostForm.Get("mode"), r.PostForm.Get("trusted_proxies")
+		mode = r.PostForm.Get("mode")
+		if mode != "direct" || r.PostForm.Has("trusted_proxies") {
+			ranges = r.PostForm.Get("trusted_proxies")
+		}
 		proposed, err := clientip.ParsePolicy(mode, ranges)
 		if err != nil {
 			status, message = http.StatusBadRequest, err.Error()

@@ -2,7 +2,7 @@
 {% block content %}
 <div class="heading"><h1>{{ title }}</h1><a class="button" href="/apps">返回应用列表</a></div>
 {% if secret %}<section class="editor mb-5"><label>客户端密钥（Client secret）<input readonly value="{{ secret }}" autocomplete="off"></label><p class="help">请将密钥保存到应用的 OIDC 配置中，本次显示后只能重新生成。</p></section>{% endif %}
-<form class="editor" method="post" action="{{ action }}">
+<form class="editor" method="post" action="{{ action }}" data-dirty-guard{% if error %} data-unsaved{% endif %}>
   {% include "/csrf.html" %}
   <label>应用名称<input required name="name" maxlength="200" value="{{ app.Name }}"></label>
   {% if app.ClientID %}<label>客户端标识（Client ID）<input readonly value="{{ app.ClientID }}"></label><label>服务发现地址<input readonly value="{{ discovery }}"></label>{% endif %}
@@ -24,13 +24,16 @@
     <option value="first" {% if app.ConsentPolicy == "first" %}selected{% endif %}>首次授权，增加权限时再次确认</option>
     <option value="never" {% if app.ConsentPolicy == "never" %}selected{% endif %}>无需显式授权</option>
   </select></label>
-  <fieldset><legend>允许的用户</legend>
+  <fieldset class="app-members"><legend>允许的用户</legend>
     <label class="toggle"><input type="radio" name="access" value="all" {% if app.AllUsers %}checked{% endif %}>所有用户</label>
     <label class="toggle"><input type="radio" name="access" value="selected" {% if not app.AllUsers %}checked{% endif %}>指定用户</label>
-    <div class="grid gap-1">{% for account in users %}<label class="toggle"><input type="checkbox" name="allowed_user" value="{{ account.ID }}" {% if account.ID in app.AllowedUserIDs %}checked{% endif %}>{{ account.Username }}</label>{% endfor %}</div>
+    <p class="help">允许所有用户时，已保存的指定名单暂停生效。切回指定用户后可继续使用。</p>
+    <div class="user-list"><input type="search" hidden data-member-filter="app-users" aria-label="搜索用户" placeholder="搜索用户名">
+      <div class="member-grid" id="app-users">{% for account in users %}<label class="toggle"><input type="checkbox" name="allowed_user" value="{{ account.ID }}" {% if account.ID in app.AllowedUserIDs %}checked{% endif %}>{{ account.Username }}{% if not account.Enabled %}（已停用）{% endif %}</label>{% endfor %}</div>
+    </div>
   </fieldset>
   <label class="toggle"><input type="checkbox" name="enabled" {% if app.Enabled %}checked{% endif %}>启用应用</label>
   <div class="actions"><a class="button" href="/apps">取消</a><button class="primary">保存</button></div>
 </form>
-{% if app.ClientID and app.ClientType == "confidential" %}<form class="editor mt-5" method="post" action="/apps/{{ app.ClientID }}/rotate">{% include "/csrf.html" %}<p class="help">轮换后旧密钥立即失效，请同步更新外部应用。</p><button class="button">轮换客户端密钥</button></form>{% endif %}
+{% if app.ClientID and app.ClientType == "confidential" %}<form class="editor mt-5" method="post" action="/apps/{{ app.ClientID }}/rotate" data-confirm="轮换「{{ app.Name }}」的密钥后，旧密钥立即失效。">{% include "/csrf.html" %}<p class="help">轮换后旧密钥立即失效，请同步更新外部应用。</p><button class="button danger">轮换客户端密钥</button></form>{% endif %}
 {% endblock %}

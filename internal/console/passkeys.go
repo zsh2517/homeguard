@@ -155,7 +155,7 @@ func (p passkeyService) finishRegister(w http.ResponseWriter, r *http.Request, u
 		dbFailure(w, err)
 		return
 	}
-	passkeyJSON(w, map[string]string{"redirect": "/profile#passkeys"})
+	passkeyJSON(w, map[string]string{"redirect": "/profile?added=1#passkeys"})
 }
 func (p passkeyService) remove(w http.ResponseWriter, r *http.Request, u store.User) {
 	id, ok := formID(w, r)
