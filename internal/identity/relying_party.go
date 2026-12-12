@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -155,14 +156,14 @@ func admissionFailure(w http.ResponseWriter, r *http.Request, site store.Site, s
 	siteError(w, site, path, status, "无法访问站点", message)
 }
 
-func (s *Service) begin(w http.ResponseWriter, r *http.Request, site store.Site, path string, silent bool, notice string) {
+func (s *Service) begin(w http.ResponseWriter, r *http.Request, site store.Site, path string, silent bool, login loginState) {
 	state, nonce, browser := randomValue(), randomValue(), randomValue()
 	verifier := oauth2.GenerateVerifier()
 	// Expiry indexes keep cleanup independent of active sessions.
 	_, err := s.db.DB.ExecContext(r.Context(), `WITH old_requests AS (DELETE FROM oidc_requests WHERE expires_at <= now()),
         old_grants AS (DELETE FROM oidc_grants WHERE expires_at <= now()), old_sessions AS (`+store.PruneSiteSessionsSQL+`)
         INSERT INTO oidc_requests(state_hash,browser_hash,site_id,nonce,verifier,return_path,silent,login_notice)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, digest(state), flowBinding(site, browser), site.ID, nonce, verifier, path, silent, passwordNotice(notice))
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, digest(state), flowBinding(site, browser), site.ID, nonce, verifier, path, silent, passwordNotice(login.notice))
 	if err != nil {
 		unavailable(w, site, err)
 		return
@@ -172,6 +173,13 @@ func (s *Service) begin(w http.ResponseWriter, r *http.Request, site store.Site,
 	options := []oauth2.AuthCodeOption{oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)}
 	if silent {
 		options = append(options, oauth2.SetAuthURLParam("prompt", "none"))
+	} else if login.outcome == "denied" {
+		// Require a fresh sign-in without logging the previous account out.
+		// The only continuation is our own freshly generated OIDC request.
+		cfg.Endpoint.AuthURL = authorizePath
+		params := url.Values{"reauth": {"1"}, "continue": {cfg.AuthCodeURL(state, options...)}}
+		http.Redirect(w, r, s.issuer+"/login?"+params.Encode(), http.StatusSeeOther)
+		return
 	}
 	http.Redirect(w, r, cfg.AuthCodeURL(state, options...), http.StatusSeeOther)
 }

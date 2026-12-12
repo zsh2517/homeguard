@@ -3,10 +3,12 @@ package integration
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -73,6 +75,7 @@ func TestSiteAccountProbeAndExpiredPassword(t *testing.T) {
 	probe(admin, alias, "same-site", "denied", false)
 	probe(admin, "http://unlisted.test", "cross-site", "forbidden", false)
 	target := alias + "/photos?item=7&sort=recent"
+	var switchPage response
 	for i, client := range []*http.Client{guest, admin} {
 		first := request(t, client, "GET", target, nil, 200)
 		status := 200
@@ -83,10 +86,31 @@ func TestSiteAccountProbeAndExpiredPassword(t *testing.T) {
 		if returned.url.Path != "/_gateway/login" || returned.url.Host != first.url.Host || returned.url.Query().Get("checked") != "1" || !strings.Contains(string(returned.body), `action="/_gateway/login"`) {
 			t.Fatal("silent OIDC without permission must return once to the local password form")
 		}
+		if client == admin {
+			link := regexp.MustCompile(`href="([^"]+)">切换账户登录`).FindSubmatch(returned.body)
+			if link == nil {
+				t.Fatal("no account switch offered to a signed-in but unauthorized visitor")
+			}
+			switchPage = request(t, client, "GET", alias+html.UnescapeString(string(link[1])), nil, 200)
+			assertLoginPage(t, switchPage, control)
+			if switchPage.url.Query().Get("reauth") != "1" {
+				t.Fatal("account switch must prompt even with an existing session")
+			}
+		}
 	}
 	payload["allowed_user_ids"] = []int64{me.ID}
 	request(t, admin, "PUT", control+"/api"+sitePath, payload, 200)
 	probe(admin, alias, "cross-site", "available", false)
+	resumed := submitForm(t, admin, switchPage, control+"/login", url.Values{
+		"username": {"admin"}, "password": {os.Getenv("GATEWAY_TEST_ADMIN_PASSWORD")},
+		"continue": {switchPage.url.Query().Get("continue")},
+	})
+	if resumed.url.String() != target {
+		t.Fatal("explicit sign-in lost the original alias or query parameters")
+	}
+	// Resume the independent-password test with a clean site session.
+	admin = browser(t)
+	request(t, admin, "POST", control+"/api/login", map[string]string{"username": "admin", "password": os.Getenv("GATEWAY_TEST_ADMIN_PASSWORD")}, 200)
 	password := "local-" + tag
 	edit := request(t, admin, "GET", control+sitePath+"/edit", nil, 200)
 	edit = submitForm(t, admin, edit, control+sitePath+"/passwords", url.Values{"name": {"fixture"}, "password": {password}})

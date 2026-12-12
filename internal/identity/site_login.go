@@ -166,8 +166,9 @@ func (s *Service) loginForm(w http.ResponseWriter, r *http.Request, site store.S
 		data["csrf_token"] = s.formToken(browser, site, path)
 	}
 	if site.UserAuth {
+		data["switch_account"] = state.outcome == "denied"
 		data["account_url"] = state.location(accountPath, path)
-		if !state.checked {
+		if !state.checked && state.outcome != "denied" {
 			data["probe_url"] = s.issuer + "/oidc/account-status?" + url.Values{"site_id": {strconv.FormatInt(site.ID, 10)}}.Encode()
 			data["silent_url"] = state.location(accountPath, path) + "&prompt=none"
 			denied := loginState{notice: state.notice, checked: true, outcome: "denied"}
@@ -206,7 +207,7 @@ func (s *Service) siteLogin(w http.ResponseWriter, r *http.Request, site store.S
 			siteError(w, site, path, 403, "账户登录已关闭", "此站点尚未启用账户登录。")
 			return
 		}
-		s.begin(w, r, site, path, query.Get("prompt") == "none", state.notice)
+		s.begin(w, r, site, path, query.Get("prompt") == "none", state)
 		return
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {

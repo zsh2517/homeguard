@@ -188,7 +188,7 @@ func TestSilentReturnPreservesPasswordAndPermissionFeedback(t *testing.T) {
 	rec := httptest.NewRecorder()
 	svc.Admit(rec, httptest.NewRequest(http.MethodGet, site.PublicURL+state.location(loginPath, path), nil), site)
 	body := rec.Body.String()
-	if rec.Code != 403 || !strings.Contains(body, "密码已过期") || !strings.Contains(body, "没有访问此站点的权限") || strings.Contains(body, "data-probe=") || !strings.Contains(body, "使用账户登录") || !strings.Contains(body, "使用独立密码登录") {
+	if rec.Code != 403 || !strings.Contains(body, "密码已过期") || !strings.Contains(body, "没有访问此站点的权限") || strings.Contains(body, "data-probe=") || !strings.Contains(body, "切换账户登录") || !strings.Contains(body, "使用独立密码登录") {
 		t.Fatal("silent return did not preserve explanations and manual methods")
 	}
 	bad := loginState{notice: "untrusted", outcome: "<details>"}
