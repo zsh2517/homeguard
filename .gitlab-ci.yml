@@ -74,6 +74,8 @@ postgres:
       CREATE ROLE :"runtime_role" LOGIN PASSWORD 'ci_app';
       REVOKE ALL ON DATABASE :"db_name" FROM PUBLIC;
       GRANT CONNECT ON DATABASE :"db_name" TO "ci-owner", :"runtime_role";
+      -- Only TestPrivateAccessMigration needs temporary tables.
+      GRANT TEMPORARY ON DATABASE :"db_name" TO "ci-owner";
       ALTER SCHEMA public OWNER TO "ci-owner";
       REVOKE ALL ON SCHEMA public FROM PUBLIC;
       GRANT USAGE ON SCHEMA public TO :"runtime_role";
@@ -82,6 +84,10 @@ postgres:
       SQL
     - ./gateway migrate status
     - GATEWAY_MIGRATION_TEST_DATABASE_URL="$MIGRATION_DATABASE_URL" ./gateway-migration-tests -test.run '^TestPrivateAccessMigration$' -test.v
+    - |
+      psql -X -v ON_ERROR_STOP=1 <<'SQL'
+      REVOKE TEMPORARY ON DATABASE :"DBNAME" FROM "ci-owner";
+      SQL
     - test "$(psql -XAtqc "SELECT to_regclass('public.schema_migrations') IS NULL")" = t
     - env -u MIGRATION_RUNTIME_ROLE ./gateway migrate up
     - env -u DATABASE_URL ./gateway migrate up
