@@ -10,7 +10,7 @@ stages: [verify, integration, package, release]
 
 console-assets:
   stage: verify
-  image: mirror.gcr.io/library/node:22-alpine
+  image: node:22-alpine
   script:
     - for script in internal/console/static/*.js; do node --check "$script" || exit 1; done
     - npx --yes tailwindcss@3.4.17 -i internal/console/styles.css -o /tmp/console.css --content "./internal/console/templates/*.html,./internal/console/static/*.js" --minify
@@ -18,7 +18,7 @@ console-assets:
 
 go:
   stage: verify
-  image: mirror.gcr.io/library/golang:1.27.4-bookworm
+  image: golang:1.27.4-bookworm
   variables:
     CGO_ENABLED: "0"
     GOPROXY: "https://goproxy.cn|https://proxy.golang.org|direct"
@@ -44,9 +44,9 @@ go:
 postgres:
   stage: integration
   needs: [go]
-  image: mirror.gcr.io/library/postgres:18.7-alpine
+  image: postgres:18.7-alpine
   services:
-    - name: mirror.gcr.io/library/postgres:18.7-alpine
+    - name: postgres:18.7-alpine
       alias: postgres
   variables:
     GIT_STRATEGY: empty
@@ -117,7 +117,7 @@ postgres:
 
 package-linux-amd64:
   stage: package
-  image: mirror.gcr.io/library/postgres:18.7-alpine
+  image: postgres:18.7-alpine
   needs:
     - job: console-assets
       artifacts: false
@@ -142,7 +142,7 @@ package-linux-amd64:
 
 release-linux-amd64:
   stage: release
-  image: mirror.gcr.io/library/golang:1.27.4-bookworm
+  image: golang:1.27.4-bookworm
   needs: [package-linux-amd64]
   rules:
     - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
