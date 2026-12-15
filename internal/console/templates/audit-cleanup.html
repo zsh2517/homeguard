@@ -1,8 +1,8 @@
 {% extends "/base.html" %}
 {% block content %}
-<div class="heading"><h1>手动清理指引</h1><a class="button" href="/audit">返回审计</a></div>
+<div class="heading"><h1>{{ title }}</h1><a class="button" href="/{{ section }}">返回{% if request_logs %}访问日志{% else %}审计{% endif %}</a></div>
 <p class="mb-5 text-slate-600">选择保留时长和记录范围，生成供数据库管理员手动执行的 PostgreSQL 语句。</p>
-<form method="get" action="/audit/cleanup" class="card grid gap-4 p-5 sm:grid-cols-3">
+<form method="get" action="/{{ section }}/cleanup" class="card grid gap-4 p-5 sm:grid-cols-3">
   <input type="hidden" name="generate" value="1">
   <label>保留时长<select name="retention">
     {% for value in ["7","30","90","180","365"] %}<option value="{{ value }}" {% if form.Retention == value %}selected{% endif %}>最近 {{ value }} 天</option>{% endfor %}
@@ -11,6 +11,14 @@
   <label>自定义天数<input type="number" name="days" min="1" step="1" value="{{ form.Days }}"><span class="help">保留时长选「自定义天数」时填写，至少 1 天。</span></label>
   <label>记录范围<select name="scope">
     <option value="all" {% if form.Scope == "all" %}selected{% endif %}>全部记录</option>
+    {% if request_logs %}
+    <option value="basic" {% if form.Scope == "basic" %}selected{% endif %}>仅基础记录</option>
+    <option value="detailed" {% if form.Scope == "detailed" %}selected{% endif %}>仅详细记录</option>
+  </select></label>
+  <label>HTTP 状态<select name="result">
+    <option value="any" {% if form.Result == "any" %}selected{% endif %}>全部状态</option>
+    {% for value in ["1xx","2xx","3xx","4xx","5xx"] %}<option value="{{ value }}" {% if form.Result == value %}selected{% endif %}>{{ value }}</option>{% endfor %}
+    {% else %}
     <option value="access" {% if form.Scope == "access" %}selected{% endif %}>仅站点访问</option>
     <option value="access_path" {% if form.Scope == "access_path" %}selected{% endif %}>仅带请求路径的站点访问</option>
     <option value="login" {% if form.Scope == "login" %}selected{% endif %}>全部登录事件</option>
@@ -25,20 +33,21 @@
     <option value="any" {% if form.Result == "any" %}selected{% endif %}>全部结果</option>
     <option value="success" {% if form.Result == "success" %}selected{% endif %}>成功</option>
     <option value="failure" {% if form.Result == "failure" %}selected{% endif %}>失败</option>
+    {% endif %}
   </select></label>
   <label>站点范围<select name="site_mode">
-    <option value="all" {% if form.SiteMode == "all" %}selected{% endif %}>全部站点及无站点记录</option>
+    <option value="all" {% if form.SiteMode == "all" %}selected{% endif %}>全部站点{% if not request_logs %}及无站点记录{% endif %}</option>
     <option value="id" {% if form.SiteMode == "id" %}selected{% endif %}>单个站点 ID（含历史入口）</option>
     <option value="domain" {% if form.SiteMode == "domain" %}selected{% endif %}>单个历史入口域名</option>
   </select></label>
   <label>站点 ID<input type="number" min="1" name="site_id" value="{{ form.SiteID }}"><span class="help">站点编辑地址中的数字 ID 可覆盖此站点全部入口。无站点 ID 的事件不参与匹配。</span></label>
-  <label>历史入口域名<input name="domain" placeholder="nas.home.arpa" value="{{ form.Domain }}"><span class="help">按审计记录当时的主机名精确匹配，包含已移除的入口。</span></label>
+  <label>历史入口域名<input name="domain" placeholder="nas.home.arpa" value="{{ form.Domain }}"><span class="help">按记录当时的主机名精确匹配，包含已移除的入口。</span></label>
   <div class="flex items-center"><button class="primary">生成 SQL</button></div>
 </form>
 
 <section class="card mt-5 grid gap-3 p-5">
   <h2 class="text-xl font-semibold">连接数据库</h2>
-  <p>在能访问 PostgreSQL 的管理机上，使用部署时的数据库地址、端口、库名和 TLS 设置。清理需要对 <code>public.audit_events</code> 具有 SELECT 和 DELETE 权限，可使用迁移账号或 DBA 指定的维护账号。</p>
+  <p>在能访问 PostgreSQL 的管理机上，使用部署时的数据库地址、端口、库名和 TLS 设置。清理需要对 <code>{% if request_logs %}public.access_logs{% else %}public.audit_events{% endif %}</code> 具有 SELECT 和 DELETE 权限，可使用迁移账号或 DBA 指定的维护账号。</p>
   <p>在数据库管理工具中填写这些连接信息，或将以下命令中的大写占位符换成实际值，通过 <code>psql</code> 连接。</p>
   <textarea aria-label="数据库连接命令" readonly rows="2" class="font-mono text-sm" spellcheck="false">psql -X -h 'DB_HOST' -p 'DB_PORT' -U 'MAINTENANCE_ROLE' -d 'DB_NAME'</textarea>
 </section>

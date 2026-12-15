@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"homelab-gateway/internal/audit"
@@ -53,6 +54,25 @@ func passwordExpiry(value string) (*time.Time, error) {
 
 func passwordAnchor(id int64) string { return fmt.Sprintf("/sites/%d/edit#passwords", id) }
 
+// Group credentials share the same controls, but are always scoped to their
+// owner by the store. Never treat a group ID as a site ID in the audit.
+func groupCredential(r *http.Request) bool { return strings.HasPrefix(r.URL.Path, "/site-groups/") }
+func credentialBack(r *http.Request, id int64) string {
+	if groupCredential(r) {
+		return fmt.Sprintf("/site-groups/%d/edit#passwords", id)
+	}
+	return passwordAnchor(id)
+}
+func savedCredential(w http.ResponseWriter, r *http.Request, ownerID, passwordID int64) {
+	if groupCredential(r) {
+		audit.ManagementTarget(r, passwordID, 0, fmt.Sprintf("网站组 #%d", ownerID))
+	} else {
+		audit.ManagementTarget(r, passwordID, ownerID, "")
+	}
+	target := strings.Replace(credentialBack(r, ownerID), "#", "?saved=password#", 1)
+	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
 func passwordID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("password"), 10, 64)
 	if err != nil || id < 1 {
@@ -73,7 +93,7 @@ func (c console) passwordError(w http.ResponseWriter, r *http.Request, user stor
 	default:
 		status, msg = formResult(err)
 	}
-	c.render(w, r, status, "password.html", map[string]any{"user": user, "title": "站点密码", "error": msg, "back": passwordAnchor(siteID)})
+	c.render(w, r, status, "password.html", map[string]any{"user": user, "title": "站点密码", "error": msg, "back": credentialBack(r, siteID)})
 }
 
 func (c console) createPassword(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -86,13 +106,16 @@ func (c console) createPassword(w http.ResponseWriter, r *http.Request, user sto
 		c.passwordError(w, r, user, id, store.ErrBadInput)
 		return
 	}
-	password, err := c.store.CreateSitePassword(r.Context(), id, r.PostForm.Get("name"), r.PostForm.Get("password"), expiry)
+	create := c.store.CreateSitePassword
+	if groupCredential(r) {
+		create = c.store.CreateSiteGroupPassword
+	}
+	password, err := create(r.Context(), id, r.PostForm.Get("name"), r.PostForm.Get("password"), expiry)
 	if err != nil {
 		c.passwordError(w, r, user, id, err)
 		return
 	}
-	audit.ManagementTarget(r, password.ID, id, "")
-	http.Redirect(w, r, fmt.Sprintf("/sites/%d/edit?saved=password#passwords", id), http.StatusSeeOther)
+	savedCredential(w, r, id, password.ID)
 }
 
 func (c console) editPassword(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -109,12 +132,16 @@ func (c console) editPassword(w http.ResponseWriter, r *http.Request, user store
 		c.passwordError(w, r, user, siteID, store.ErrBadInput)
 		return
 	}
-	err = c.store.UpdateSitePassword(r.Context(), siteID, id, r.PostForm.Get("name"), r.PostForm.Has("enabled"), expiry)
+	update := c.store.UpdateSitePassword
+	if groupCredential(r) {
+		update = c.store.UpdateSiteGroupPassword
+	}
+	err = update(r.Context(), siteID, id, r.PostForm.Get("name"), r.PostForm.Has("enabled"), expiry)
 	if err != nil {
 		c.passwordError(w, r, user, siteID, err)
 		return
 	}
-	http.Redirect(w, r, fmt.Sprintf("/sites/%d/edit?saved=password#passwords", siteID), http.StatusSeeOther)
+	savedCredential(w, r, siteID, id)
 }
 
 func (c console) revealPassword(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -126,7 +153,12 @@ func (c console) revealPassword(w http.ResponseWriter, r *http.Request, user sto
 	if !ok {
 		return
 	}
-	secret, err := c.store.RevealSitePassword(r.Context(), siteID, id)
+	reveal := c.store.RevealSitePassword
+	if groupCredential(r) {
+		reveal = c.store.RevealSiteGroupPassword
+		audit.ManagementTarget(r, id, 0, fmt.Sprintf("网站组 #%d", siteID))
+	}
+	secret, err := reveal(r.Context(), siteID, id)
 	if err != nil {
 		c.passwordError(w, r, user, siteID, err)
 		return
@@ -135,7 +167,7 @@ func (c console) revealPassword(w http.ResponseWriter, r *http.Request, user sto
 		plaintextPassword(w, secret)
 		return
 	}
-	c.render(w, r, 200, "password.html", map[string]any{"user": user, "title": "查看站点密码", "secret": secret, "reveal_url": r.URL.Path, "back": passwordAnchor(siteID)})
+	c.render(w, r, 200, "password.html", map[string]any{"user": user, "title": "查看站点密码", "secret": secret, "reveal_url": r.URL.Path, "back": credentialBack(r, siteID)})
 }
 
 func plaintextPassword(w http.ResponseWriter, secret string) {

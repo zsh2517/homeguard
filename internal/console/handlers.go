@@ -80,6 +80,8 @@ func New(s *store.Store, publicURL string, providers []ExternalProvider, nodes .
 	c.registerExternal(mux)
 	c.registerExternalApps(mux)
 	c.registerAudit(mux)
+	c.registerAccessLogs(mux)
+	c.registerGroups(mux)
 	mux.HandleFunc("GET /audit/cleanup", c.authorized(true, c.auditCleanup))
 	mux.HandleFunc("GET /assets/console.css", renderer.Styles)
 	mux.HandleFunc("GET /assets/console.js", renderer.ConsoleScript)
@@ -95,6 +97,7 @@ func New(s *store.Store, publicURL string, providers []ExternalProvider, nodes .
 	mux.HandleFunc("POST /profile/emails", audit.Manage(s.DB, "console", "user.emails", checkedForm(c.authorized(false, c.saveProfileEmails))))
 	mux.HandleFunc("GET /sites", c.authorized(true, c.sites))
 	mux.HandleFunc("GET /sites/new", c.authorized(true, c.siteForm))
+	mux.HandleFunc("GET /sites/{id}/copy", c.authorized(true, c.siteForm))
 	mux.HandleFunc("GET /sites/{id}/edit", c.authorized(true, c.siteForm))
 	mux.HandleFunc("POST /sites", c.managed("site.create", c.siteForm))
 	mux.HandleFunc("POST /sites/{id}", c.managed("site.update", c.siteForm))
@@ -198,10 +201,10 @@ func (c console) render(w http.ResponseWriter, r *http.Request, status int, page
 			if r.URL.Query().Get("saved") == "1" {
 				data["notice"] = map[string]string{"sites.html": "站点设置已保存。", "users.html": "用户信息已保存。", "external-app.html": "应用设置已保存。"}[page]
 			}
-		case "site.html":
+		case "site.html", "site-group.html":
 			switch r.URL.Query().Get("saved") {
 			case "site":
-				data["password_notice"] = "站点设置已保存，可以管理独立密码了。"
+				data["password_notice"] = "设置已保存，可以管理独立密码了。"
 			case "password":
 				data["password_notice"] = "独立密码已保存。"
 			}
@@ -215,7 +218,7 @@ func (c console) render(w http.ResponseWriter, r *http.Request, status int, page
 
 // Keep return targets to known read-only pages. In particular, do not accept
 // launch/redirect endpoints, escaped paths, network-path references or POSTs.
-var consoleReturn = regexp.MustCompile(`^/(sites(/new|/[0-9]+/edit)?|users(/new|/[0-9]+/edit)?|nodes(/[0-9]+/(install|proxy-config))?|audit(/cleanup)?|profile|apps(/[A-Za-z0-9_-]+)?|system(/(registration|invitations|filing|proxy|captcha|mail|misc))?)$`)
+var consoleReturn = regexp.MustCompile(`^/(sites(/new|/[0-9]+/(edit|copy))?|(site-groups|user-groups)(/new|/[0-9]+/edit)?|access-logs(/cleanup)?|users(/new|/[0-9]+/edit)?|nodes(/[0-9]+/(install|proxy-config))?|audit(/cleanup)?|profile|apps(/[A-Za-z0-9_-]+)?|system(/(registration|sessions|invitations|filing|proxy|captcha|mail|misc))?)$`)
 
 func continuation(raw string) (string, bool) {
 	if raw == "" {
@@ -271,7 +274,7 @@ func (c console) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data["username"] = username
-	_, token, err := c.store.LoginRequest(r, username, password)
+	_, session, err := c.store.LoginRequest(r, username, password)
 	if errors.Is(err, store.ErrCredentials) {
 		data["error"] = "用户名或密码不正确。"
 		c.render(w, r, 401, "login.html", data)
@@ -281,12 +284,12 @@ func (c console) login(w http.ResponseWriter, r *http.Request) {
 		dbFailure(w, err)
 		return
 	}
-	setControlCookie(w, token)
+	setControlCookie(w, session)
 	http.Redirect(w, r, destination, 303)
 }
 
-func setControlCookie(w http.ResponseWriter, token string) {
-	http.SetCookie(w, &http.Cookie{Name: store.ControlCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(store.SessionLifetime.Seconds())})
+func setControlCookie(w http.ResponseWriter, session store.IssuedSession) {
+	http.SetCookie(w, &http.Cookie{Name: store.ControlCookie, Value: session.Token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: session.MaxAge})
 }
 
 func (c console) logout(w http.ResponseWriter, r *http.Request) {
@@ -405,20 +408,37 @@ func (c console) sites(w http.ResponseWriter, r *http.Request, u store.User) {
 	for _, node := range nodes {
 		names[node.ID] = node.Name
 	}
+	d, err := c.permissionDirectory(r.Context())
+	if err != nil {
+		dbFailure(w, err)
+		return
+	}
 	rows := siteRows(sites)
 	for i := range rows {
+		d.describe(&rows[i])
 		for _, id := range rows[i].NodeIDs {
 			rows[i].NodeNames = append(rows[i].NodeNames, names[id])
 		}
 	}
-	c.render(w, r, 200, "sites.html", map[string]any{"title": "站点管理", "user": u, "sites": rows, "nodes": nodes})
+	c.render(w, r, 200, "sites.html", map[string]any{"title": "站点管理", "user": u, "sites": rows, "nodes": nodes, "users": d.users, "user_groups": d.groups, "site_groups": d.sites, "selected_group": optionalGroupFilter(r)})
+}
+
+func optionalGroupFilter(r *http.Request) int64 {
+	id, err := strconv.ParseInt(r.URL.Query().Get("group"), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return id
 }
 
 type siteRow struct {
 	store.Site
-	HostLabel string
-	NodeNames []string
-	AuditURL  string
+	HostLabel                             string
+	NodeNames                             []string
+	AuditURL                              string
+	GroupName, Accounts, GroupIDs, Access string
+	NoPassword                            bool
+	Local, Inherited                      grantSummary
 }
 
 func siteRows(sites []store.Site) []siteRow {
@@ -441,7 +461,7 @@ func siteRows(sites []store.Site) []siteRow {
 				}
 			}
 		}
-		rows = append(rows, siteRow{Site: site, HostLabel: host, AuditURL: "/audit?site=" + url.QueryEscape(site.Domain)})
+		rows = append(rows, siteRow{Site: site, HostLabel: host, Local: permissionDirectory{}.siteSummary(site), AuditURL: "/audit?site=" + url.QueryEscape(site.Domain)})
 	}
 	return rows
 }
@@ -452,7 +472,12 @@ func (c console) users(w http.ResponseWriter, r *http.Request, u store.User) {
 		dbFailure(w, err)
 		return
 	}
-	c.render(w, r, 200, "users.html", map[string]any{"title": "用户管理", "user": u, "users": users})
+	groups, err := c.store.UserGroups(r.Context())
+	if err != nil {
+		dbFailure(w, err)
+		return
+	}
+	c.render(w, r, 200, "users.html", map[string]any{"title": "用户管理", "user": u, "users": users, "user_groups": groups})
 }
 
 // An absent path parameter identifies a create form; an explicit zero or malformed ID never does.
@@ -492,6 +517,9 @@ func formResult(err error) (status int, message string) {
 	if errors.As(err, &pg) {
 		switch pg.Code {
 		case "23505":
+			if strings.Contains(pg.ConstraintName, "group") {
+				return 409, "组名称已被占用。"
+			}
 			return 409, "用户名或站点域名已被占用。"
 		case "23503":
 			return 400, "选中的用户或站点已不存在。"
@@ -525,6 +553,13 @@ func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.
 		account.PrimaryEmail = r.PostForm.Get("primary_email")
 		account.Role = r.PostForm.Get("role")
 		account.Enabled = r.PostForm.Has("enabled")
+		if r.PostForm.Has("user_groups_present") {
+			var err error
+			account.UserGroupIDs, err = selectedIDs(r.PostForm, "user_group_ids")
+			if err != nil {
+				status, msg = formResult(err)
+			}
+		}
 		if r.PostForm.Has("emails") {
 			emailLines = r.PostForm.Get("emails")
 			account.Emails = submittedEmails(emailLines)
@@ -560,12 +595,36 @@ func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.
 		}
 		emailLines = secondaryEmailLines(account)
 	}
-	c.render(w, r, status, "user.html", map[string]any{"title": title, "user": current, "account": account, "action": action, "error": msg, "primary_email": account.PrimaryEmail, "email_lines": emailLines})
+	groups, err := c.store.UserGroups(r.Context())
+	if err != nil {
+		dbFailure(w, err)
+		return
+	}
+	c.render(w, r, status, "user.html", map[string]any{"user_groups": groups, "title": title, "user": current, "account": account, "action": action, "error": msg, "primary_email": account.PrimaryEmail, "email_lines": emailLines})
 }
 
 func submittedSite(form url.Values, id int64) (store.Site, error) {
 	v := store.Site{ID: id, Name: form.Get("name"), PublicURL: form.Get("public_url"), UpstreamURL: form.Get("upstream_url"), UpstreamHostMode: form.Get("upstream_host_mode"), UpstreamHost: form.Get("upstream_host"), Policy: form.Get("policy"), Enabled: form.Has("enabled"), InsecureSkipVerify: form.Has("insecure_skip_verify")}
+	if form.Has("copy_source_id") {
+		source, err := strconv.ParseInt(form.Get("copy_source_id"), 10, 64)
+		if err != nil || id != 0 || source < 1 {
+			return v, errors.New("请选择有效的复制来源。")
+		}
+		ids, err := selectedIDs(form, "copy_password_ids")
+		if err != nil {
+			return v, err
+		}
+		v.Copy = &store.SiteCopy{SourceID: source, PasswordIDs: ids, Access: form.Has("copy_access"), IdentityKey: form.Has("copy_key")}
+	}
 	v.AccessLogMode = form.Get("access_log_mode")
+	v.RequestLogMode = form.Get("request_log_mode")
+	if form.Has("site_group_id") {
+		groupID, err := strconv.ParseInt(form.Get("site_group_id"), 10, 64)
+		if err != nil || groupID < 0 {
+			return v, errors.New("请选择有效的网站组。")
+		}
+		v.SiteGroupID, v.SiteGroupSet = groupID, true
+	}
 	if form.Has("node_ids_present") {
 		v.NodeIDs = []int64{}
 		for _, raw := range form["node_ids"] {
@@ -608,6 +667,13 @@ func submittedSite(form url.Values, id int64) (store.Site, error) {
 		return v, nil
 	}
 	// An editable list with no checked users is an explicit revocation.
+	if form.Has("allowed_user_groups_present") {
+		ids, err := selectedIDs(form, "allowed_user_group_ids")
+		if err != nil {
+			return v, err
+		}
+		v.AllowedUserGroupIDs = ids
+	}
 	v.AllowedUserIDs = []int64{}
 	for _, raw := range form["allowed_user_ids"] {
 		n, err := strconv.ParseInt(raw, 10, 64)
@@ -624,13 +690,14 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 	if !ok {
 		return
 	}
+	openCopy := r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/copy")
 	action := "/sites"
 	title := "新建站点"
 	if id > 0 {
 		action = fmt.Sprintf("/sites/%d", id)
 		title = "编辑站点"
 	}
-	v := store.Site{ID: id, Enabled: true, UserAuth: true, Policy: "allowlist", UpstreamHostMode: "upstream", AccessLogMode: "off", NodeIDs: []int64{store.SelfNodeID}}
+	v := store.Site{ID: id, Enabled: true, UserAuth: true, Policy: "allowlist", UpstreamHostMode: "upstream", AccessLogMode: "off", RequestLogMode: "basic", NodeIDs: []int64{store.SelfNodeID}}
 	status := 200
 	msg, field := "", ""
 	if r.Method == http.MethodPost {
@@ -659,9 +726,21 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 		if v.IdentityHeaderKey != "" {
 			msg += " 请在再次保存前重新填写加密密钥。"
 			v.IdentityHeaderKey = ""
+			if v.Copy != nil {
+				v.Copy.IdentityKey = false
+			}
+			if id == 0 && v.IdentityHeaders != nil && v.IdentityHeaders.Enabled {
+				v.IdentityHeaders.Enabled = false
+				msg += " 为避免发送明文，身份传递已关闭，请在填写密钥后重新启用。"
+			}
 		}
 	}
 	privatePolicy := v.Policy
+	if v.Copy != nil {
+		id = v.Copy.SourceID
+	}
+	copying := openCopy || v.Copy != nil
+	var copyKeyAvailable bool
 	if id > 0 {
 		// The administrator can edit disabled sites and their current grants.
 		stored, err := c.store.SiteForEdit(r.Context(), id)
@@ -673,12 +752,16 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 			dbFailure(w, err)
 			return
 		}
+		copyKeyAvailable = stored.IdentityHeaders != nil && stored.IdentityHeaders.HasKey
 		if r.Method != http.MethodPost {
 			v = stored
 		} else if v.IdentityHeaders == nil {
 			v.IdentityHeaders = stored.IdentityHeaders
 		} else if stored.IdentityHeaders != nil {
 			v.IdentityHeaders.HasKey = stored.IdentityHeaders.HasKey
+		}
+		if v.Copy != nil && !v.Copy.Access {
+			stored = store.Site{Policy: "allowlist", UserAuth: true}
 		}
 		// Only populate inactive controls on the editor copy. Validation errors
 		// must preserve explicit changes (including an empty active list).
@@ -688,6 +771,15 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 		} else if !v.UserAuth {
 			privatePolicy, _, _ = stored.PrivateAccess()
 			v.Policy = privatePolicy
+		}
+		if v.AllowedUserGroupIDs == nil {
+			v.AllowedUserGroupIDs = stored.AllowedUserGroupIDs
+		}
+		if !v.SiteGroupSet {
+			v.SiteGroupID = stored.SiteGroupID
+		}
+		if v.RequestLogMode == "" {
+			v.RequestLogMode = stored.RequestLogMode
 		}
 		if v.AllowedUserIDs == nil {
 			v.AllowedUserIDs = stored.AllowedUserIDs
@@ -704,6 +796,23 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 	} else if v.Policy == "public" {
 		privatePolicy, v.UserAuth = "allowlist", true
 	}
+	if copying {
+		v.ID = 0
+		action, title = "/sites", "复制新建站点"
+		if openCopy {
+			v.Name += "（副本）"
+			v.Copy = &store.SiteCopy{SourceID: id, Access: true, IdentityKey: copyKeyAvailable}
+		}
+		v.ActivePasswordCount = 0
+		if v.IdentityHeaders != nil {
+			v.IdentityHeaders.HasKey = false
+			if v.Copy.IdentityKey && !copyKeyAvailable {
+				v.Copy.IdentityKey = false
+				v.IdentityHeaders.Enabled = false
+				msg += " 原密钥不可用，已关闭身份传递。"
+			}
+		}
+	}
 	if v.IdentityHeaders == nil {
 		defaults := store.DefaultIdentityHeaders()
 		v.IdentityHeaders = &defaults
@@ -713,7 +822,7 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 		dbFailure(w, err)
 		return
 	}
-	users, err := c.store.Users(r.Context())
+	d, err := c.permissionDirectory(r.Context())
 	if err != nil {
 		dbFailure(w, err)
 		return
@@ -726,8 +835,13 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 			return
 		}
 		passwords = passwordRows(items)
+		if openCopy {
+			for _, p := range passwords {
+				v.Copy.PasswordIDs = append(v.Copy.PasswordIDs, p.ID)
+			}
+		}
 	}
-	c.render(w, r, status, "site.html", map[string]any{"title": title, "user": current, "site": v, "nodes": nodes, "aliases": strings.Join(v.Aliases, "\n"), "users": users, "passwords": passwords, "action": action, "error": msg, "error_field": field, "private_policy": privatePolicy, "identity_fields": identityHeaderFields(v.IdentityHeaders)})
+	c.render(w, r, status, "site.html", map[string]any{"title": title, "user": current, "site": v, "nodes": nodes, "aliases": strings.Join(v.Aliases, "\n"), "users": d.users, "site_groups": d.siteGroupRows(nil), "user_groups": d.groups, "copying": copying, "open_copy": openCopy, "copy_key_available": copyKeyAvailable, "passwords": passwords, "action": action, "error": msg, "error_field": field, "private_policy": privatePolicy, "identity_fields": identityHeaderFields(v.IdentityHeaders)})
 }
 
 func (c console) deleteSite(w http.ResponseWriter, r *http.Request, _ store.User) {

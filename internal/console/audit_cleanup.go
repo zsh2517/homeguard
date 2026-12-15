@@ -57,6 +57,10 @@ func historicalDomain(value string) (string, bool) {
 }
 
 func cleanupSQL(f cleanupForm) (preview, deletion string, err error) {
+	return logCleanupSQL(f, false)
+}
+
+func logCleanupSQL(f cleanupForm, requests bool) (preview, deletion string, err error) {
 	daysText := f.Retention
 	switch f.Retention {
 	case "7", "30", "90", "180", "365":
@@ -79,26 +83,47 @@ func cleanupSQL(f cleanupForm) (preview, deletion string, err error) {
 		age = fmt.Sprintf("CURRENT_TIMESTAMP - occurred_at > make_interval(days => %d)", days)
 	}
 	conditions := []string{age}
-	switch f.Scope {
-	case "all":
-	case "access", "access_path":
-		conditions = append(conditions, "kind = 'site_access'")
-		if f.Scope == "access_path" {
-			conditions = append(conditions, "request_path <> ''")
+	table := "public.audit_events"
+	if requests {
+		table = "public.access_logs"
+		switch f.Scope {
+		case "all":
+		case "basic":
+			conditions = append(conditions, "details IS NULL")
+		case "detailed":
+			conditions = append(conditions, "details IS NOT NULL")
+		default:
+			return "", "", errors.New("不支持该记录范围。")
 		}
-	case "login":
-		conditions = append(conditions, "kind IN ('account_login', 'oidc_login', 'site_password', 'external_authorization')")
-	case "account_login", "oidc_login", "site_password", "registration", "management", "external_authorization":
-		conditions = append(conditions, "kind = '"+f.Scope+"'")
-	default:
-		return "", "", errors.New("不支持该记录范围。")
-	}
-	switch f.Result {
-	case "any":
-	case "success", "failure":
-		conditions = append(conditions, "result = '"+f.Result+"'")
-	default:
-		return "", "", errors.New("不支持该事件结果。")
+		switch f.Result {
+		case "any":
+		case "1xx", "2xx", "3xx", "4xx", "5xx":
+			conditions = append(conditions, "status_code / 100 = "+f.Result[:1])
+		default:
+			return "", "", errors.New("不支持该 HTTP 状态。")
+		}
+	} else {
+		switch f.Scope {
+		case "all":
+		case "access", "access_path":
+			conditions = append(conditions, "kind = 'site_access'")
+			if f.Scope == "access_path" {
+				conditions = append(conditions, "request_path <> ''")
+			}
+		case "login":
+			conditions = append(conditions, "kind IN ('account_login', 'oidc_login', 'site_password', 'external_authorization')")
+		case "account_login", "oidc_login", "site_password", "registration", "management", "external_authorization":
+			conditions = append(conditions, "kind = '"+f.Scope+"'")
+		default:
+			return "", "", errors.New("不支持该记录范围。")
+		}
+		switch f.Result {
+		case "any":
+		case "success", "failure":
+			conditions = append(conditions, "result = '"+f.Result+"'")
+		default:
+			return "", "", errors.New("不支持该事件结果。")
+		}
 	}
 	if (f.SiteID != "" && f.SiteMode != "id") || (f.Domain != "" && f.SiteMode != "domain") {
 		return "", "", errors.New("已填写的站点 ID 或域名与站点范围不符。")
@@ -121,17 +146,32 @@ func cleanupSQL(f cleanupForm) (preview, deletion string, err error) {
 		return "", "", errors.New("不支持该站点匹配方式。")
 	}
 	where := "\nWHERE " + strings.Join(conditions, "\n  AND ") + ";"
-	preview = "BEGIN ISOLATION LEVEL REPEATABLE READ;\nSET LOCAL TIME ZONE 'UTC';\nSELECT COUNT(*) AS matching_rows\nFROM public.audit_events" + where
-	deletion = "DELETE FROM public.audit_events" + where
+	preview = "BEGIN ISOLATION LEVEL REPEATABLE READ;\nSET LOCAL TIME ZONE 'UTC';\nSELECT COUNT(*) AS matching_rows\nFROM " + table + where
+	deletion = "DELETE FROM " + table + where
 	return preview, deletion, nil
 }
 
 func (c console) auditCleanup(w http.ResponseWriter, r *http.Request, user store.User) {
+	c.logCleanup(w, r, user, false)
+}
+
+func (c console) accessLogCleanup(w http.ResponseWriter, r *http.Request, user store.User) {
+	c.logCleanup(w, r, user, true)
+}
+
+func (c console) logCleanup(w http.ResponseWriter, r *http.Request, user store.User, requests bool) {
 	f := cleanupValues(r.URL.Query())
-	data := map[string]any{"user": user, "section": "audit", "title": "手动清理指引", "form": f}
+	section, title := "audit", "手动清理指引"
+	if requests {
+		section, title = "access-logs", "访问日志清理指引"
+		if r.URL.Query().Get("scope") == "" {
+			f.Scope = "all"
+		}
+	}
+	data := map[string]any{"user": user, "section": section, "title": title, "form": f, "request_logs": requests}
 	status := http.StatusOK
 	if r.URL.Query().Has("generate") {
-		preview, deletion, err := cleanupSQL(f)
+		preview, deletion, err := logCleanupSQL(f, requests)
 		if err != nil {
 			status = http.StatusBadRequest
 			data["error"] = err.Error()

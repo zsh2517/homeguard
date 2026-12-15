@@ -6,6 +6,7 @@
 <summary>设置分类 · {{ title }}</summary>
 <nav class="settings-nav" aria-label="系统设置">
   <a href="/system/registration"{% if system_tab == "registration" %} aria-current="page"{% endif %}>注册与登录</a>
+  <a href="/system/sessions"{% if system_tab == "sessions" %} aria-current="page"{% endif %}>登录有效期</a>
   <a href="/system/invitations"{% if system_tab == "invitations" %} aria-current="page"{% endif %}>邀请码</a>
   <a href="/system/captcha"{% if system_tab == "captcha" %} aria-current="page"{% endif %}>验证码</a>
   <a href="/system/mail"{% if system_tab == "mail" %} aria-current="page"{% endif %}>邮件服务</a>

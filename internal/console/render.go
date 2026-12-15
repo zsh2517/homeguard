@@ -54,11 +54,12 @@ func NewRenderer() (*Renderer, error) {
 	cfg.AutoEscape = true
 	r := &Renderer{pages: make(map[string]*exec.Template)}
 	for _, name := range []string{
+		"groups.html", "user-group.html", "site-group.html",
 		"nodes.html", "node-delete.html", "node-proxy-export.html", "node-restart.html", "node-install.html",
 		"external-apps.html", "external-app.html", "external-app-delete.html",
 		"oidc-interaction.html",
-		"login.html", "external-error.html", "sites.html", "site.html", "users.html", "user.html", "profile.html", "password.html", "audit.html", "audit-cleanup.html", "user-delete.html",
-		"register.html", "system-registration.html", "system-invitations.html", "system-filing.html", "system-proxy.html", "system-captcha.html", "system-mail.html", "system-misc.html",
+		"login.html", "external-error.html", "sites.html", "site.html", "users.html", "user.html", "profile.html", "password.html", "access-logs.html", "audit.html", "audit-cleanup.html", "user-delete.html",
+		"register.html", "system-registration.html", "system-sessions.html", "system-invitations.html", "system-filing.html", "system-proxy.html", "system-captcha.html", "system-mail.html", "system-misc.html",
 	} {
 		page, err := exec.NewTemplate("/"+name, cfg, loader, gonja.DefaultEnvironment)
 		if err != nil {

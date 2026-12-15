@@ -274,9 +274,9 @@ func (p passkeyService) finishLogin(w http.ResponseWriter, r *http.Request) {
 		_, err = tx.ExecContext(r.Context(), `UPDATE passkeys SET credential=$3
 		WHERE rp_id=$1 AND credential_id=$2 AND user_id=$4 AND deleted_at IS NULL`, p.engine.Config.RPID, key.ID, data, account.id)
 	}
-	var raw string
+	var session store.IssuedSession
 	if err == nil {
-		raw, err = store.IssueControlSession(r.Context(), tx, account.id)
+		session, err = store.IssueControlSession(r.Context(), tx, account.id)
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -287,7 +287,7 @@ func (p passkeyService) finishLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	event.Username, event.Result, event.Reason = account.name, "success", ""
-	setControlCookie(w, raw)
+	setControlCookie(w, session)
 	passkeyJSON(w, map[string]string{"redirect": state.Continue})
 }
 

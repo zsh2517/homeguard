@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"homelab-gateway/internal/accesslog"
 	"homelab-gateway/internal/audit"
 	"homelab-gateway/internal/store"
 	"homelab-gateway/internal/turnstile"
@@ -274,14 +275,15 @@ func (s *Service) siteLogin(w http.ResponseWriter, r *http.Request, site store.S
 	}
 	session := randomValue()
 	password := r.PostForm.Get("password")
-	passwordID, err := s.db.OpenPasswordSession(r.Context(), site.ID, password, digest(session))
+	passwordID, maxAge, err := s.db.OpenPasswordSessionWithLifetime(r.Context(), site.ID, password, digest(session))
 	event := audit.Event{Kind: "site_password", Method: "password", Result: "failure"}
 	switch {
 	case err == nil:
 		event.Result = "success"
+		event.SessionRef = accesslog.SessionRef(session)
 		event.PasswordID = passwordID
 		s.record(r, site, event)
-		cookie(w, site.PublicURL, sessionCookie, session, "/", int(store.SessionLifetime.Seconds()))
+		cookie(w, site.PublicURL, sessionCookie, session, "/", maxAge)
 		redirectToSite(w, r, site, path)
 	case errors.Is(err, store.ErrSitePasswordInvalid):
 		event.Reason = "invalid_password"

@@ -1,0 +1,8 @@
+    <label hidden id="quick-range">快捷时间<select>
+      <option value="all">不限时间</option>
+      <option value="15">最近 15 分钟</option><option value="60">最近 1 小时</option>
+      <option value="1440">最近 24 小时</option><option value="today">今天</option>
+      <option value="10080">最近 7 天</option><option value="custom">自定义时间</option>
+    </select></label>
+    <label>开始时间（UTC+8）<input type="datetime-local" name="from" value="{{ from }}"></label>
+    <label>结束时间（UTC+8）<input type="datetime-local" name="until" value="{{ until }}"></label>

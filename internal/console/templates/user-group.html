@@ -1,0 +1,18 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading"><h1>{{ title }}</h1><a href="/user-groups" class="button">返回用户组</a></div>
+<form method="post" action="{{ action }}" class="editor" data-dirty-guard{% if error %} data-unsaved{% endif %}>
+  {% include "/csrf.html" %}
+  <label>用户组名称<input type="text" required name="name" value="{{ group.Name }}"></label>
+  <fieldset class="user-list"><legend>成员</legend>
+    <p class="help">一个用户可加入多个用户组。保存后，授予此组的站点和网站组权限将同步应用到成员。</p>
+    <input type="search" data-member-filter="user-members" placeholder="查找用户名或昵称" aria-label="查找成员" hidden>
+    <div id="user-members" class="member-grid">
+    {% for member in users %}
+      <label class="toggle"><input name="user_ids" type="checkbox" value="{{ member.ID }}" {% if member.ID in group.UserIDs %}checked{% endif %}>{{ member.Username }}{% if member.Nickname %} · {{ member.Nickname }}{% endif %}{% if not member.Enabled %}（已停用）{% endif %}</label>
+    {% else %}<p>暂无用户。</p>{% endfor %}
+    </div>
+  </fieldset>
+  <div class="actions"><a class="button" href="/user-groups">取消</a><button class="primary">保存用户组</button></div>
+</form>
+{% endblock %}

@@ -92,8 +92,12 @@ postgres:
     - env -u MIGRATION_RUNTIME_ROLE ./gateway migrate up
     - env -u DATABASE_URL ./gateway migrate up
     - test "$(psql -XAtqc "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname = 'ci-owner'")" = 0
-    - test "$(./gateway migrate status)" = 'version=26 dirty=false'
-    - ./gateway migrate down 1
+    - test "$(./gateway migrate status)" = 'version=29 dirty=false'
+    - |
+      before="$(psql -XAtqc "SELECT version FROM public.node_auth_revision WHERE singleton")"
+      ./gateway migrate down 4
+      after="$(psql -XAtqc "SELECT version FROM public.node_auth_revision WHERE singleton")"
+      test "$after" -gt "$before"
     - test "$(./gateway migrate status)" = 'version=25 dirty=false'
     - |
       psql "$MIGRATION_DATABASE_URL" -Xv ON_ERROR_STOP=1 <<'SQL'
@@ -102,15 +106,67 @@ postgres:
         ('rollback-request','rollback-request.test','http://rollback-request.test','http://localhost:8000','public',false,'request_no_port');
       SQL
     - ./gateway migrate up
+    - test "$(./gateway migrate status)" = 'version=29 dirty=false'
+    - ./gateway migrate down 3
     - test "$(./gateway migrate status)" = 'version=26 dirty=false'
     - test "$(psql -XAtqc "SELECT count(*) FROM sites WHERE domain IN ('rollback-request.test','rollback-upstream.test') AND policy='public' AND NOT enabled AND user_auth AND NOT password_auth AND private_policy IS NULL AND private_user_auth IS NULL AND private_password_auth IS NULL")" = 2
+    - |
+      # Simulate a version 26 deployment with both public and private sites.
+      psql "$DATABASE_URL" -Xv ON_ERROR_STOP=1 <<'SQL'
+      UPDATE sites SET access_log_mode='detailed', user_auth=false, private_policy='allowlist',
+        private_user_auth=true, private_password_auth=true WHERE domain='rollback-request.test';
+      UPDATE sites SET access_log_mode='brief', policy='allowlist', enabled=true, password_auth=true
+        WHERE domain='rollback-upstream.test';
+      INSERT INTO registration_invites(token_hash) VALUES (repeat('d',64));
+      INSERT INTO site_passwords(site_id,name,lookup_hash,ciphertext)
+        SELECT id,'legacy','fixture','cipher' FROM sites WHERE domain='rollback-upstream.test';
+      INSERT INTO site_sessions(id,site_id,site_password_id,expires_at)
+        SELECT 'legacy-session',site_id,id,'2099-01-01 00:00:00+00' FROM site_passwords WHERE name='legacy';
+      SQL
+    - ./gateway migrate up
+    - test "$(./gateway migrate status)" = 'version=29 dirty=false'
+    - |
+      psql "$DATABASE_URL" -Xv ON_ERROR_STOP=1 <<'SQL'
+      DO $$
+      BEGIN
+        IF (SELECT count(*) FROM sites WHERE site_group_id IS NULL AND request_log_mode='basic' AND (
+              (domain='rollback-request.test' AND access_log_mode='detailed' AND policy='public'
+               AND NOT enabled AND NOT user_auth AND private_policy='allowlist' AND private_user_auth AND private_password_auth)
+              OR (domain='rollback-upstream.test' AND access_log_mode='brief' AND policy='allowlist'
+               AND enabled AND user_auth AND password_auth))) <> 2 THEN
+          RAISE EXCEPTION 'upgrading changed site permissions, previous audit modes or request log defaults';
+        END IF;
+        IF NOT EXISTS (SELECT FROM session_lifetimes WHERE singleton AND control_minutes=720 AND site_minutes=720)
+          OR NOT EXISTS (SELECT FROM site_sessions WHERE id='legacy-session' AND cookie_expires_at IS NULL
+                         AND expires_at='2099-01-01 00:00:00+00')
+          OR NOT EXISTS (SELECT FROM registration_invites WHERE token_hash=repeat('d',64) AND token_cipher IS NULL) THEN
+          RAISE EXCEPTION 'session defaults or legacy credentials were not preserved';
+        END IF;
+      END $$;
+      -- Group credentials must not cause a downgrade to remove local passwords.
+      INSERT INTO site_groups(name,policy,user_auth,password_auth) VALUES ('shared','allowlist',false,true);
+      UPDATE sites SET site_group_id=(SELECT id FROM site_groups WHERE name='shared')
+        WHERE domain='rollback-upstream.test';
+      INSERT INTO site_passwords(site_group_id,name,lookup_hash,ciphertext)
+        SELECT id,'shared','shared-hash','shared-cipher' FROM site_groups WHERE name='shared';
+      INSERT INTO site_sessions(id,site_id,site_password_id,expires_at)
+        SELECT 'shared-session',s.id,p.id,now()+interval '1 hour' FROM sites s
+        JOIN site_passwords p ON p.site_group_id=s.site_group_id WHERE p.name='shared';
+      SQL
+    - ./gateway migrate down 3
+    - test "$(./gateway migrate status)" = 'version=26 dirty=false'
+    - test "$(psql -XAtqc "SELECT string_agg(id,',') FROM site_sessions")" = 'legacy-session'
+    - test "$(psql -XAtqc "SELECT string_agg(name,',') FROM site_passwords")" = 'legacy'
+    - psql "$DATABASE_URL" -Xv ON_ERROR_STOP=1 -c "UPDATE sites SET policy='public', enabled=false WHERE domain='rollback-upstream.test'"
     - ./gateway migrate down 22
     - test "$(./gateway migrate status)" = 'version=4 dirty=false'
     - test "$(psql -XAtqc "SELECT string_agg(upstream_host_mode, ',' ORDER BY domain) FROM sites WHERE domain IN ('rollback-request.test','rollback-upstream.test')")" = 'request,upstream'
     - ./gateway migrate up
+    - test "$(./gateway migrate status)" = 'version=29 dirty=false'
     - test "$(psql "$DATABASE_URL" -XAtqc "SELECT NOT dirty FROM public.schema_migrations")" = t
     - test "$(psql "$DATABASE_URL" -XAtqc "SELECT NOT has_table_privilege(current_user, 'public.schema_migrations', 'INSERT, UPDATE, DELETE, TRUNCATE') AND NOT has_any_column_privilege(current_user, 'public.schema_migrations', 'INSERT, UPDATE')")" = t
     - test "$(psql "$DATABASE_URL" -XAtqc "SELECT NOT has_table_privilege(current_user, 'public.audit_events', 'DELETE,UPDATE,TRUNCATE')")" = t
+    - test "$(psql "$DATABASE_URL" -XAtqc "SELECT NOT has_table_privilege(current_user, 'public.access_logs', 'DELETE,UPDATE,TRUNCATE')")" = t
     - |
       unset MIGRATION_DATABASE_URL MIGRATION_RUNTIME_ROLE PGPASSWORD PGUSER POSTGRES_PASSWORD
       export GATEWAY_TEST_ADMIN_PASSWORD=ci-only-password

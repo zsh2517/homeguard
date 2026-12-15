@@ -54,11 +54,11 @@
 .portal article > :last-child { align-self:end; }
 @media (min-width:768px) {
   .site-list table { table-layout:fixed; }
-  .site-list th:first-child { width:22%; }
-  .site-list th:nth-child(2) { width:21%; }
-  .site-list th:nth-child(3) { width:17%; }
+  .site-list th:first-child { width:21%; }
+  .site-list th:nth-child(2) { width:18%; }
+  .site-list th:nth-child(3) { width:24%; }
   .site-list th:nth-child(5) { width:84px; }
-  .site-list th:last-child { width:176px; }
+  .site-list th:last-child { width:178px; }
   .site-list :is(td,th) { padding-inline:10px; }
   .site-list td:nth-child(4) .badge { white-space:normal; }
   .password-table { overflow:auto; position:relative; }
@@ -66,9 +66,9 @@
 @media (min-width:768px) and (max-width:939px), (min-width:1100px) and (max-width:1199px) {
   .site-list :is(td,th) { padding-inline:7px; }
   .site-list th:first-child { width:20%; }
-  .site-list th:nth-child(2) { width:20%; }
+  .site-list th:nth-child(2) { width:17%; }
   .site-list th:nth-child(5) { width:72px; }
-  .site-list th:last-child { width:150px; }
+  .site-list th:last-child { width:149px; }
   .site-list .row-actions > a, .site-list .row-actions > button { padding-inline:5px; }
 }
 @media (max-width:999px) {
@@ -92,4 +92,44 @@
   .password-table td[data-label] { grid-template-columns:4.2rem minmax(0,1fr); }
   .password-table td[data-label]:has(input[type=datetime-local]) { grid-template-columns:minmax(0,1fr); }
   .password-table tr, .identity-fields tr { border:1px solid var(--line); padding:10px; }
+}
+
+.clip-line { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.grant-lines { display:grid; gap:4px; font-size:13px; }
+.grant-lines b { font-size:12px; color:var(--muted); font-weight:550; }
+.grant-lines .inherited, .grant-lines .inherited b { color:#0f716b; }
+.group-tag { display:inline-block; vertical-align:middle; max-width:100%; text-overflow:ellipsis; overflow:hidden; margin-left:4px; }
+.group-tag:hover { text-decoration:underline; }
+.permission-preview { display:grid; grid-template-columns:fit-content(32%) minmax(0,1fr); gap:5px 14px; padding:10px 12px; border-radius:7px; font-size:13px; background:#eef7f6; color:#154f4a; }
+.permission-preview strong { font-weight:600; }
+.grant-caution { background:#fff6dc; border-radius:7px; font-size:13px; padding:9px 12px; white-space:pre-line; color:#824708; }
+#site-members { grid-template-columns:repeat(auto-fill,minmax(min(100%,215px),1fr)); }
+.site-list td .grant-lines span { min-width:0; }
+.site-list .row-actions { display:grid; grid-template-columns:auto auto; justify-content:start; gap:4px; }
+.site-list .row-actions > :is(a, button) { min-height:29px; padding-block:3px; font-size:13px; }
+.group-list th:last-child { width:156px; }
+.group-list td .clip-line { max-width:32vw; }
+.filter-bar[data-filter-bar="site-list"] select { max-width:190px; }
+.filter-bar[data-filter-bar="site-list"] input[type=search] { max-width:none; }
+@media (min-width:768px) and (max-width:939px), (min-width:1100px) and (max-width:1199px) {
+  .site-list td { font-size:13px; }
+}
+@media (max-width:767px) {
+  .site-list .row-actions { display:flex; }
+  .site-list .row-actions > :is(a,button) { min-height:40px; }
+  .grant-lines .clip-line, .group-list td .clip-line, .site-list td[data-label] .clip-line { max-width:100%; white-space:normal; }
+  .filter-bar[data-filter-bar="site-list"] select { flex:1 1 40%; min-width:0; max-width:none; }
+}
+.copy-notice { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.6rem; margin-bottom:.75rem; }
+dialog.copy-options { width:min(36rem, 94vw); max-width:94vw; max-height:88dvh; overflow:auto; }
+.copy-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap:.4rem .75rem; margin:.9rem 0; }
+.copy-grid legend { font-weight:600; margin-bottom:.5rem; }
+.copy-grid .toggle { overflow-wrap:anywhere; align-items:start; }
+.copy-grid input { margin-top:.18rem; }
+.copy-options .actions { position:sticky; bottom:0; padding-block:.6rem; background:white; margin-top:.6rem; justify-content:flex-end; }
+.copy-options h2:focus { outline:none; }
+@media (max-width:540px) {
+  dialog.copy-options { padding:1rem; width:calc(100% - 1.25rem); }
+  .copy-grid { grid-template-columns:repeat(2,minmax(0,1fr)); font-size:.875rem; }
+  .copy-grid .toggle { font-size:inherit; }
 }

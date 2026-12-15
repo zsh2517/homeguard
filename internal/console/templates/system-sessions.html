@@ -1,0 +1,23 @@
+{% extends "/system-base.html" %}
+{% block settings %}
+<form class="editor" method="post" action="/system/sessions" data-dirty-guard{% if error %} data-unsaved{% endif %}>
+  {% include "/csrf.html" %}
+  <h2>登录有效期</h2>
+  <p class="help">默认均为 12 小时，可设置 1 分钟至 365 天。保存后仅对新签发的会话生效，已有会话沿用原到期时间。</p>
+  {% for field in fields %}
+  <div>
+    <label for="{{ field.Name }}-value">{{ field.Label }}</label>
+    <div class="grid grid-cols-[minmax(0,1fr)_6.5rem] gap-2" data-session-duration>
+      <input type="number" id="{{ field.Name }}-value" name="{{ field.Name }}_value" value="{{ field.Value }}" min="1" max="525600" step="1" aria-describedby="{{ field.Name }}-help" required {% if invalid == field.Name %}aria-invalid="true" autofocus{% endif %}>
+      <select name="{{ field.Name }}_unit" aria-label="{{ field.Label }}单位">
+        <option value="minutes" {% if field.Unit == "minutes" %}selected{% endif %}>分钟</option>
+        <option value="hours" {% if field.Unit == "hours" %}selected{% endif %}>小时</option>
+        <option value="days" {% if field.Unit == "days" %}selected{% endif %}>天</option>
+      </select>
+    </div>
+    <span class="help" id="{{ field.Name }}-help">{{ field.Help }}</span>
+  </div>
+  {% endfor %}
+  <div class="actions"><button class="primary">保存登录有效期</button></div>
+</form>
+{% endblock %}

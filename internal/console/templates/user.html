@@ -12,6 +12,17 @@
     <option value="user" {% if account.Role == "user" %}selected{% endif %}>普通用户</option>
     <option value="admin" {% if account.Role == "admin" %}selected{% endif %}>管理员</option>
   </select></label>
+  <fieldset class="user-list">
+    <legend>所属用户组</legend>
+    <input type="hidden" name="user_groups_present" value="1">
+    {% if user_groups %}
+    <input type="search" data-member-filter="membership" aria-label="查找用户组" placeholder="查找用户组" hidden>
+    <div class="member-grid" id="membership">
+      {% for g in user_groups %}<label class="toggle"><input type="checkbox" name="user_group_ids" value="{{ g.ID }}" {% if g.ID in account.UserGroupIDs %}checked{% endif %}>{{ g.Name }}</label>{% endfor %}
+    </div>
+    <span class="help">可选多个。加入或退出用户组会同步影响通过该组授予的站点访问权限。</span>
+    {% else %}<p class="help">尚未创建用户组。</p>{% endif %}
+  </fieldset>
   <label class="toggle"><input type="checkbox" name="enabled" {% if account.Enabled %}checked{% endif %}>启用账户</label>
   <div class="actions"><a class="button" href="/users">取消</a><button class="primary">保存</button></div>
 </form>

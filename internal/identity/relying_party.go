@@ -14,6 +14,7 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
+	"homelab-gateway/internal/accesslog"
 	"homelab-gateway/internal/audit"
 	"homelab-gateway/internal/store"
 	"homelab-gateway/internal/visitor"
@@ -72,10 +73,20 @@ func (s *Service) Admit(w http.ResponseWriter, r *http.Request, site store.Site)
 
 // Both local and remote gateways evaluate the same site policy once the form
 // and OIDC endpoints have been handled. Only credential lookup and audit delivery differ.
-func admitRequest(w http.ResponseWriter, r *http.Request, site store.Site, check func(string) (bool, store.SitePrincipal, error), record func(*http.Request, store.Site, audit.Event)) *store.SitePrincipal {
+func admitRequest(w http.ResponseWriter, r *http.Request, site store.Site, check func(string) (bool, store.SitePrincipal, error), writeAudit func(*http.Request, store.Site, audit.Event)) *store.SitePrincipal {
 	public := site.Policy == "public"
 	c, err := r.Cookie(sessionCookie)
 	hasSiteCookie := err == nil && len(c.Value) == 43
+	record := func(r *http.Request, site store.Site, event audit.Event) {
+		if entry := accesslog.Current(r); entry != nil {
+			entry.AuthResult, entry.AuthMethod = event.Result, event.Method
+			entry.Reason, entry.Username = event.Reason, event.Username
+			if hasSiteCookie && (event.Method == "account" || event.Method == "password") {
+				entry.SessionRef = accesslog.SessionRef(c.Value)
+			}
+		}
+		writeAudit(r, site, event)
+	}
 	if public {
 		principal := store.SitePrincipal{Method: "anonymous"}
 		event := audit.Event{Result: "success", Method: "public"}
@@ -294,16 +305,8 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request, site store.Si
 	}
 	session := randomValue()
 	var allowed bool
-	err = s.db.DB.QueryRowContext(ctx, `WITH actor AS (
-        SELECT c.id,c.expires_at,u.username,u.id AS user_id FROM control_sessions c JOIN users u ON u.id=c.user_id
-        WHERE c.id=$3 AND u.id=$4 AND u.enabled AND u.deleted_at IS NULL AND c.expires_at>now()
-    ), issued AS (
-        INSERT INTO site_sessions(id,site_id,control_id,expires_at)
-        SELECT $1,s.id,a.id,a.expires_at FROM sites s, actor a
-        WHERE s.id=$2 AND s.user_auth AND s.enabled AND s.deleted_at IS NULL AND (s.policy IN ('public','authenticated')
-        OR EXISTS (SELECT FROM site_grants g WHERE g.site_id=s.id AND g.user_id=a.user_id AND g.deleted_at IS NULL))
-        FOR SHARE OF s RETURNING 1)
-    SELECT username,EXISTS(SELECT FROM issued) FROM actor`, digest(session), site.ID, claims.SID, userID).Scan(&event.Username, &allowed)
+	var maxAge int
+	event.Username, allowed, maxAge, err = s.db.OpenAccountSession(ctx, site.ID, userID, claims.SID, digest(session))
 	if errors.Is(err, sql.ErrNoRows) {
 		reject(403, "account_session_expired", "账户登录已失效，请重新打开站点。")
 		return
@@ -319,7 +322,8 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request, site store.Si
 		return
 	}
 	event.Result = "success"
+	event.SessionRef = accesslog.SessionRef(session)
 	s.record(r, site, event)
-	cookie(w, site.PublicURL, sessionCookie, session, "/", int(store.SessionLifetime.Seconds()))
+	cookie(w, site.PublicURL, sessionCookie, session, "/", maxAge)
 	redirectToSite(w, r, site, returnPath(path))
 }

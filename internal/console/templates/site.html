@@ -5,6 +5,7 @@
   <div><h1>{{ title }}</h1>{% if site.ID %}<p class="page-subtitle">{{ site.Name }} · {{ site.PublicURL }}</p>{% endif %}</div>
   <a class="button" href="/sites">返回站点列表</a>
 </div>
+{% if copying %}{% include "/site-copy.html" %}{% endif %}
 <div class="site-layout">
   <aside class="site-aside"><nav aria-label="页面目录">
     <a href="#basic" aria-current="location">基础信息</a>
@@ -54,33 +55,7 @@
     </form>
     <section id="user-access" class="form-section">
       <h2>访问控制</h2>
-        <fieldset class="settings-group permissions">
-          <legend>访问权限</legend>
-          <div class="flex flex-wrap gap-5">
-            <label class="toggle"><input form="site-settings" type="radio" name="visibility" value="public" {% if site.Policy == "public" %}checked{% endif %}>公开</label>
-            <label class="toggle"><input form="site-settings" type="radio" name="visibility" value="private" {% if site.Policy != "public" %}checked{% endif %}>非公开</label>
-          </div>
-          <div class="private-settings">
-            <label class="toggle"><input form="site-settings" type="checkbox" name="user_auth" {% if site.UserAuth %}checked{% endif %}>启用账户登录</label>
-            <label class="toggle"><input form="site-settings" type="checkbox" name="password_auth" {% if site.PasswordAuth %}checked{% endif %}>启用独立密码</label>
-          </div>
-          <p class="help">公开后，任何人都能访问本站。关闭登录方式或改为公开时，已保存的设置和名单会保留，重新启用后生效。</p>
-        </fieldset>
-      <div class="mode-settings grid gap-4">
-        <label>允许的用户<select form="site-settings" name="policy">
-          <option value="allowlist" {% if private_policy != "authenticated" and site.Policy != "authenticated" %}selected{% endif %}>指定用户</option>
-          <option value="authenticated" {% if private_policy == "authenticated" or site.Policy == "authenticated" %}selected{% endif %}>所有已登录用户</option>
-        </select></label>
-        <p class="help">切换为所有已登录用户后，指定名单会保留，切回指定用户时重新生效。</p>
-        <fieldset class="user-list"><legend>授权名单</legend>
-          <input type="search" hidden data-member-filter="members" aria-label="搜索授权用户" placeholder="搜索用户名">
-          <div class="member-grid" id="members">
-          {% for member in users %}<label class="toggle"><input type="checkbox" form="site-settings" name="allowed_user_ids" value="{{ member.ID }}" {% if member.ID in site.AllowedUserIDs %}checked{% endif %}>
-            {{ member.Username }}{% if not member.Enabled %}（已停用）{% endif %}</label>
-          {% else %}<p>暂无可选用户。</p>{% endfor %}
-          </div>
-        </fieldset>
-      </div>
+      {% include "/grants.html" %}
     </section>
     <section id="passwords" class="form-section">
       <h2>独立密码</h2>
@@ -92,7 +67,7 @@
           <button form="site-settings" type="submit" name="after_save" value="passwords" class="button">保存站点并继续管理密码</button>
         </div>
         <div class="password-editor">
-        {% if not site.ID %}<p>保存站点后即可在这里添加第一条密码。</p>
+        {% if not site.ID %}<p>保存站点后即可在这里管理独立密码。</p>
         {% else %}{% include "/password-table.html" %}{% endif %}
         </div>
       </div>
@@ -101,7 +76,7 @@
       <h2>上游身份传递</h2>
       <input type="hidden" form="site-settings" name="identity_headers_present" value="1">
       <label class="toggle"><input type="checkbox" form="site-settings" name="identity_headers_enabled" {% if identity_enabled %}checked{% endif %}>向上游传递网关认证结果</label>
-      <p class="help">启用后，网关会清除客户端传入的同名请求头，再按勾选项写入身份信息。上游服务可使用这些请求头识别访客。</p>
+      <p class="help">启用后，网关会清除客户端传入的同名请求头，再按勾选项写入身份信息。上游服务可使用这些请求头识别访客。勾选「独立密码原文」时，上游也能读取用于验证的网站组共享密码。</p>
       <details class="identity-fields"{% if identity_enabled or error %} open{% endif %}>
         <summary>字段映射与请求头加密</summary>
         <div class="responsive-table">
@@ -125,7 +100,7 @@
         {% endif %}
         <label>{% if has_identity_key %}替换密钥{% else %}加密密钥（可选）{% endif %}
           <input type="password" form="site-settings" id="identity-header-key" name="identity_header_key" autocomplete="new-password" spellcheck="false" minlength="43" maxlength="43" aria-describedby="identity-key-help">
-          <span id="identity-key-help" class="help">使用 32 字节密钥的 Base64URL 编码（43 个字符，无填充）。保存后，网关使用该密钥加密每个勾选的请求头，上游使用同一密钥校验并解密。{% if has_identity_key %}留空保留当前密钥。{% endif %}</span>
+          <span id="identity-key-help" class="help">使用 32 字节密钥的 Base64URL 编码（43 个字符，无填充）。保存后，网关使用该密钥加密每个勾选的请求头，上游使用同一密钥校验并解密。{% if has_identity_key %}留空保留当前密钥。{% elif copying and copy_key_available %}<span id="copy-key-hint">选择复制密钥时，留空即沿用原密钥，填写新密钥会覆盖该选择。</span>{% endif %}</span>
         </label>
         <div><button type="button" id="generate-identity-key" hidden class="button">生成随机密钥</button> <span role="status" aria-live="polite" id="identity-key-status" class="help"></span></div>
         {% if has_identity_key %}
@@ -136,7 +111,12 @@
     </section>
     <section id="access-log" class="form-section">
       <h2>访问记录</h2>
-        <label>记录模式<select form="site-settings" name="access_log_mode" aria-describedby="access-log-help">
+        <label>访问日志<select form="site-settings" name="request_log_mode">
+          <option value="off" {% if site.RequestLogMode == "off" %}selected{% endif %}>不记录</option>
+          <option value="basic" {% if not site.RequestLogMode or site.RequestLogMode == "basic" %}selected{% endif %}>基础信息</option>
+          <option value="detailed" {% if site.RequestLogMode == "detailed" %}selected{% endif %}>详细信息</option>
+        </select><span class="help">基础信息包含来源、目标、路径与参数、响应状态、长度、耗时和登录凭据关联。{% if site.ID %}<a href="/access-logs?site_id={{ site.ID }}" class="row-link">查看访问日志</a>{% endif %}</span></label>
+        <label>站点鉴权审计<select form="site-settings" name="access_log_mode" aria-describedby="access-log-help">
           <option value="off" {% if not site.AccessLogMode or site.AccessLogMode == "off" %}selected{% endif %}>关闭</option>
           <option value="brief" {% if site.AccessLogMode == "brief" %}selected{% endif %}>简略</option>
           <option value="detailed" {% if site.AccessLogMode == "detailed" %}selected{% endif %}>详细</option>
@@ -145,5 +125,5 @@
   </div>
 </div>
 <script src="/assets/site-editor.js" defer></script>
-{% if passwords or has_identity_key %}<script src="/assets/password-actions.js" defer></script>{% endif %}
+{% if site.ID and (passwords or has_identity_key) %}<script src="/assets/password-actions.js" defer></script>{% endif %}
 {% endblock %}

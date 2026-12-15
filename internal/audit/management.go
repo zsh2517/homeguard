@@ -68,7 +68,8 @@ func (e *managementEvent) insert(ctx context.Context, db execer, result string) 
 		(kind,result,method,operation,actor_id,username,target_id,target_name,site_id,site_domain,source_ip,reason,settings_summary)
 		VALUES ('management',$1,$2,$3,NULLIF($4::bigint,0),$5,NULLIF($6::bigint,0),
 		    COALESCE(NULLIF($7,''), CASE WHEN $3 LIKE 'password.%' OR $3 IN ('audit.reveal','audit.copy')
-		        THEN (SELECT name FROM site_passwords WHERE id=$6 AND site_id=$8) END,''),
+		        THEN (SELECT name FROM site_passwords WHERE id=$6 AND
+		          (site_id=$8 OR (site_group_id IS NOT NULL AND $3 IN ('audit.reveal','audit.copy')))) END,''),
 		    NULLIF($8::bigint,0),COALESCE((SELECT domain FROM sites WHERE id=$8),''),$9,$10,
 		    CASE WHEN $1='success' THEN $11 ELSE '' END)`,
 		result, e.source, e.operation, e.actorID, e.actor, e.targetID, e.name, e.siteID, sourceIP(e.remote), e.reason, e.settings)
@@ -115,7 +116,10 @@ func (w *managementResponse) WriteHeader(status int) {
 	}
 	w.sent = true
 	e := w.event
-	if (e.operation == "password.reveal" || e.operation == "audit.reveal" || e.operation == "site.identity_key.reveal" || e.operation == "node.reveal") && w.request.PostForm.Get("credential_action") == "copy" {
+	action := w.request.PostForm.Get("credential_action")
+	if e.operation == "invitation.reveal" && action == "copy_link" {
+		e.operation = "invitation.copy_link"
+	} else if (e.operation == "password.reveal" || e.operation == "site_group_password.reveal" || e.operation == "audit.reveal" || e.operation == "site.identity_key.reveal" || e.operation == "node.reveal" || e.operation == "invitation.reveal") && action == "copy" {
 		e.operation = strings.TrimSuffix(e.operation, "reveal") + "copy"
 	}
 	if !e.recorded && w.db != nil {
@@ -157,8 +161,11 @@ func Manage(db *sql.DB, source, operation string, next http.HandlerFunc) http.Ha
 		id := objectID(r.PathValue("id"))
 		e := &managementEvent{operation: operation, source: source, remote: clientip.FromRequest(r)}
 		switch {
-		case strings.HasPrefix(operation, "user.") || strings.HasPrefix(operation, "node."):
+		case strings.HasPrefix(operation, "user."), strings.HasPrefix(operation, "node."),
+			strings.HasPrefix(operation, "user_group."), strings.HasPrefix(operation, "site_group."):
 			e.targetID = id
+		case strings.HasPrefix(operation, "site_group_password."):
+			e.targetID = objectID(r.PathValue("password"))
 		case strings.HasPrefix(operation, "site."):
 			e.siteID, e.targetID = id, id
 		case strings.HasPrefix(operation, "password."):

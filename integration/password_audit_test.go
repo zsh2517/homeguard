@@ -41,7 +41,12 @@ func sitePasswordAction(t *testing.T, sitePath string, editor response) string {
 
 func copyCredential(t *testing.T, client *http.Client, endpoint, csrf, auditID string, want int, secret string) {
 	t.Helper()
-	fields := url.Values{"credential_action": {"copy"}, "csrf_token": {csrf}}
+	readCredential(t, client, endpoint, csrf, auditID, "copy", want, secret)
+}
+
+func readCredential(t *testing.T, client *http.Client, endpoint, csrf, auditID, action string, want int, secret string) {
+	t.Helper()
+	fields := url.Values{"credential_action": {action}, "csrf_token": {csrf}}
 	if auditID != "" {
 		fields.Set("audit_id", auditID)
 	}

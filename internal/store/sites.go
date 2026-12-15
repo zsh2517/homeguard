@@ -15,6 +15,7 @@ import (
 )
 
 type Site struct {
+	Copy                   *SiteCopy        `json:"-"`
 	ID                     int64            `json:"id"`
 	Name                   string           `json:"name"`
 	Domain                 string           `json:"domain"`
@@ -25,6 +26,10 @@ type Site struct {
 	UpstreamHost           string           `json:"upstream_host"`
 	Policy                 string           `json:"policy"`
 	AccessLogMode          string           `json:"access_log_mode"`
+	RequestLogMode         string           `json:"request_log_mode"`
+	SiteGroupID            int64            `json:"site_group_id"`
+	SiteGroupSet           bool             `json:"-"`
+	AllowedUserGroupIDs    []int64          `json:"allowed_user_group_ids"`
 	UserAuth               bool             `json:"user_auth"`
 	PasswordAuth           bool             `json:"password_auth"`
 	Enabled                bool             `json:"enabled"`
@@ -190,6 +195,12 @@ func (v *Site) Normalize(controlDomain string) error {
 	if _, err := resolveAccessLogMode(v.AccessLogMode, "off"); err != nil {
 		return err
 	}
+	if err := validateRequestLogMode(v.RequestLogMode); err != nil {
+		return err
+	}
+	if v.SiteGroupID < 0 {
+		return errors.New("site_group_id cannot be negative")
+	}
 	seen := map[int64]bool{}
 	for _, id := range v.AllowedUserIDs {
 		if id < 1 || seen[id] {
@@ -221,9 +232,21 @@ func resolveAccessLogMode(value, fallback string) (string, error) {
 	}
 }
 
+func validateRequestLogMode(mode string) error {
+	switch mode {
+	case "", "off", "basic", "detailed":
+		return nil
+	default:
+		return fmt.Errorf("%w: request_log_mode must be off, basic or detailed", ErrBadInput)
+	}
+}
+
 const siteSettings = `s.upstream_url,s.policy,s.enabled,s.insecure_skip_verify,s.upstream_host_mode,s.upstream_host,
 	s.user_auth,s.password_auth,s.access_log_mode,s.identity_headers,s.identity_key_cipher,
-	COALESCE((SELECT show_site_name_on_error FROM system_misc WHERE singleton),false)`
+	COALESCE((SELECT show_site_name_on_error FROM system_misc WHERE singleton),false),
+	s.request_log_mode,COALESCE(sg.id,0),COALESCE(sg.policy,''),COALESCE(sg.user_auth,false),COALESCE(sg.password_auth,false)`
+const siteGroupJoin = ` LEFT JOIN site_groups sg ON sg.id=s.site_group_id AND sg.deleted_at IS NULL `
+const siteUserGroupIDsSQL = `(SELECT COALESCE(json_agg(user_group_id ORDER BY user_group_id),'[]') FROM site_user_groups WHERE site_id=s.id)`
 const siteColumns = "s.id,s.name,s.domain,s.public_url," + siteSettings
 
 // Version 25 may have public sites created via the API with either login
@@ -233,17 +256,29 @@ const privateColumns = `COALESCE(s.private_policy, 'allowlist'),
 
 func scanSite(row interface{ Scan(...any) error }, withAliases, withSummary bool) (Site, error) {
 	var v Site
-	var aliases, ids, usernames, identityHeaders, nodeIDs []byte
+	var group SiteGroup
+	var aliases, ids, usernames, identityHeaders, nodeIDs, userGroups []byte
 	dest := []any{&v.ID, &v.Name, &v.Domain, &v.PublicURL, &v.UpstreamURL, &v.Policy, &v.Enabled, &v.InsecureSkipVerify, &v.UpstreamHostMode, &v.UpstreamHost, &v.UserAuth, &v.PasswordAuth, &v.AccessLogMode, &identityHeaders, &v.identityKeyCipher, &v.ShowSiteNameOnError}
+	dest = append(dest, &v.RequestLogMode, &group.ID, &group.Policy, &group.UserAuth, &group.PasswordAuth)
 	if withAliases {
 		dest = append(dest, &aliases)
 	}
 	if withSummary {
 		dest = append(dest, &ids, &usernames, &v.ActivePasswordCount, &nodeIDs,
-			&v.private.policy, &v.private.user, &v.private.password)
+			&v.private.policy, &v.private.user, &v.private.password, &userGroups)
 	}
 	if err := row.Scan(dest...); err != nil {
 		return Site{}, err
+	}
+	v.SiteGroupID = group.ID
+	if !withSummary {
+		// Data plane and OIDC consumers get only the combined access policy.
+		v.Policy, v.UserAuth, v.PasswordAuth = v.EffectiveAccess(group)
+	} else {
+		v.SiteGroupSet = true
+		if err := json.Unmarshal(userGroups, &v.AllowedUserGroupIDs); err != nil {
+			return Site{}, err
+		}
 	}
 	var err error
 	if v.IdentityHeaders, err = readIdentityHeaders(identityHeaders, len(v.identityKeyCipher) != 0); err != nil {
@@ -269,8 +304,8 @@ func scanSite(row interface{ Scan(...any) error }, withAliases, withSummary bool
 }
 
 const managedSites = `SELECT ` + siteColumns + `,
-		COALESCE(o.aliases,'[]'::json), COALESCE(g.ids,'[]'::json), COALESCE(g.names,'[]'::json), COALESCE(p.active,0), ` + siteNodeIDs + `, ` + privateColumns + `
-		FROM sites s
+		COALESCE(o.aliases,'[]'::json), COALESCE(g.ids,'[]'::json), COALESCE(g.names,'[]'::json), COALESCE(p.active,0), ` + siteNodeIDs + `, ` + privateColumns + `, ` + siteUserGroupIDsSQL + `
+		FROM sites s ` + siteGroupJoin + `
 		LEFT JOIN (SELECT site_id,json_agg(origin ORDER BY position) AS aliases
 			FROM site_origins WHERE deleted_at IS NULL AND position>0 GROUP BY site_id) o ON o.site_id=s.id
 		LEFT JOIN (SELECT a.site_id,json_agg(u.id ORDER BY u.id) AS ids,json_agg(u.username ORDER BY u.id) AS names
@@ -304,13 +339,13 @@ func (s *Store) Sites(ctx context.Context) ([]Site, error) {
 
 func (s *Store) SiteByDomain(ctx context.Context, domain string) (Site, error) {
 	return scanSite(s.DB.QueryRowContext(ctx, `SELECT s.id,s.name,o.domain,o.origin,`+siteSettings+`
-		FROM site_origins o JOIN sites s ON s.id=o.site_id WHERE o.domain=$1 AND o.deleted_at IS NULL AND s.deleted_at IS NULL AND s.enabled`, strings.ToLower(strings.TrimSuffix(domain, "."))), false, false)
+		FROM site_origins o JOIN sites s ON s.id=o.site_id `+siteGroupJoin+`WHERE o.domain=$1 AND o.deleted_at IS NULL AND s.deleted_at IS NULL AND s.enabled`, strings.ToLower(strings.TrimSuffix(domain, "."))), false, false)
 }
 
 func (s *Store) SiteByID(ctx context.Context, id int64) (Site, error) {
 	return scanSite(s.DB.QueryRowContext(ctx, `SELECT `+siteColumns+`,
 		(SELECT COALESCE(json_agg(origin ORDER BY position),'[]'::json) FROM site_origins WHERE site_id=s.id AND deleted_at IS NULL AND position>0)
-		FROM sites s WHERE id=$1 AND deleted_at IS NULL AND enabled`, id), true, false)
+		FROM sites s `+siteGroupJoin+`WHERE s.id=$1 AND s.deleted_at IS NULL AND s.enabled`, id), true, false)
 }
 
 func (s *Store) SaveSite(ctx context.Context, v Site) (Site, error) {
@@ -349,11 +384,20 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 		return Site{}, err
 	}
 	defer tx.Rollback()
-	old := Site{Policy: "allowlist", UserAuth: true, AccessLogMode: "off"}
+	if err = lockMemberships(ctx, tx); err != nil {
+		return Site{}, err
+	}
+	old := Site{Policy: "allowlist", UserAuth: true, AccessLogMode: "off", RequestLogMode: "basic"}
+	copyKey := v.Copy != nil && v.Copy.IdentityKey && v.IdentityHeaderKey == "" && !v.ClearIdentityHeaderKey
+	if v.Copy != nil {
+		if err = v.prepareCopy(ctx, tx, &old, copyKey); err != nil {
+			return Site{}, err
+		}
+	}
 	if v.ID != 0 {
-		err = tx.QueryRowContext(ctx, `SELECT s.policy,s.user_auth,s.password_auth,s.access_log_mode,`+privateColumns+`
+		err = tx.QueryRowContext(ctx, `SELECT s.policy,s.user_auth,s.password_auth,s.access_log_mode,s.request_log_mode,COALESCE(s.site_group_id,0),`+privateColumns+`
 			FROM sites s WHERE s.id=$1 AND s.deleted_at IS NULL FOR UPDATE`, v.ID).Scan(
-			&old.Policy, &old.UserAuth, &old.PasswordAuth, &old.AccessLogMode, &old.private.policy, &old.private.user, &old.private.password)
+			&old.Policy, &old.UserAuth, &old.PasswordAuth, &old.AccessLogMode, &old.RequestLogMode, &old.SiteGroupID, &old.private.policy, &old.private.user, &old.private.password)
 		if err != nil {
 			return Site{}, err
 		}
@@ -370,6 +414,25 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 		}
 	}
 	v.resolveAccess(old, userAuth, passwordAuth)
+	if !v.SiteGroupSet && v.SiteGroupID == 0 {
+		v.SiteGroupID = old.SiteGroupID
+	}
+	if v.SiteGroupID != 0 {
+		var live bool
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM site_groups WHERE id=$1 AND deleted_at IS NULL FOR SHARE)", v.SiteGroupID).Scan(&live); err != nil {
+			return Site{}, err
+		}
+		if !live {
+			return Site{}, fmt.Errorf("%w: 网站组不存在或已删除", ErrBadInput)
+		}
+	}
+	v.SiteGroupSet = true
+	if v.RequestLogMode == "" {
+		v.RequestLogMode = old.RequestLogMode
+	}
+	if err = validateRequestLogMode(v.RequestLogMode); err != nil {
+		return Site{}, err
+	}
 	if err := v.ValidateAuth(); err != nil {
 		return Site{}, err
 	}
@@ -380,6 +443,7 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 	// On update only an explicit list in active allowlist mode can replace
 	// grants. New API sites can also seed a list before enabling it.
 	replaceGrants := v.AllowedUserIDs != nil && (v.ID == 0 || (v.Policy == "allowlist" && v.UserAuth))
+	replaceGroups := v.AllowedUserGroupIDs != nil && (v.ID == 0 || (v.Policy == "allowlist" && v.UserAuth))
 	if !replaceGrants && v.ID == 0 {
 		v.AllowedUserIDs = []int64{}
 	} else if !replaceGrants {
@@ -412,24 +476,35 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 	} else {
 		args = append(args, nil, nil, nil)
 	}
+	args = append(args, v.SiteGroupID, v.RequestLogMode)
 	query := `INSERT INTO sites(name,domain,public_url,upstream_url,policy,enabled,insecure_skip_verify,upstream_host_mode,upstream_host,user_auth,password_auth,access_log_mode,
-		private_policy,private_user_auth,private_password_auth) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`
+		private_policy,private_user_auth,private_password_auth,site_group_id,request_log_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NULLIF($16::bigint,0),$17)`
 	if v.ID != 0 {
 		query = `UPDATE sites SET name=$1,domain=$2,public_url=$3,upstream_url=$4,policy=$5,enabled=$6,insecure_skip_verify=$7,upstream_host_mode=$8,upstream_host=$9,
-			user_auth=$10,password_auth=$11,access_log_mode=$12,private_policy=$13,private_user_auth=$14,private_password_auth=$15 WHERE id=$16`
+			user_auth=$10,password_auth=$11,access_log_mode=$12,private_policy=$13,private_user_auth=$14,private_password_auth=$15,site_group_id=NULLIF($16::bigint,0),request_log_mode=$17 WHERE id=$18`
 		args = append(args, v.ID)
-		if !v.Enabled || (old.UserAuth && !v.UserAuth) || (old.PasswordAuth && !v.PasswordAuth) {
-			_, err = tx.ExecContext(ctx, `DELETE FROM site_sessions WHERE site_id=$1 AND
-				(NOT $2::boolean OR (control_id IS NOT NULL AND NOT $3::boolean) OR
-				(site_password_id IS NOT NULL AND NOT $4::boolean))`, v.ID, v.Enabled, v.UserAuth, v.PasswordAuth)
-			if err != nil {
-				return Site{}, err
-			}
-		}
 	}
 	var storedHeaders []byte
 	if err = tx.QueryRowContext(ctx, query+" RETURNING id,identity_headers,identity_key_cipher", args...).Scan(&v.ID, &storedHeaders, &v.identityKeyCipher); err != nil {
 		return Site{}, err
+	}
+	if old.SiteGroupID != v.SiteGroupID || !v.Enabled || v.Policy == "public" || (old.UserAuth && !v.UserAuth) || (old.PasswordAuth && !v.PasswordAuth) {
+		if err = pruneInactiveMethods(ctx, tx, []int64{v.ID}); err != nil {
+			return Site{}, err
+		}
+	}
+	if replaceGroups {
+		if err = grantsBySite.replace(ctx, tx, v.ID, v.AllowedUserGroupIDs); err != nil {
+			return Site{}, err
+		}
+	} else {
+		var groups []byte
+		if err = tx.QueryRowContext(ctx, "SELECT "+siteUserGroupIDsSQL+" FROM sites s WHERE s.id=$1", v.ID).Scan(&groups); err != nil {
+			return Site{}, err
+		}
+		if err = json.Unmarshal(groups, &v.AllowedUserGroupIDs); err != nil {
+			return Site{}, err
+		}
 	}
 	if v.NodeIDs != nil {
 		if err = setSiteNodes(ctx, tx, v.ID, v.NodeIDs); err != nil {
@@ -447,6 +522,11 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 	keyChanged := v.IdentityHeaderKey != "" || v.ClearIdentityHeaderKey
 	if err = v.saveIdentityHeaders(ctx, tx, storedHeaders); err != nil {
 		return Site{}, err
+	}
+	if v.Copy != nil && len(v.Copy.PasswordIDs) != 0 {
+		if err = v.copyPasswords(ctx, tx); err != nil {
+			return Site{}, err
+		}
 	}
 	if v.Aliases == nil {
 		v.Aliases = []string{}
@@ -492,7 +572,11 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 		summary += fmt.Sprintf(" identity_headers=%t identity_key_set=%t identity_key_changed=%t",
 			v.IdentityHeaders.Enabled, v.IdentityHeaders.HasKey, keyChanged)
 	}
-	summary += fmt.Sprintf(" node_ids=%v", v.NodeIDs)
+	summary += fmt.Sprintf(" node_ids=%v site_group_id=%d allowed_user_group_ids=%v request_log_mode=%s", v.NodeIDs, v.SiteGroupID, v.AllowedUserGroupIDs, v.RequestLogMode)
+	if v.Copy != nil {
+		summary += fmt.Sprintf(" copied_from=%d copied_passwords=%d copied_identity_key=%t", v.Copy.SourceID, len(v.Copy.PasswordIDs), copyKey)
+		v.Copy = nil
+	}
 	audit.ManagementSettings(ctx, summary)
 	return v, audit.CommitManagement(ctx, tx, v.ID, v.ID, v.Name)
 }
@@ -503,6 +587,9 @@ func (s *Store) DeleteSite(ctx context.Context, id int64) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err = lockMemberships(ctx, tx); err != nil {
+		return err
+	}
 	var name string
 	if err = tx.QueryRowContext(ctx, "UPDATE sites SET deleted_at=now(),enabled=false WHERE id=$1 AND deleted_at IS NULL RETURNING name", id).Scan(&name); err != nil {
 		return err
@@ -511,6 +598,7 @@ func (s *Store) DeleteSite(ctx context.Context, id int64) error {
 		"UPDATE site_gateway_nodes SET deleted_at=now() WHERE site_id=$1 AND deleted_at IS NULL",
 		"UPDATE site_origins SET deleted_at=now() WHERE site_id=$1 AND deleted_at IS NULL",
 		"UPDATE site_grants SET deleted_at=now() WHERE site_id=$1 AND deleted_at IS NULL",
+		"DELETE FROM site_user_groups WHERE site_id=$1",
 		"UPDATE site_passwords SET deleted_at=now(),enabled=false WHERE site_id=$1 AND deleted_at IS NULL",
 		"DELETE FROM site_sessions WHERE site_id=$1",
 		"DELETE FROM oidc_requests WHERE site_id=$1",
@@ -525,7 +613,7 @@ func (s *Store) DeleteSite(ctx context.Context, id int64) error {
 func (s *Store) CanAccess(ctx context.Context, siteID, userID int64) (bool, error) {
 	var allowed bool
 	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM sites s JOIN users u ON u.id=$2 AND u.deleted_at IS NULL AND u.enabled
-        WHERE s.id=$1 AND s.deleted_at IS NULL AND s.enabled AND (s.policy='public' OR (s.user_auth AND (s.policy='authenticated'
-        OR EXISTS(SELECT FROM site_grants g WHERE g.site_id=s.id AND g.user_id=u.id AND g.deleted_at IS NULL)))))`, siteID, userID).Scan(&allowed)
+        `+siteGroupJoin+` WHERE s.id=$1 AND s.deleted_at IS NULL AND s.enabled AND
+        (s.policy='public' OR sg.policy='public' OR site_account_allowed(s.id,u.id)))`, siteID, userID).Scan(&allowed)
 	return allowed, err
 }

@@ -1,0 +1,72 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading">
+  <h1>访问日志</h1>
+  <div class="node-tools"><a class="button" href="/audit">审计日志</a><a class="button" href="/access-logs/cleanup">手动清理指引</a></div>
+</div>
+<form method="get" action="/access-logs" class="card audit-filters" id="audit-filters">
+  <div class="audit-primary">
+    <label>入口域名<input name="site" value="{{ filter.Site }}" placeholder="nas.example.net"></label>
+    <label>来源 IP 或网段<input name="ip" value="{{ filter.IP }}" placeholder="192.168.1.0/24"></label>
+    <label>路径包含<input name="path" value="{{ filter.Path }}" placeholder="/photos"></label>
+    <label>HTTP 状态<input name="status" value="{{ filter.Status }}" placeholder="200 或 5xx"></label>
+    <label>验证方式<select name="method"><option value="">全部方式</option>{% for item in methods %}<option value="{{ item.Value }}"{% if filter.AuthMethod == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
+  </div>
+  <div class="audit-dates">
+    {% include "/log-dates.html" %}
+    <div class="node-tools"><button class="primary">查询</button><a class="button" href="/access-logs">重置</a></div>
+  </div>
+  <details class="audit-advanced"{% if filter.Method or filter.Query or filter.SessionRef or filter.Username or filter.AuthResult or site_id or node_id %} open{% endif %}>
+    <summary>高级筛选</summary>
+    <div class="audit-conditions">
+      <label>站点 ID（含全部入口）<input name="site_id" type="number" min="1" value="{{ site_id }}"></label>
+      <label>网关节点 ID<input name="node_id" type="number" min="1" value="{{ node_id }}"></label>
+      <label>HTTP 方法<input name="request_method" value="{{ filter.Method }}" placeholder="GET"></label>
+      <label>查询参数包含<input name="query" value="{{ filter.Query }}" placeholder="view=grid"></label>
+      <label>用户名<input name="username" value="{{ filter.Username }}" autocomplete="off"></label>
+      <label>鉴权结果<select name="result"><option value="">全部结果</option>{% for item in results %}<option value="{{ item.Value }}"{% if filter.AuthResult == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
+      <label class="sm:col-span-2">站点会话编号<input name="session" value="{{ filter.SessionRef }}" autocomplete="off" spellcheck="false"></label>
+    </div>
+  </details>
+</form>
+{% if entries %}
+<section aria-label="访问记录" class="card request-list">
+  <div class="request-row request-head" aria-hidden="true"><span>时间（UTC+8）</span><span>来源 IP</span><span>目标与请求</span><span>身份与验证</span><span>状态</span><span>响应体</span><span>耗时</span></div>
+  {% for e in entries %}
+  <details class="request-record">
+    <summary class="request-row">
+      <span class="request-when">{{ e.When }}</span>
+      <span class="request-ip" title="{{ e.IP }}">{% if e.IP %}{{ e.IP }}{% else %}—{% endif %}</span>
+      <span class="request-route"><strong title="{{ e.Host }}">{{ e.Host }}</strong><span class="request-line" title="{{ e.Method }} {{ e.Path }}{% if e.Query %}?{{ e.Query }}{% endif %}">{{ e.Method }} {{ e.Path }}{% if e.Query %}?{{ e.Query }}{% endif %}</span></span>
+      <span class="request-auth">{{ e.Auth }}{% if e.Username %} · {{ e.Username }}{% elif e.PasswordID %} · {{ e.PasswordName }}{% endif %}{% if e.AuthResult != "success" %}<span class="help">{{ e.Decision }}</span>{% endif %}</span>
+      <span class="request-status"><span class="badge {{ e.StatusClass }}">{{ e.Status }}</span></span>
+      <span class="request-bytes" title="{{ e.ResponseBytes }} B">{{ e.Size }}</span><span class="request-time">{{ e.Duration }}</span>
+    </summary>
+    <dl class="request-detail">
+      <dt>请求</dt><dd><code>{{ e.Method }} {{ e.Host }}{{ e.Path }}{% if e.Query %}?{{ e.Query }}{% endif %} {{ e.Protocol }}</code></dd>
+      <dt>路由</dt><dd><a class="row-link" href="/access-logs?site_id={{ e.SiteID }}">站点 #{{ e.SiteID }}</a> · <a class="row-link" href="/access-logs?node_id={{ e.NodeID }}">网关 #{{ e.NodeID }}</a> · {% if e.Details %}详细{% else %}基础{% endif %}</dd>
+      <dt>来源</dt><dd>{{ e.IP }}{% if e.Referer %} · {{ e.Referer }}{% endif %}</dd>
+      {% if e.UserAgent %}<dt>客户端</dt><dd>{{ e.UserAgent }}</dd>{% endif %}
+      <dt>传输</dt><dd>请求体 {{ e.RequestBytes }} B · 响应体 {{ e.ResponseBytes }} B · 耗时 {{ e.Duration }}{% if e.Details and e.Details.Interrupted %} · 连接中断{% endif %}</dd>
+      <dt>鉴权</dt><dd>{{ e.Auth }} · {{ e.Decision }}{% if e.Username %} · {{ e.Username }}{% elif e.PasswordID %} · {{ e.PasswordName }} #{{ e.PasswordID }}{% endif %}{% if e.Explanation %} · {{ e.Explanation }}{% endif %}</dd>
+      {% if e.SessionRef %}<dt>站点会话</dt><dd><code>{{ e.SessionRef }}</code> · <a class="row-link" href="/audit?session={{ e.SessionRef }}">登录审计</a> · <a class="row-link" href="/access-logs?session={{ e.SessionRef }}">同一会话</a></dd>{% endif %}
+      {% if e.Details %}
+        {% if e.Details.Upstream %}<dt>上游</dt><dd>{{ e.Details.Upstream }}{% if e.Details.UpstreamStatus %} · HTTP {{ e.Details.UpstreamStatus }} · 收到响应头 {{ e.HeaderTime }}{% else %} · 未收到响应头{% endif %}</dd>{% endif %}
+        {% if e.Details.RequestType or e.Details.ResponseType %}<dt>内容类型</dt><dd>请求 {% if e.Details.RequestType %}{{ e.Details.RequestType }}{% else %}—{% endif %} · 响应 {% if e.Details.ResponseType %}{{ e.Details.ResponseType }}{% else %}—{% endif %}</dd>{% endif %}
+      {% endif %}
+    </dl>
+  </details>
+  {% endfor %}
+</section>
+{% elif not error %}
+<div class="card empty-state mt-4">{% if prev %}此页已超出记录范围。<a href="{{ first }}" class="button">返回第一页</a>{% else %}没有匹配的访问日志。<a href="/access-logs" class="button">清除筛选条件</a>{% endif %}</div>
+{% endif %}
+{% if prev or next %}
+<nav class="audit-pages" aria-label="访问日志分页"><span>第 {{ filter.Page }} 页</span>
+  {% if prev %}<a class="button" href="{{ prev }}">上一页</a>{% endif %}
+  {% if next %}<a class="button" href="{{ next }}">下一页</a>{% endif %}
+</nav>
+{% endif %}
+<p class="help">显示已启用站点的请求，登录入口和回调请查审计日志。字节数只统计实际读取的请求体和发出的 HTTP 响应体。常见敏感参数已隐藏。</p>
+<script src="/assets/audit.js" defer></script>
+{% endblock %}

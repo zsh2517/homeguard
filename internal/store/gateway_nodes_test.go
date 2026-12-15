@@ -9,6 +9,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"homelab-gateway/internal/accesslog"
 )
 
 func TestGatewayNodeAuthorizationAndAssignments(t *testing.T) {
@@ -119,6 +121,32 @@ func TestGatewayNodeAuthorizationAndAssignments(t *testing.T) {
 	}
 	assertRoute(1, alias, false)
 	assertRoute(edge.ID, alias, true)
+	// A stale worker can only append to an assigned, enabled route. A
+	// detailed batch sent to a basic site loses its extra columns.
+	entries := []accesslog.Entry{{Started: time.Now(), Status: 200, Path: "/one", Details: &accesslog.Details{Upstream: "ignored"}},
+		{Started: time.Now(), Status: 204, Path: "/two", Query: "token=hidden"}}
+	appendLogs := func(nodeID int64, host string) {
+		t.Helper()
+		if err := s.AppendRequestLogs(ctx, nodeID, site.ID, host, host+":8123", entries); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendLogs(1, alias)
+	appendLogs(edge.ID, "wrong.test")
+	appendLogs(edge.ID, alias)
+	checkLogs := func() {
+		t.Helper()
+		rows, _, err := accesslog.List(ctx, db, accesslog.Filter{SiteID: site.ID, Page: 1})
+		if err != nil || len(rows) != 2 {
+			t.Fatal("unexpected logged requests", len(rows), err)
+		}
+		for _, row := range rows {
+			if row.NodeID != edge.ID || row.Domain != alias || row.Details != nil || (row.Path == "/two" && row.Query != "token=[redacted]") {
+				t.Fatal("gateway assignment, masking or log level not enforced")
+			}
+		}
+	}
+	checkLogs()
 	site.NodeIDs = nil
 	site, err = s.SaveSite(ctx, site)
 	if err != nil || !slices.Equal(site.NodeIDs, []int64{edge.ID}) {
@@ -156,4 +184,6 @@ func TestGatewayNodeAuthorizationAndAssignments(t *testing.T) {
 	}
 	assertRoute(edge.ID, alias, false)
 	assertRoute(1, alias, false)
+	appendLogs(edge.ID, alias)
+	checkLogs()
 }

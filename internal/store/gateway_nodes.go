@@ -241,7 +241,7 @@ func (s *Store) NodeProxySites(ctx context.Context, id int64) (GatewayNode, []Si
 func (s *Store) NodeSites(ctx context.Context, id int64) ([]Site, error) {
 	rows, err := s.DB.QueryContext(ctx, "SELECT "+siteColumns+`,
 		(SELECT COALESCE(json_agg(origin ORDER BY position),'[]'::json) FROM site_origins WHERE site_id=s.id AND deleted_at IS NULL AND position>0)
-		FROM sites s WHERE s.enabled AND s.deleted_at IS NULL AND `+nodeAssignment+" ORDER BY s.id", id)
+		FROM sites s `+siteGroupJoin+`WHERE s.enabled AND s.deleted_at IS NULL AND `+nodeAssignment+" ORDER BY s.id", id)
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +259,7 @@ func (s *Store) NodeSites(ctx context.Context, id int64) ([]Site, error) {
 
 func (s *Store) NodeSiteByDomain(ctx context.Context, id int64, domain string) (Site, error) {
 	return scanSite(s.DB.QueryRowContext(ctx, `SELECT s.id,s.name,o.domain,o.origin,`+siteSettings+`
-		FROM site_origins o JOIN sites s ON s.id=o.site_id
+		FROM site_origins o JOIN sites s ON s.id=o.site_id `+siteGroupJoin+`
 		WHERE o.domain=$2 AND o.deleted_at IS NULL AND s.deleted_at IS NULL AND s.enabled AND `+nodeAssignment,
 		id, strings.ToLower(strings.TrimSuffix(domain, "."))), false, false)
 }

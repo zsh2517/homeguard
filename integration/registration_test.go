@@ -2,6 +2,7 @@ package integration
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"net/http"
@@ -94,6 +95,34 @@ func TestRegistrationAndInvitations(t *testing.T) {
 	}
 	first, id := create()
 	invitePath := fmt.Sprintf("%s/system/invitations/%d", origin, id)
+	revealURL := invitePath + "/reveal"
+	list := request(t, admin, "GET", origin+"/system/invitations", nil, 200)
+	if bytes.Contains(list.body, []byte(first)) || !bytes.Contains(list.body, []byte("data-copy-link")) {
+		t.Fatal("invitation list must mask codes and offer copy actions")
+	}
+	var cipher []byte
+	if err := db.QueryRow("SELECT token_cipher FROM registration_invites WHERE id=$1", id).Scan(&cipher); err != nil || len(cipher) == 0 || bytes.Contains(cipher, []byte(first)) {
+		t.Fatal("missing encrypted invitation")
+	}
+	copyCredential(t, admin, revealURL, "", "", 403, first)
+	readCredential(t, admin, revealURL, adminCSRF, "", "reveal", 200, first)
+	copyCredential(t, admin, revealURL, adminCSRF, "", 200, first)
+	readCredential(t, admin, revealURL, adminCSRF, "", "copy_link", 200, origin+"/register?invite="+first)
+	var operations int
+	var leaked bool
+	if err := db.QueryRow(`SELECT count(DISTINCT operation),bool_or(strpos(row_to_json(e)::text,$2)>0)
+		FROM audit_events e WHERE target_id=$1 AND result='success'
+		AND operation IN ('invitation.reveal','invitation.copy','invitation.copy_link')`, id, first).Scan(&operations, &leaked); err != nil || operations != 3 || leaked {
+		t.Fatal("invitation management audit is incomplete or contains the invitation code")
+	}
+	// Pre-upgrade invitations have only a digest, but can still be redeemed.
+	legacy := name + "-old-invite"
+	var legacyID int64
+	if err := db.QueryRow("INSERT INTO registration_invites(token_hash) VALUES($1) RETURNING id", fmt.Sprintf("%x", sha256.Sum256([]byte(legacy)))).Scan(&legacyID); err != nil {
+		t.Fatal(err)
+	}
+	copyCredential(t, admin, fmt.Sprintf("%s/system/invitations/%d/reveal", origin, legacyID), adminCSRF, "", 409, legacy)
+	request(t, guest, "POST", origin+"/register", signup(name+"-legacy", "", legacy), 200)
 	request(t, admin, "POST", invitePath+"/expiry", url.Values{"csrf_token": {adminCSRF}, "expires_at": {"2001-01-01T09:00"}}, 400)
 	request(t, admin, "POST", invitePath+"/expiry", url.Values{"csrf_token": {adminCSRF}, "expires_at": {time.Now().Add(30 * 24 * time.Hour).UTC().Format("2006-01-02T15:04")}}, 200)
 	request(t, admin, "POST", invitePath+"/disable", url.Values{"csrf_token": {adminCSRF}}, 200)
@@ -111,6 +140,10 @@ func TestRegistrationAndInvitations(t *testing.T) {
 	checkOwner := browser(t)
 	request(t, checkOwner, "POST", origin+"/api/login", map[string]string{"username": name, "password": "different-password"}, 401)
 	request(t, checkOwner, "POST", origin+"/api/login", map[string]string{"username": name, "password": password}, 200)
+	profile := request(t, checkOwner, "GET", origin+"/profile", nil, 200)
+	copyCredential(t, checkOwner, revealURL, formValue(t, profile, "csrf_token"), "", 403, first)
+	request(t, checkOwner, "GET", origin+"/system/sessions", nil, 403)
+	request(t, checkOwner, "POST", origin+"/system/sessions", url.Values{"csrf_token": {formValue(t, profile, "csrf_token")}}, 403)
 	if !bytes.Contains(request(t, checkOwner, "GET", origin+"/api/me", nil, 200).body, []byte(name+"@example.com")) {
 		t.Fatal("rejected registration changed the existing account's email")
 	}
@@ -162,7 +195,7 @@ func TestRegistrationAndInvitations(t *testing.T) {
 	if !bytes.Contains(result.body, []byte(winner)) {
 		t.Fatal("registration missing from audit")
 	}
-	for _, registered := range []string{name, name + "-open", winner, name + "-extended"} {
+	for _, registered := range []string{name, name + "-open", name + "-legacy", winner, name + "-extended"} {
 		var id int64
 		if err := db.QueryRow("SELECT id FROM users WHERE username=$1 AND deleted_at IS NULL", registered).Scan(&id); err != nil {
 			t.Fatal(err)

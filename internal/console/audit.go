@@ -36,8 +36,13 @@ var auditOperations = []auditOption{
 	{"node.export_proxy", "导出前置网关配置"},
 	{"external_app.create", "创建外部应用"}, {"external_app.update", "修改外部应用或授权"}, {"external_app.rotate", "轮换外部应用密钥"}, {"external_app.delete", "删除外部应用"},
 	{"system.registration", "修改注册策略"}, {"invitation.create", "创建邀请码"}, {"invitation.expiry", "修改邀请到期时间"}, {"invitation.disable", "停用邀请码"},
+	{"system.sessions", "修改登录有效期"}, {"invitation.reveal", "查看邀请码"}, {"invitation.copy", "复制邀请码"}, {"invitation.copy_link", "复制邀请链接"},
 	{"system.filing", "修改备案信息"}, {"system.proxy", "修改前置代理"}, {"system.captcha", "修改验证码设置"}, {"system.mail", "修改邮件服务"}, {"system.mail_test", "发送测试邮件"},
 	{"system.misc", "修改杂项设置"},
+	{"site_group.create", "创建网站组"}, {"site_group.update", "修改网站组"}, {"site_group.delete", "删除网站组"},
+	{"user_group.create", "创建用户组"}, {"user_group.update", "修改用户组"}, {"user_group.delete", "删除用户组"},
+	{"site_group_password.create", "添加网站组密码"}, {"site_group_password.update", "修改网站组密码"},
+	{"site_group_password.reveal", "查看网站组密码"}, {"site_group_password.copy", "请求复制网站组密码"},
 	{"user.bootstrap", "初始化管理员"}, {"user.create", "创建用户"}, {"user.update", "修改用户"}, {"user.delete", "删除用户"},
 	{"user.profile", "修改个人资料"}, {"user.nickname", "修改账户昵称"}, {"user.emails", "修改账户邮箱"}, {"user.external_login", "设置外部登录方式"}, {"passkey.create", "添加 Passkey"}, {"passkey.delete", "移除 Passkey"},
 	{"site.create", "创建站点"}, {"site.update", "修改站点或授权"}, {"site.delete", "删除站点"},
@@ -58,7 +63,8 @@ func auditLabel(options []auditOption, value string) string {
 
 func auditFilters(q url.Values) (audit.Filter, error) {
 	f := audit.Filter{Kind: q.Get("kind"), Method: q.Get("method"), Result: q.Get("result"), Site: strings.ToLower(strings.TrimSpace(q.Get("site"))),
-		Username: strings.TrimSpace(q.Get("username")), Reason: strings.TrimSpace(q.Get("reason")), IP: strings.TrimSpace(q.Get("ip")), Page: 1,
+		SessionRef: strings.TrimSpace(q.Get("session")),
+		Username:   strings.TrimSpace(q.Get("username")), Reason: strings.TrimSpace(q.Get("reason")), IP: strings.TrimSpace(q.Get("ip")), Page: 1,
 		RequestMethod: strings.TrimSpace(q.Get("request_method")), RequestPath: q.Get("path"), RequestQuery: q.Get("query"),
 		Operation: q.Get("operation"), Target: strings.TrimSpace(q.Get("target")), App: strings.TrimSpace(q.Get("app"))}
 	if raw := q.Get("page"); raw != "" {
@@ -76,7 +82,7 @@ func auditFilters(q url.Values) (audit.Filter, error) {
 		f.ThroughID = id
 	}
 	if f.IP != "" {
-		if _, err := netip.ParseAddr(f.IP); err != nil {
+		if addr, err := netip.ParseAddr(f.IP); err != nil || addr.Zone() != "" {
 			if _, err := netip.ParsePrefix(f.IP); err != nil {
 				return f, errors.New("请输入有效的 IP 或网段")
 			}
@@ -128,7 +134,7 @@ var auditExplanations = map[string]string{
 
 func advancedFilterCount(f audit.Filter) int {
 	n := 0
-	for _, field := range []string{f.Method, f.Operation, f.Target, f.App, f.Reason, f.RequestMethod, f.RequestPath, f.RequestQuery} {
+	for _, field := range []string{f.Method, f.Operation, f.Target, f.App, f.Reason, f.RequestMethod, f.RequestPath, f.RequestQuery, f.SessionRef} {
 		if field != "" {
 			n++
 		}

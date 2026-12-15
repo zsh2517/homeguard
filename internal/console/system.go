@@ -24,6 +24,8 @@ func (c console) registerSystem(mux *http.ServeMux) {
 		http.Redirect(w, r, "/system/registration", http.StatusSeeOther)
 	}))
 	c.registerRegistration(mux)
+	mux.HandleFunc("GET /system/sessions", c.authorized(true, c.sessionLifetimes))
+	mux.HandleFunc("POST /system/sessions", c.managed("system.sessions", c.sessionLifetimes))
 	c.registerCaptcha(mux)
 	c.registerProxy(mux)
 	mux.HandleFunc("GET /system/filing", c.authorized(true, c.filingPage))

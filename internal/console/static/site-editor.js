@@ -35,20 +35,11 @@ addEventListener('hashchange', onScroll)
 const settings = document.getElementById('site-settings')
 const fields = settings.elements
 const mapping = document.querySelector('.identity-fields')
-const prereq = document.querySelector('.password-prereq')
-const editor = document.querySelector('.password-editor')
 const message = document.querySelector('[data-error-field]')
-const draft = document.getElementById('site-draft')
 const sync = () => {
-  const dirty = settings.hasAttribute('data-dirty')
-  draft.hidden = !dirty
-  prereq.hidden = !dirty
-  editor.hidden = dirty
   const check = fields.insecure_skip_verify
   if (!/^https:\/\//i.test(fields.upstream_url.value.trim()) && !check.checked) check.disabled = true
   else check.disabled = false
-  const missing = fields.visibility.value === 'private' && !fields.user_auth.checked && !fields.password_auth.checked
-  fields.user_auth.setCustomValidity(missing ? '请选择至少一种访问方式。' : '')
   fields.upstream_host.required = fields.upstream_host_mode.value === 'custom'
   onScroll()
 }
@@ -58,28 +49,15 @@ addEventListener('pageshow', sync)
 fields.identity_headers_enabled.addEventListener('change', () => { mapping.open = fields.identity_headers_enabled.checked })
 settings.addEventListener('submit', () => {
   const changes = []
-  const isNew = settings.getAttribute('action') === '/sites'
-  const retry = settings.hasAttribute('data-unsaved')
-  const startedPublic = fields.visibility[0].defaultChecked
-  const isPublic = fields.visibility.value === 'public'
-  const inactiveAccount = isPublic || !fields.user_auth.checked
-  const loginChanged = [fields.user_auth, fields.password_auth].some(el => el.checked !== el.defaultChecked)
-  const scopeChanged = !fields.policy.selectedOptions[0].defaultSelected
-  const membersChanged = document.querySelector('#members input:checked:not([checked]), #members input[checked]:not(:checked)')
-  if ((isPublic && loginChanged) || (inactiveAccount && scopeChanged) ||
-      ((inactiveAccount || fields.policy.value !== 'allowlist') && membersChanged)) {
-    changes.push('本次对已隐藏选项的修改不会保存。登录方式、用户范围或指定名单将沿用上次保存的设置。')
-  }
-  if (fields.visibility.value === 'public' && (!startedPublic || isNew || retry)) changes.push('公开后，访客无需登录即可访问站点。')
-  if (fields.visibility.value === 'private' && fields.user_auth.checked && fields.policy.value === 'authenticated' &&
-      (retry || !fields.user_auth.defaultChecked || !fields.policy.selectedOptions[0].defaultSelected)) changes.push('所有已登录用户均可访问。原指定名单继续保留。')
+  const retry = settings.hasAttribute('data-unsaved') || !!fields.copy_source_id
   const nodes = Array.from(document.querySelectorAll('[name="node_ids"]'))
   if ((retry || nodes.some(n => n.defaultChecked)) && !nodes.some(n => n.checked)) changes.push('未分配节点，站点将暂停访问。')
   if (fields.clear_identity_header_key?.checked) changes.push('将清除加密密钥，身份信息将改为明文传递。')
   const password = fields.identity_password_enabled
   if (fields.identity_headers_enabled.checked && password?.checked &&
-      (retry || !password.defaultChecked || !fields.identity_headers_enabled.defaultChecked)) changes.push('上游将能读取访客独立密码原文。')
+      (retry || !password.defaultChecked || !fields.identity_headers_enabled.defaultChecked || !fields.site_group_id.selectedOptions[0].defaultSelected)) changes.push('上游将能读取访客独立密码原文，包括用于验证的网站组共享密码。')
   if (fields.access_log_mode.value === 'detailed' && (retry || !fields.access_log_mode.selectedOptions[0].defaultSelected)) changes.push('详细记录将包含请求路径和查询参数。')
+  if (fields.request_log_mode.value === 'detailed' && (retry || !fields.request_log_mode.selectedOptions[0].defaultSelected)) changes.push('访问日志将记录详细请求信息，请确认记录范围。')
   settings.dataset.confirm = changes.join('\n')
 })
 if (message) {
@@ -107,4 +85,70 @@ if (generateKey && window.crypto?.getRandomValues) {
     if (clear) clear.checked = false
     document.getElementById('identity-key-status').textContent = '已生成新密钥，保存站点后可查看和复制。'
   })
+}
+
+const copyDialog = document.getElementById('copy-options')
+if (copyDialog) {
+  const options = Array.from(copyDialog.querySelectorAll('input[type=checkbox]'))
+  const passwords = options.filter(o => o.name === 'copy_password_ids')
+  const all = document.getElementById('copy-all')
+  const choices = new Map()
+  const defaults = {visibility:'private', user_auth:true, enabled:true, upstream_host_mode:'upstream',
+    policy:'allowlist', site_group_id:'0', node_ids:'1', request_log_mode:'basic', access_log_mode:'off'}
+  function toggle(part) {
+    const names = part.dataset.fields.split(' ')
+    if (!part.checked) {
+      // Save the edited values so re-selecting a category restores the draft.
+      const snapshot = []
+      for (const field of fields) {
+        const identity = /^identity_.*_(enabled|name)$/.test(field.name) || field.name === 'identity_headers_enabled'
+        if (!names.includes(field.name) && !(identity && names.includes('identity'))) continue
+        const property = ['checkbox','radio'].includes(field.type) ? 'checked' : 'value'
+        snapshot.push([field, property, field[property]])
+        const value = defaults[field.name]
+        if (property === 'checked') field.checked = value === true || value === field.value
+        else field.value = value || (identity ? 'X-HOMEGUARD-' + field.name.slice(9,-5).replaceAll('_','-').toUpperCase() : '')
+      }
+      choices.set(part, snapshot)
+    } else {
+      for (const [field, property, value] of choices.get(part) || []) field[property] = value
+    }
+  }
+  function updateSummary() {
+    const selected = passwords.filter(p => p.checked)
+    document.getElementById('permission-preview').dataset.passwordCount = selected.filter(p => p.hasAttribute('data-active')).length
+    const key = fields.copy_key
+    let summary = '复制 ' + selected.length + ' 条独立密码'
+    if (key) {
+      summary += key.checked ? '，沿用原加密密钥（可替换）' : '，不复制原加密密钥'
+      document.getElementById('copy-key-hint').textContent = key.checked ? '留空沿用原密钥，填写新密钥会覆盖该选择。' : '未选择复制密钥，留空时使用明文传递。'
+    }
+    document.getElementById('copy-summary').textContent = summary
+  }
+  const previous = new Map(options.map(opt => [opt, opt.checked]))
+  const syncAll = () => { all.textContent = options.every(o => o.checked) ? '取消全选' : '全选' }
+  all.addEventListener('click', () => {
+    const select = !options.every(o => o.checked)
+    for (const opt of options) opt.checked = select
+    syncAll()
+  })
+  copyDialog.addEventListener('change', syncAll)
+  copyDialog.addEventListener('cancel', () => {
+    for (const opt of options) opt.checked = previous.get(opt)
+    syncAll()
+  })
+  document.getElementById('apply-copy').addEventListener('click', () => {
+    for (const opt of options) {
+      if (opt.dataset.fields && previous.get(opt) !== opt.checked) toggle(opt)
+      previous.set(opt, opt.checked)
+    }
+    if (fields.copy_key && !fields.copy_key.checked && !fields.identity_header_key.value) fields.identity_headers_enabled.checked = false
+    updateSummary()
+    fields.identity_headers_enabled.dispatchEvent(new Event('change', {bubbles:true}))
+    settings.dispatchEvent(new Event('input', {bubbles:true}))
+    copyDialog.close()
+  })
+  syncAll()
+  updateSummary()
+  if (copyDialog.hasAttribute('data-auto-open')) copyDialog.showModal()
 }

@@ -196,6 +196,7 @@ func serve(db *sql.DB, cfg gatewayConfig) error {
 		client.ConfigureUpgrade(currentBuild(), install, restart)
 		admission := identity.NewNodeAdmission(client)
 		data := newDataPlane(client.SiteByDomain, admission.Admit, client.IdentityKey)
+		data.requestLog = admission.RequestLogger(stop)
 		defer data.verified.CloseIdleConnections()
 		defer data.unverified.CloseIdleConnections()
 		handler := client.ClientIPHandler(data)

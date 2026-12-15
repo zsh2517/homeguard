@@ -93,13 +93,14 @@
           const key = input.dataset.filter
           if (!input.value) return true
           if (key === 'search') return row.dataset.search.toLowerCase().includes(input.value.trim().toLowerCase())
-          return (row.dataset[key] || '').split(' ').includes(input.value)
+          const choices = (row.dataset[key] || '').split(' ')
+          return choices.includes(input.value) || choices.includes('*')
         })
         if (!row.hidden) visible++
       }
       count.textContent = visible === rows.length ? '共 ' + visible + ' 条' : visible + ' / ' + rows.length + ' 条'
-      if (empty) empty.hidden = visible !== 0
-      list.hidden = visible === 0
+      if (empty) empty.hidden = visible !== 0 || !rows.length
+      list.hidden = visible === 0 && rows.length > 0
     }
     bar.hidden = false
     bar.addEventListener('input', update)
@@ -163,6 +164,7 @@
       }
     }
     if (forms.some(other => other !== form && dirty(other))) warnings.push('其他区域有未保存的更改。继续会放弃这些更改。')
+    if (form.dataset.permissionConfirm) warnings.push(form.dataset.permissionConfirm)
     if (form.dataset.confirm) warnings.push(form.dataset.confirm)
     if (warnings.length && !confirm(warnings.join('\n') + '\n确定继续吗？')) { e.preventDefault(); return }
     if (e.submitter?.value === 'download' || form.target === '_blank') return

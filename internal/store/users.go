@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
-	"time"
 
 	"golang.org/x/crypto/bcrypt"
 	"homelab-gateway/internal/audit"
@@ -31,10 +30,10 @@ type User struct {
 	Role         string   `json:"role"`
 	Enabled      bool     `json:"enabled"`
 	Emails       []string `json:"emails,omitempty"`
+	UserGroupIDs []int64  `json:"user_group_ids"`
 }
 
 const ControlCookie = "gw_control"
-const SessionLifetime = 12 * time.Hour
 
 var usernamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._@-]{0,63}$`)
 var ErrBadInput = errors.New("invalid request")
@@ -68,7 +67,7 @@ func (s *Store) BootstrapAdmin(ctx context.Context, username, password string) e
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(78291437)"); err != nil {
+	if err = lockMemberships(ctx, tx); err != nil {
 		return err
 	}
 	var id int64
@@ -83,14 +82,19 @@ func (s *Store) BootstrapAdmin(ctx context.Context, username, password string) e
 	return audit.CommitManagement(audit.BootstrapContext(ctx), tx, id, 0, username)
 }
 
-const profileColumns = "u.id,u.username,u.nickname,u.role,u.enabled," + primaryEmailSQL + "," + emailListSQL
+const userGroupIDsSQL = `(SELECT COALESCE(json_agg(user_group_id ORDER BY user_group_id),'[]')
+ FROM user_group_members WHERE user_id=u.id)`
+const profileColumns = "u.id,u.username,u.nickname,u.role,u.enabled," + primaryEmailSQL + "," + emailListSQL + "," + userGroupIDsSQL
 
 func scanProfile(row interface{ Scan(...any) error }) (User, error) {
 	var u User
-	var raw []byte
-	err := row.Scan(&u.ID, &u.Username, &u.Nickname, &u.Role, &u.Enabled, &u.PrimaryEmail, &raw)
+	var raw, groups []byte
+	err := row.Scan(&u.ID, &u.Username, &u.Nickname, &u.Role, &u.Enabled, &u.PrimaryEmail, &raw, &groups)
 	if err == nil {
 		err = json.Unmarshal(raw, &u.Emails)
+	}
+	if err == nil {
+		err = json.Unmarshal(groups, &u.UserGroupIDs)
 	}
 	return u, err
 }
@@ -134,7 +138,7 @@ func (s *Store) SaveUserProfile(ctx context.Context, u User, newHash string, nic
 		return User{}, err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(78291437)"); err != nil {
+	if err = lockMemberships(ctx, tx); err != nil {
 		return User{}, err
 	}
 	if u.ID == 0 {
@@ -159,7 +163,19 @@ func (s *Store) SaveUserProfile(ctx context.Context, u User, newHash string, nic
 			return User{}, err
 		}
 	}
-	summary := fmt.Sprintf("role=%s enabled=%t password_set=%t", u.Role, u.Enabled, newHash != "")
+	if err = membersByUser.replace(ctx, tx, u.ID, u.UserGroupIDs); err != nil {
+		return User{}, err
+	}
+	if u.UserGroupIDs == nil {
+		var groups []byte
+		if err = tx.QueryRowContext(ctx, "SELECT "+userGroupIDsSQL+" FROM users u WHERE id=$1", u.ID).Scan(&groups); err != nil {
+			return User{}, err
+		}
+		if err = json.Unmarshal(groups, &u.UserGroupIDs); err != nil {
+			return User{}, err
+		}
+	}
+	summary := fmt.Sprintf("role=%s enabled=%t password_set=%t user_group_ids=%v", u.Role, u.Enabled, newHash != "", u.UserGroupIDs)
 	if u.Emails != nil || primary != nil {
 		u.Emails, u.PrimaryEmail, err = replaceEmails(ctx, tx, u.ID, u.Emails, primary)
 		summary += fmt.Sprintf(" emails=%d", len(u.Emails))
@@ -193,7 +209,7 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 	defer tx.Rollback()
 	// Use the same lock as SaveUser so a concurrent demotion and deletion
 	// cannot both remove the last enabled administrator.
-	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(78291437)"); err != nil {
+	if err := lockMemberships(ctx, tx); err != nil {
 		return err
 	}
 	var username string
@@ -205,6 +221,11 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 	}
 	if _, err = tx.ExecContext(ctx, "UPDATE site_grants SET deleted_at=now() WHERE user_id=$1 AND deleted_at IS NULL", id); err != nil {
 		return err
+	}
+	for _, q := range []string{"DELETE FROM user_group_members WHERE user_id=$1", "DELETE FROM site_group_users WHERE user_id=$1"} {
+		if _, err = tx.ExecContext(ctx, q, id); err != nil {
+			return err
+		}
 	}
 	if _, err = tx.ExecContext(ctx, "UPDATE user_emails SET deleted_at=now() WHERE user_id=$1 AND deleted_at IS NULL", id); err != nil {
 		return err
@@ -221,50 +242,68 @@ func sessionID(token string) string {
 }
 
 func (s *Store) Login(ctx context.Context, username, password string) (User, string, error) {
+	u, session, err := s.loginSession(ctx, username, password)
+	return u, session.Token, err
+}
+
+func (s *Store) loginSession(ctx context.Context, username, password string) (User, IssuedSession, error) {
 	var u User
 	var hash string
 	err := s.DB.QueryRowContext(ctx, "SELECT id,username,role,enabled,password_hash FROM users WHERE username=$1 AND deleted_at IS NULL AND enabled", username).Scan(&u.ID, &u.Username, &u.Role, &u.Enabled, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
-		return User{}, "", ErrCredentials
+		return User{}, IssuedSession{}, ErrCredentials
 	}
 	if err != nil {
-		return User{}, "", err
+		return User{}, IssuedSession{}, err
 	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
-		return User{}, "", ErrCredentials
+		return User{}, IssuedSession{}, ErrCredentials
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return User{}, "", err
+		return User{}, IssuedSession{}, err
 	}
 	defer tx.Rollback()
 	// Lock the account through insertion; a concurrent disable or password reset
 	// then either cancels this login or deletes its newly created session.
 	u, err = scanProfile(tx.QueryRowContext(ctx, "SELECT "+profileColumns+" FROM users u WHERE u.id=$1 AND u.deleted_at IS NULL AND u.enabled AND u.password_hash=$2 FOR SHARE OF u", u.ID, hash))
 	if errors.Is(err, sql.ErrNoRows) {
-		return User{}, "", ErrCredentials
+		return User{}, IssuedSession{}, ErrCredentials
 	}
 	if err != nil {
-		return User{}, "", err
+		return User{}, IssuedSession{}, err
 	}
-	raw, err := IssueControlSession(ctx, tx, u.ID)
+	session, err := IssueControlSession(ctx, tx, u.ID)
 	if err != nil {
-		return User{}, "", err
+		return User{}, IssuedSession{}, err
 	}
-	return u, raw, tx.Commit()
+	return u, session, tx.Commit()
+}
+
+// IssuedSession carries the browser token and its Max-Age from the same
+// database statement. These values are never returned in a user profile.
+type IssuedSession struct {
+	Token  string
+	MaxAge int
 }
 
 // IssueControlSession is called after the login method has authenticated and
 // locked the enabled account in this transaction. Only the token hash is stored.
-func IssueControlSession(ctx context.Context, tx *sql.Tx, userID int64) (string, error) {
+func IssueControlSession(ctx context.Context, tx *sql.Tx, userID int64) (IssuedSession, error) {
 	var token [32]byte
 	rand.Read(token[:])
 	raw := base64.RawURLEncoding.EncodeToString(token[:])
 	if _, err := tx.ExecContext(ctx, "DELETE FROM control_sessions WHERE expires_at <= now()"); err != nil {
-		return "", err
+		return IssuedSession{}, err
 	}
-	_, err := tx.ExecContext(ctx, "INSERT INTO control_sessions(id,user_id,expires_at) VALUES($1,$2,$3)", sessionID(raw), userID, time.Now().Add(SessionLifetime))
-	return raw, err
+	var maxAge int
+	err := tx.QueryRowContext(ctx, `INSERT INTO control_sessions(id,user_id,expires_at)
+		SELECT $1,$2,now()+control_minutes*interval '1 minute' FROM session_lifetimes WHERE singleton
+		RETURNING EXTRACT(epoch FROM expires_at-now())::int`, sessionID(raw), userID).Scan(&maxAge)
+	if err != nil {
+		return IssuedSession{}, err
+	}
+	return IssuedSession{Token: raw, MaxAge: maxAge}, nil
 }
 
 func (s *Store) ControlSession(ctx context.Context, r *http.Request) (User, string, error) {

@@ -8,14 +8,14 @@ import (
 )
 
 // LoginRequest records the account decision for either control-plane login form.
-func (s *Store) LoginRequest(r *http.Request, username, password string) (User, string, error) {
+func (s *Store) LoginRequest(r *http.Request, username, password string) (User, IssuedSession, error) {
 	var user User
-	var token string
+	var session IssuedSession
 	var err error
 	if len(password) < 8 || len(password) > 72 {
 		err = ErrCredentials
 	} else {
-		user, token, err = s.Login(r.Context(), username, password)
+		user, session, err = s.loginSession(r.Context(), username, password)
 	}
 	event := audit.Event{Kind: "account_login", Method: "account", Result: "success", Username: username}
 	if err != nil {
@@ -30,5 +30,5 @@ func (s *Store) LoginRequest(r *http.Request, username, password string) (User, 
 	if s.DB != nil {
 		audit.Write(s.DB, r, event)
 	}
-	return user, token, err
+	return user, session, err
 }

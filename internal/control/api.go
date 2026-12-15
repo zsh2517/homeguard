@@ -35,6 +35,7 @@ func New(s *store.Store, controlDomain string) http.Handler {
 	mux.Handle("POST /api/sites", a.managed("site.create", a.saveSite))
 	mux.Handle("PUT /api/sites/{id}", a.managed("site.update", a.saveSite))
 	mux.Handle("DELETE /api/sites/{id}", a.managed("site.delete", a.deleteSite))
+	a.registerGroups(mux)
 	cross := http.NewCrossOriginProtection()
 	cross.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fail(w, 403, "cross-origin request rejected") }))
 	handler := cross.Handler(mux)
@@ -56,7 +57,7 @@ func fail(w http.ResponseWriter, code int, msg string) {
 func storeError(w http.ResponseWriter, err error) {
 	var pg *pgconn.PgError
 	switch {
-	case errors.Is(err, store.ErrInvalidEmail), errors.Is(err, store.ErrPrimaryRequired), errors.Is(err, store.ErrImmutableUsername):
+	case errors.Is(err, store.ErrBadInput), errors.Is(err, store.ErrInvalidEmail), errors.Is(err, store.ErrPrimaryRequired), errors.Is(err, store.ErrImmutableUsername):
 		fail(w, 400, err.Error())
 	case errors.Is(err, store.ErrEmailInUse):
 		fail(w, 409, err.Error())
@@ -65,6 +66,10 @@ func storeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrLastAdmin):
 		fail(w, 409, err.Error())
 	case errors.As(err, &pg) && pg.Code == "23505":
+		if pg.ConstraintName == "user_groups_live_name" || pg.ConstraintName == "site_groups_live_name" {
+			fail(w, 409, "group name is already in use")
+			return
+		}
 		fail(w, 409, "username or site domain is already in use")
 	case errors.As(err, &pg) && pg.Code == "23503":
 		fail(w, 400, "unknown user or site")
@@ -122,7 +127,7 @@ func (a api) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, status, message)
 		return
 	}
-	u, raw, err := a.store.LoginRequest(r, data.Username, data.Password)
+	u, session, err := a.store.LoginRequest(r, data.Username, data.Password)
 	if errors.Is(err, store.ErrCredentials) {
 		fail(w, 401, err.Error())
 		return
@@ -131,7 +136,7 @@ func (a api) login(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
-	setSessionCookie(w, raw, int(store.SessionLifetime.Seconds()))
+	setSessionCookie(w, session.Token, session.MaxAge)
 	result(w, 200, u)
 }
 func (a api) logout(w http.ResponseWriter, r *http.Request) {
@@ -255,6 +260,8 @@ func (a api) saveSite(w http.ResponseWriter, r *http.Request) {
 		UserAuth               *bool   `json:"user_auth"`
 		PasswordAuth           *bool   `json:"password_auth"`
 		AccessLogMode          *string `json:"access_log_mode"`
+		RequestLogMode         *string `json:"request_log_mode"`
+		SiteGroupID            *int64  `json:"site_group_id"`
 		IdentityHeaderKey      string  `json:"identity_header_key"`
 		ClearIdentityHeaderKey bool    `json:"clear_identity_header_key"`
 	}{Site: store.Site{Enabled: true}}
@@ -265,6 +272,17 @@ func (a api) saveSite(w http.ResponseWriter, r *http.Request) {
 	v.ID = id
 	v.IdentityHeaderKey = data.IdentityHeaderKey
 	v.ClearIdentityHeaderKey = data.ClearIdentityHeaderKey
+	if data.SiteGroupID != nil {
+		v.SiteGroupSet = true
+		v.SiteGroupID = *data.SiteGroupID
+	}
+	if data.RequestLogMode != nil {
+		if *data.RequestLogMode == "" {
+			fail(w, 400, "request_log_mode must be off, basic or detailed")
+			return
+		}
+		v.RequestLogMode = *data.RequestLogMode
+	}
 	if data.AccessLogMode != nil {
 		if *data.AccessLogMode == "" {
 			fail(w, 400, "access_log_mode must be off, brief or detailed")

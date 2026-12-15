@@ -204,8 +204,7 @@ const validGrant = `SELECT g.payload, u.username, u.nickname, coalesce(e.email,'
     LEFT JOIN user_emails e ON e.user_id=u.id AND e.is_primary AND e.deleted_at IS NULL
     WHERE u.deleted_at IS NULL AND u.enabled AND cs.expires_at>now() AND g.expires_at>now()
     AND (EXISTS(SELECT FROM sites s WHERE s.id::text=g.payload->>'client_id' AND s.deleted_at IS NULL
-          AND s.enabled AND s.user_auth AND (s.policy IN ('authenticated','public') OR EXISTS(
-            SELECT FROM site_grants sg WHERE sg.site_id=s.id AND sg.user_id=u.id AND sg.deleted_at IS NULL)))
+          AND site_account_allowed(s.id,u.id))
       OR EXISTS(SELECT FROM external_apps a WHERE a.client_id=g.payload->>'client_id' AND a.deleted_at IS NULL
           AND a.enabled AND (a.all_users OR EXISTS(
             SELECT FROM external_app_users au WHERE au.client_id=a.client_id AND au.user_id=u.id AND au.deleted_at IS NULL))))

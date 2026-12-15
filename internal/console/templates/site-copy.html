@@ -1,0 +1,41 @@
+<div class="copy-notice notice">
+  <div><strong>复制新建</strong> · <span id="copy-summary" role="status">保存时复制选中的配置</span>
+    <p>请修改重复的入口地址。保存后生成独立站点，原站点不变。</p>
+  </div>
+  <button type="button" class="button" data-dialog="copy-options" hidden>选择复制内容</button>
+</div>
+<input form="site-settings" type="hidden" name="copy_source_id" value="{{ site.Copy.SourceID }}">
+<dialog class="card copy-options" id="copy-options" aria-labelledby="copy-title"{% if open_copy %} data-auto-open{% endif %}>
+  <div class="heading">
+    <h2 id="copy-title" tabindex="-1" autofocus>选择要保留的配置</h2>
+    <button type="button" class="row-link" id="copy-all">全选</button>
+  </div>
+  <p class="help">取消勾选的配置将恢复为新建时的默认值。可以继续编辑，最后点击「保存站点」才会创建。</p>
+  <fieldset class="copy-grid">
+    <legend>站点设置</legend>
+    {% if open_copy %}
+    <label class="toggle"><input type="checkbox" checked data-fields="name">站点名称</label>
+    <label class="toggle"><input type="checkbox" checked data-fields="enabled">启停状态</label>
+    <label class="toggle"><input type="checkbox" checked data-fields="public_url">主入口地址</label>
+    <label class="toggle"><input type="checkbox" checked data-fields="aliases">附加入口地址</label>
+    <label class="toggle"><input type="checkbox" checked data-fields="node_ids">网关节点</label>
+    <label class="toggle"><input type="checkbox" checked data-fields="upstream_url upstream_host_mode upstream_host insecure_skip_verify">回源配置</label>
+    <label class="toggle"><input type="checkbox" checked data-fields="site_group_id">所属网站组</label>
+    <label class="toggle"><input type="checkbox" checked data-fields="identity">身份传递与字段映射</label>
+    <label class="toggle"><input type="checkbox" checked data-fields="request_log_mode access_log_mode">访问日志和鉴权审计设置</label>
+    {% endif %}
+    <label class="toggle"><input type="checkbox" name="copy_access" form="site-settings" {% if site.Copy.Access %}checked{% endif %} data-fields="visibility policy user_auth password_auth allowed_user_ids allowed_user_group_ids">本站授权与名单</label>
+  </fieldset>
+  {% if copy_key_available or passwords %}
+  <fieldset class="copy-grid">
+    <legend>密钥与独立密码</legend>
+    {% if copy_key_available %}<label class="toggle"><input type="checkbox" name="copy_key" form="site-settings" {% if site.Copy.IdentityKey %}checked{% endif %}>身份传递加密密钥</label>{% endif %}
+    {% for pw in passwords %}
+      <label class="toggle"><input type="checkbox" name="copy_password_ids" form="site-settings" value="{{ pw.ID }}" {% if pw.ID in site.Copy.PasswordIDs %}checked{% endif %} {% if pw.Enabled and not pw.Expired %}data-active{% endif %}>
+        <span>{{ pw.Name }}{% if not pw.Enabled %}（已停用）{% elif pw.Expired %}（已到期）{% elif pw.ExpiresAt %}（至 {{ pw.ExpiresAt }}）{% endif %}</span></label>
+    {% endfor %}
+  </fieldset>
+  <p class="help">独立密码保留启停状态和到期时间。网站组密码随组继承。取消密钥会关闭身份传递，避免意外发送明文。</p>
+  {% endif %}
+  <div class="actions"><a class="button" href="/sites">放弃复制</a><button type="button" class="primary" id="apply-copy">继续编辑</button></div>
+</dialog>

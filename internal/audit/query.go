@@ -9,6 +9,7 @@ import (
 )
 
 type Filter struct {
+	SessionRef                                       string
 	Operation, Target, App                           string
 	Kind, Result, Method, Site, Username, IP, Reason string
 	RequestMethod, RequestPath, RequestQuery         string
@@ -18,6 +19,7 @@ type Filter struct {
 }
 
 type Row struct {
+	SessionRef                                       string
 	Operation, TargetName, Settings                  string
 	ActorID, TargetID                                int64
 	ID                                               int64
@@ -43,6 +45,9 @@ func List(ctx context.Context, db *sql.DB, f Filter) ([]Row, bool, error) {
 		predicates = append(predicates, fmt.Sprintf(expr, len(args)))
 	}
 	add("id <= $%d", f.ThroughID)
+	if f.SessionRef != "" {
+		add("session_ref = $%d", f.SessionRef)
+	}
 	for _, item := range []struct{ column, value string }{
 		{"kind", f.Kind}, {"operation", f.Operation}, {"method", f.Method}, {"result", f.Result}, {"site_domain", f.Site}, {"username", f.Username}, {"reason", f.Reason}, {"request_method", f.RequestMethod},
 	} {
@@ -79,7 +84,7 @@ func List(ctx context.Context, db *sql.DB, f Filter) ([]Row, bool, error) {
 	}
 	query := `SELECT id,occurred_at,kind,result,method,site_domain,username,COALESCE(host(source_ip),''),reason,
         password_id IS NOT NULL,request_method,request_path,request_query,operation,
-        COALESCE(actor_id,0),COALESCE(target_id,0),target_name,settings_summary FROM audit_events`
+        COALESCE(actor_id,0),COALESCE(target_id,0),target_name,settings_summary,COALESCE(session_ref,'') FROM audit_events`
 	query += " WHERE " + strings.Join(predicates, " AND ")
 	query += fmt.Sprintf(" ORDER BY id DESC LIMIT %d OFFSET $%d", PageSize+1, len(args)+1)
 	args = append(args, (f.Page-1)*PageSize)
@@ -91,7 +96,7 @@ func List(ctx context.Context, db *sql.DB, f Filter) ([]Row, bool, error) {
 	var entries []Row
 	for rows.Next() {
 		var r Row
-		if err := rows.Scan(&r.ID, &r.Time, &r.Kind, &r.Result, &r.Method, &r.Site, &r.Username, &r.IP, &r.Reason, &r.CanReveal, &r.RequestMethod, &r.RequestPath, &r.RequestQuery, &r.Operation, &r.ActorID, &r.TargetID, &r.TargetName, &r.Settings); err != nil {
+		if err := rows.Scan(&r.ID, &r.Time, &r.Kind, &r.Result, &r.Method, &r.Site, &r.Username, &r.IP, &r.Reason, &r.CanReveal, &r.RequestMethod, &r.RequestPath, &r.RequestQuery, &r.Operation, &r.ActorID, &r.TargetID, &r.TargetName, &r.Settings, &r.SessionRef); err != nil {
 			return nil, false, err
 		}
 		entries = append(entries, r)

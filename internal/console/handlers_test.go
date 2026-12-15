@@ -147,20 +147,28 @@ func TestSiteAccessLogMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, visibility := range []string{"public", "private"} {
-		for _, mode := range []struct{ value, label string }{{"off", "关闭"}, {"brief", "简略"}, {"detailed", "详细"}} {
-			t.Run(visibility+"_"+mode.value, func(t *testing.T) {
-				site, err := submittedSite(url.Values{"visibility": {visibility}, "policy": {"authenticated"}, "user_auth": {"on"}, "access_log_mode": {mode.value}}, 10)
-				if err != nil || site.AccessLogMode != mode.value {
-					t.Fatalf("wrong form mode %q: %v", site.AccessLogMode, err)
+		for _, mode := range []struct{ audit, request, label string }{
+			{"off", "basic", "基础"}, {"brief", "detailed", "详细"}, {"detailed", "off", "关闭"},
+		} {
+			t.Run(visibility+"_"+mode.audit, func(t *testing.T) {
+				site, err := submittedSite(url.Values{"visibility": {visibility}, "policy": {"authenticated"}, "user_auth": {"on"},
+					"access_log_mode": {mode.audit}, "request_log_mode": {mode.request}}, 10)
+				if err != nil || site.AccessLogMode != mode.audit || site.RequestLogMode != mode.request {
+					t.Fatalf("wrong form audit %q request %q: %v", site.AccessLogMode, site.RequestLogMode, err)
 				}
 				data := map[string]any{"site": site, "sites": siteRows([]store.Site{site})}
-				for page, want := range map[string]string{"sites.html": ">" + mode.label + "</td>", "site.html": `value="` + mode.value + `" selected`} {
+				for page, wants := range map[string][]string{
+					"sites.html": {`data-logging="` + mode.audit + `"`, `data-logs="` + mode.request + `"`, `href="/access-logs?site_id=10">` + mode.label + "</a>"},
+					"site.html":  {`value="` + mode.audit + `" selected`, `value="` + mode.request + `" selected`},
+				} {
 					w := httptest.NewRecorder()
 					if err := renderer.Render(w, 200, page, data); err != nil {
 						t.Fatal(err)
 					}
-					if !strings.Contains(w.Body.String(), want) {
-						t.Errorf("%s: missing %s", page, want)
+					for _, want := range wants {
+						if !strings.Contains(w.Body.String(), want) {
+							t.Errorf("%s: missing %s", page, want)
+						}
 					}
 				}
 			})
@@ -168,7 +176,7 @@ func TestSiteAccessLogMode(t *testing.T) {
 	}
 	// Older forms omit mode entirely. The store preserves the current mode on update.
 	old, err := submittedSite(url.Values{"visibility": {"public"}}, 10)
-	if err != nil || old.AccessLogMode != "" {
-		t.Fatalf("omitted field overwritten: %q, %v", old.AccessLogMode, err)
+	if err != nil || old.AccessLogMode != "" || old.RequestLogMode != "" {
+		t.Fatalf("omitted fields overwritten: %q, %q, %v", old.AccessLogMode, old.RequestLogMode, err)
 	}
 }

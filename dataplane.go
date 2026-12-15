@@ -11,12 +11,15 @@ import (
 	"strings"
 	"time"
 
+	"homelab-gateway/internal/accesslog"
 	"homelab-gateway/internal/clientip"
+	"homelab-gateway/internal/identity"
 	"homelab-gateway/internal/store"
 	"homelab-gateway/internal/visitor"
 )
 
 type dataPlane struct {
+	requestLog           func(int64, string, accesslog.Entry)
 	lookup               func(context.Context, string) (store.Site, error)
 	admit                func(http.ResponseWriter, *http.Request, store.Site) *store.SitePrincipal
 	identityKey          func(context.Context, store.Site) (string, error)
@@ -37,6 +40,7 @@ func gatewayCookie(name string) bool {
 }
 
 func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	site, err := d.lookup(ctx, hostname(r.Host))
 	cancel()
@@ -48,11 +52,22 @@ func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		visitor.Error(w, store.Site{}, http.StatusServiceUnavailable, "站点服务暂时不可用", "请稍后重试。")
 		return
 	}
+	var recorder *accesslog.Recorder
+	if d.requestLog != nil && (site.RequestLogMode == "basic" || site.RequestLogMode == "detailed") && !identity.IsGatewayEndpoint(r.URL.Path) {
+		recorder, r = accesslog.Observe(w, r, started, site.RequestLogMode == "detailed")
+		w = recorder
+		defer func() {
+			d.requestLog(site.ID, r.Host, recorder.Finish(r.Context().Err() != nil))
+		}()
+	}
 	authCtx, finishAuth := context.WithTimeout(r.Context(), 10*time.Second)
 	principal := d.admit(w, r.WithContext(authCtx), site)
 	if principal == nil {
 		finishAuth()
 		return
+	}
+	if recorder != nil {
+		recorder.PasswordID, recorder.PasswordName = principal.PasswordID, principal.PasswordName
 	}
 	var sharedKey string
 	if headers := site.IdentityHeaders; headers != nil && headers.Enabled && headers.HasKey {
@@ -69,6 +84,9 @@ func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil || upstream.Host == "" || (upstream.Scheme != "http" && upstream.Scheme != "https") {
 		visitor.Error(w, site, http.StatusBadGateway, "上游地址无效", "请联系站点管理员检查回源设置。")
 		return
+	}
+	if recorder != nil && recorder.Details != nil {
+		recorder.Details.Upstream = upstream.Host
 	}
 	transport := d.verified
 	if upstream.Scheme == "https" && site.InsecureSkipVerify {
@@ -106,6 +124,9 @@ func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			if recorder != nil {
+				recorder.Upstream(resp)
+			}
 			if site.IdentityHeaders != nil && site.IdentityHeaders.Enabled {
 				// Public routes may also carry a verified, site-bound identity.
 				resp.Header.Set("Cache-Control", "private, no-store")

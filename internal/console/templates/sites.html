@@ -15,50 +15,50 @@
     <option value="">全部权限</option><option value="public">公开</option><option value="private">非公开</option>
     <option value="user">账户登录</option><option value="password">独立密码</option>
   </select>
-  <select aria-label="访问记录" data-filter="logging">
-    <option value="">全部记录模式</option><option value="off">关闭</option><option value="brief">简略</option><option value="detailed">详细</option>
+  <select aria-label="鉴权审计" data-filter="logging">
+    <option value="">鉴权审计</option><option value="off">关闭</option><option value="brief">简略</option><option value="detailed">详细</option>
   </select>
+  <select aria-label="访问日志" data-filter="logs"><option value="">访问日志</option><option value="basic">基础信息</option><option value="detailed">详细信息</option><option value="off">不记录</option></select>
+  <select aria-label="网站组" data-filter="sitegroup">
+    <option value="">全部网站组</option><option value="0">未分组</option>
+    {% for g in site_groups %}<option value="{{ g.ID }}" {% if g.ID == selected_group %}selected{% endif %}>{{ g.Name }}</option>{% endfor %}
+  </select>
+  {% include "/acl-filters.html" %}
   <button type="button" class="button" data-reset>重置</button><output></output>
 </div>
 <p data-no-results class="card empty-state" hidden>没有符合条件的站点，请调整筛选或重置。</p>
 <div id="site-list" class="sheet responsive-table site-list">
-  <table class="text-left"><thead><tr><th>站点</th><th>上游地址</th><th>访问权限</th><th>状态与节点</th><th>访问记录</th><th>操作</th></tr></thead><tbody>
+  <table class="text-left"><thead><tr><th>站点 / 网站组</th><th>上游地址</th><th>访问权限</th><th>状态与节点</th><th>访问日志</th><th>操作</th></tr></thead><tbody>
   {% for site in sites %}
     <tr data-record data-search="{{ site.Name }} {{ site.PublicURL }} {{ site.UpstreamURL }} {{ site.HostLabel }} {% for alias in site.Aliases %}{{ alias }} {% endfor %}"
         data-nodes="{% for id in site.NodeIDs %}{{ id }} {% else %}none{% endfor %}"
         data-state="{% if site.Enabled %}enabled{% else %}disabled{% endif %}" data-logging="{{ site.AccessLogMode }}"
-        data-access="{% if site.Policy == 'public' %}public{% else %}private{% if site.UserAuth %} user{% endif %}{% if site.PasswordAuth %} password{% endif %}{% endif %}">
+        data-sitegroup="{{ site.SiteGroupID }}" data-accounts="{{ site.Accounts }}" data-granted="{{ site.GroupIDs }}"
+        data-logs="{{ site.RequestLogMode }}" data-access="{{ site.Access }}">
       <td>
         <a class="row-link" href="/sites/{{ site.ID }}/edit">{{ site.Name }}</a>
-        <a class="site-address" id="entry-{{ site.ID }}" target="_blank" rel="noopener noreferrer" href="{{ site.PublicURL }}">{{ site.PublicURL }}</a>
+        {% if site.GroupName %}<a class="group-tag badge" href="/site-groups/{{ site.SiteGroupID }}/edit" title="网站组 · {{ site.GroupName }}">{{ site.GroupName }}</a>{% endif %}
+        <a class="site-address clip-line" id="entry-{{ site.ID }}" target="_blank" rel="noopener noreferrer" href="{{ site.PublicURL }}">{{ site.PublicURL }}</a>
         {% if site.Aliases %}<details><summary>附加入口（{{ site.Aliases|length }}）</summary>
           <ul>{% for alias in site.Aliases %}<li>{{ alias }}</li>{% endfor %}</ul>
         </details>{% endif %}
         <button type="button" class="copy-url" data-copy-target="entry-{{ site.ID }}" hidden>复制入口</button>
       </td>
       <td data-label="上游地址"><div>{{ site.UpstreamURL }}<span class="help">Host: {{ site.HostLabel }}</span></div></td>
-      <td data-label="访问权限"><div>
-        {% if site.Policy == "public" %}<span class="badge">公开</span>
-        {% else %}
-          {% if site.UserAuth %}
-            {% if site.Policy == "authenticated" %}<span>所有已登录用户</span>
-            {% else %}<details><summary>指定用户（{{ site.AllowedUsernames|length }}）</summary>
-              {% for name in site.AllowedUsernames %}<span class="block">{{ name }}</span>{% else %}暂无授权用户{% endfor %}
-            </details>{% endif %}
-          {% endif %}
-          {% if site.PasswordAuth %}<span class="block">有效独立密码（{{ site.ActivePasswordCount }}）</span>{% endif %}
-          {% if site.Enabled and not site.UserAuth and site.PasswordAuth and not site.ActivePasswordCount %}<span class="badge badge-warn row-hint">无有效密码</span>{% endif %}
-        {% endif %}
+      <td data-label="访问权限"><div class="grant-lines">
+        <span class="clip-line" title="本站 · {{ site.Local.Detail }}"><b>本站</b> {{ site.Local.Text }}</span>
+        {% if site.GroupName %}<span class="clip-line inherited" title="继承「{{ site.GroupName }}」 · {{ site.Inherited.Detail }}"><b>继承</b> {{ site.Inherited.Text }}</span>{% endif %}
+        {% if site.NoPassword and site.Enabled %}<span class="badge badge-warn">无有效密码</span>{% endif %}
       </div></td>
       <td data-label="状态与节点"><div>
         {% if site.Enabled %}<span class="badge badge-ok">已启用</span>{% else %}<span class="badge">已停用</span>{% endif %}
-        {% if site.NodeIDs %}<details><summary>{{ site.NodeIDs|length }} 个节点</summary>
-          {% for name in site.NodeNames %}<a class="row-link block" href="/nodes">{{ name }}</a>{% endfor %}
-        </details>{% else %}<span class="badge badge-warn row-hint">未分配节点</span>{% endif %}
+        {% if site.NodeIDs %}<a href="/nodes" class="clip-line row-link row-hint" title="{{ site.NodeNames|join('、') }}">{{ site.NodeNames|join('、') }}</a>
+        {% else %}<span class="badge badge-warn row-hint">未分配节点</span>{% endif %}
       </div></td>
-      <td data-label="访问记录">{% if site.AccessLogMode == "brief" %}简略{% elif site.AccessLogMode == "detailed" %}详细{% else %}关闭{% endif %}</td>
+      <td data-label="访问日志"><a class="row-link" title="查看访问日志" href="/access-logs?site_id={{ site.ID }}">{% if site.RequestLogMode == 'basic' %}基础{% elif site.RequestLogMode == 'detailed' %}详细{% else %}关闭{% endif %}</a></td>
       <td><div class="row-actions">
         <a class="button" href="/sites/{{ site.ID }}/edit">编辑</a>
+        <a class="button" href="/sites/{{ site.ID }}/copy">复制新建</a>
         <a class="button" href="{{ site.AuditURL }}">审计</a>
         <button class="danger text-sm" data-dialog="remove-{{ site.ID }}" type="button" hidden>删除</button>
         <dialog class="card" aria-labelledby="delete-title-{{ site.ID }}" id="remove-{{ site.ID }}">

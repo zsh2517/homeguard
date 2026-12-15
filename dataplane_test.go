@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"homelab-gateway/internal/accesslog"
 	"homelab-gateway/internal/store"
 )
 
@@ -116,8 +117,11 @@ func TestProxyForwardsUpgradedConnection(t *testing.T) {
 		rw.Flush()
 	}))
 	defer upstream.Close()
-	site := store.Site{Enabled: true, UpstreamURL: upstream.URL}
-	gateway := httptest.NewServer(proxyForTest(&site))
+	site := store.Site{Enabled: true, UpstreamURL: upstream.URL, RequestLogMode: "detailed"}
+	data := proxyForTest(&site)
+	records := make(chan accesslog.Entry, 1)
+	data.requestLog = func(_ int64, _ string, e accesslog.Entry) { records <- e }
+	gateway := httptest.NewServer(data)
 	defer gateway.Close()
 	u, _ := url.Parse(gateway.URL)
 	conn, err := net.DialTimeout("tcp", u.Host, 5*time.Second)
@@ -139,6 +143,15 @@ func TestProxyForwardsUpgradedConnection(t *testing.T) {
 	line, err := reader.ReadString('\n')
 	if err != nil || line != "ping\n" {
 		t.Fatalf("echo %q: %v", line, err)
+	}
+	_ = conn.Close()
+	select {
+	case e := <-records:
+		if e.Status != 101 || e.ResponseBytes != 0 || e.Details == nil || e.Details.UpstreamStatus != 101 {
+			t.Fatal("upgrade or tunnel byte accounting failed", e)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("upgraded request was not logged after tunnel close")
 	}
 }
 

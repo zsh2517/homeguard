@@ -336,7 +336,7 @@ func (c console) finishExternal(w http.ResponseWriter, r *http.Request, p Extern
 		c.externalFailure(w, r, 401, reason, message, next)
 		return
 	}
-	u, raw, err := c.store.LoginExternal(r.Context(), p.ID, p.Issuer, email)
+	u, session, err := c.store.LoginExternal(r.Context(), p.ID, p.Issuer, email)
 	if errors.Is(err, store.ErrCredentials) {
 		c.externalFailure(w, r, 403, "external_login_not_enabled", "此邮箱没有匹配到已启用该登录方式的账户。", next)
 		return
@@ -346,7 +346,7 @@ func (c console) finishExternal(w http.ResponseWriter, r *http.Request, p Extern
 		return
 	}
 	audit.Write(c.store.DB, r, audit.Event{Kind: "account_login", Method: "external_oidc", Result: "success", Username: u.Username})
-	setControlCookie(w, raw)
+	setControlCookie(w, session)
 	if next == "" {
 		next = "/"
 	}

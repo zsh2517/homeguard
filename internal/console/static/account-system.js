@@ -21,6 +21,15 @@
     addEventListener("pageshow", sync);
   }
 
+  for (const field of document.querySelectorAll("[data-session-duration]")) {
+    const value = field.querySelector("input");
+    const unit = field.querySelector("select");
+    const sync = () => { value.max = {minutes: 525600, hours: 8760, days: 365}[unit.value]; };
+    unit.addEventListener("change", sync);
+    addEventListener("pageshow", sync);
+    sync();
+  }
+
   const mail = document.querySelector(".mail-settings");
   if (mail) {
     const fields = mail.elements;

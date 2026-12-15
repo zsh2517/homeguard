@@ -61,23 +61,23 @@ func (s *Store) SetExternalProvider(ctx context.Context, userID int64, provider,
 	return audit.CommitManagement(ctx, tx, userID, 0, username)
 }
 
-func (s *Store) LoginExternal(ctx context.Context, provider, issuer, email string) (User, string, error) {
+func (s *Store) LoginExternal(ctx context.Context, provider, issuer, email string) (User, IssuedSession, error) {
 	email, err := NormalizeEmail(email)
 	if err != nil {
-		return User{}, "", ErrCredentials
+		return User{}, IssuedSession{}, ErrCredentials
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return User{}, "", err
+		return User{}, IssuedSession{}, err
 	}
 	defer tx.Rollback()
 	u, err := scanProfile(tx.QueryRowContext(ctx, "SELECT "+profileColumns+` FROM users u JOIN user_emails e ON e.user_id=u.id
 		WHERE u.enabled AND u.deleted_at IS NULL AND e.email=$1 AND e.deleted_at IS NULL FOR SHARE OF u`, email))
 	if errors.Is(err, sql.ErrNoRows) {
-		return User{}, "", ErrCredentials
+		return User{}, IssuedSession{}, ErrCredentials
 	}
 	if err != nil {
-		return User{}, "", err
+		return User{}, IssuedSession{}, err
 	}
 	// All account, address and method changes lock the user before modifying
 	// settings. Re-read both grants after acquiring that lock.
@@ -86,14 +86,14 @@ func (s *Store) LoginExternal(ctx context.Context, provider, issuer, email strin
 		WHERE p.user_id=$1 AND p.provider_id=$2 AND p.issuer=$3 AND p.enabled AND e.email=$4 AND e.deleted_at IS NULL)`,
 		u.ID, provider, issuer, email).Scan(&allowed)
 	if err != nil {
-		return User{}, "", err
+		return User{}, IssuedSession{}, err
 	}
 	if !allowed {
-		return User{}, "", ErrCredentials
+		return User{}, IssuedSession{}, ErrCredentials
 	}
-	raw, err := IssueControlSession(ctx, tx, u.ID)
+	session, err := IssueControlSession(ctx, tx, u.ID)
 	if err != nil {
-		return User{}, "", err
+		return User{}, IssuedSession{}, err
 	}
-	return u, raw, tx.Commit()
+	return u, session, tx.Commit()
 }

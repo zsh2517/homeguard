@@ -1,0 +1,8 @@
+<select aria-label="按用户可访问范围筛选" data-filter="accounts">
+  <option value="">全部用户</option>
+  {% for account in users %}{% if account.Enabled %}<option value="{{ account.ID }}">{{ account.Username }}</option>{% endif %}{% endfor %}
+</select>
+<select aria-label="按用户组授权筛选" data-filter="granted" title="包含此用户组直接获得、从网站组继承或所有用户均可访问的范围">
+  <option value="">全部用户组</option>
+  {% for g in user_groups %}<option value="{{ g.ID }}">{{ g.Name }}</option>{% endfor %}
+</select>

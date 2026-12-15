@@ -16,14 +16,15 @@ import (
 )
 
 var (
-	ErrRegistrationClosed = errors.New("当前仅接受邀请码注册。")
-	ErrRegistrationDomain = errors.New("请输入允许注册的邮箱域名下的地址。")
-	ErrRegistrationPolicy = errors.New("请选择有效的注册方式，邮箱域名每行一个。")
-	ErrInvalidInvite      = errors.New("邀请码无效、已使用、已停用或已过期。")
-	ErrInviteUnavailable  = errors.New("已使用或已停用的邀请码无法修改。")
-	ErrInviteExpiry       = errors.New("到期时间须晚于当前时间。")
-	ErrRegistrationName   = errors.New("用户名已被使用。")
-	ErrRegistrationInput  = errors.New("请输入有效的用户名和 8 至 72 字节的密码。")
+	ErrRegistrationClosed   = errors.New("当前仅接受邀请码注册。")
+	ErrRegistrationDomain   = errors.New("请输入允许注册的邮箱域名下的地址。")
+	ErrRegistrationPolicy   = errors.New("请选择有效的注册方式，邮箱域名每行一个。")
+	ErrInvalidInvite        = errors.New("邀请码无效、已使用、已停用或已过期。")
+	ErrInviteUnavailable    = errors.New("已使用或已停用的邀请码无法修改。")
+	ErrInviteNotRecoverable = errors.New("此邀请码仅保存了摘要，无法查看原码。")
+	ErrInviteExpiry         = errors.New("到期时间须晚于当前时间。")
+	ErrRegistrationName     = errors.New("用户名已被使用。")
+	ErrRegistrationInput    = errors.New("请输入有效的用户名和 8 至 72 字节的密码。")
 )
 
 type RegistrationPolicy struct {
@@ -82,12 +83,13 @@ type RegistrationInvite struct {
 	ID                      int64
 	CreatedAt, ExpiresAt    time.Time
 	Disabled, Used, Expired bool
+	CanReveal               bool
 	Username                string
 }
 
 func (s *Store) Invitations(ctx context.Context) ([]RegistrationInvite, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT i.id,i.created_at,i.expires_at,i.disabled_at IS NOT NULL,i.used_at IS NOT NULL,
-		i.expires_at<=clock_timestamp(),coalesce(u.username,'') FROM registration_invites i LEFT JOIN users u ON u.id=i.used_by ORDER BY i.id DESC`)
+		i.expires_at<=clock_timestamp(),i.token_cipher IS NOT NULL,coalesce(u.username,'') FROM registration_invites i LEFT JOIN users u ON u.id=i.used_by ORDER BY i.id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +97,7 @@ func (s *Store) Invitations(ctx context.Context) ([]RegistrationInvite, error) {
 	var invites []RegistrationInvite
 	for rows.Next() {
 		var v RegistrationInvite
-		if err := rows.Scan(&v.ID, &v.CreatedAt, &v.ExpiresAt, &v.Disabled, &v.Used, &v.Expired, &v.Username); err != nil {
+		if err := rows.Scan(&v.ID, &v.CreatedAt, &v.ExpiresAt, &v.Disabled, &v.Used, &v.Expired, &v.CanReveal, &v.Username); err != nil {
 			return nil, err
 		}
 		invites = append(invites, v)
@@ -110,11 +112,16 @@ func (s *Store) CreateInvitation(ctx context.Context, expiry *time.Time) (string
 	}
 	defer tx.Rollback()
 	code := rand.Text()
+	hash := sessionID(code)
+	sealed, err := SealSetting(ctx, tx, invitationPurpose(hash), code)
+	if err != nil {
+		return "", err
+	}
 	var id int64
 	var until time.Time
-	err = tx.QueryRowContext(ctx, `INSERT INTO registration_invites(token_hash,expires_at)
-		SELECT $1,COALESCE($2::timestamptz,clock_timestamp()+interval '7 days')
-		WHERE $2::timestamptz IS NULL OR $2>clock_timestamp() RETURNING id,expires_at`, sessionID(code), expiry).Scan(&id, &until)
+	err = tx.QueryRowContext(ctx, `INSERT INTO registration_invites(token_hash,expires_at,token_cipher)
+		SELECT $1,COALESCE($2::timestamptz,clock_timestamp()+interval '7 days'),$3
+		WHERE $2::timestamptz IS NULL OR $2>clock_timestamp() RETURNING id,expires_at`, hash, expiry, sealed).Scan(&id, &until)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrInviteExpiry
 	}
@@ -123,6 +130,21 @@ func (s *Store) CreateInvitation(ctx context.Context, expiry *time.Time) (string
 	}
 	audit.ManagementSettings(ctx, "expires_at="+until.UTC().Format(time.RFC3339))
 	return code, audit.CommitManagement(ctx, tx, id, 0, "邀请码")
+}
+
+// Bind each encrypted value to the hash used to redeem that invitation.
+func invitationPurpose(hash string) string { return "registration-invite/" + hash }
+
+func (s *Store) RevealInvitation(ctx context.Context, id int64) (string, error) {
+	var hash string
+	var sealed []byte
+	if err := s.DB.QueryRowContext(ctx, "SELECT token_hash,token_cipher FROM registration_invites WHERE id=$1", id).Scan(&hash, &sealed); err != nil {
+		return "", err
+	}
+	if len(sealed) == 0 {
+		return "", ErrInviteNotRecoverable
+	}
+	return OpenSetting(ctx, s.DB, invitationPurpose(hash), sealed)
 }
 
 func (s *Store) UpdateInvitation(ctx context.Context, id int64, expiry *time.Time) error {

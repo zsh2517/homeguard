@@ -60,6 +60,7 @@ for (const form of document.querySelectorAll('form[data-password-actions]')) {
   const toggle = form.querySelector('[data-password-toggle]')
   const slash = form.querySelector('[data-eye-slash]')
   const copy = form.querySelector('[data-password-copy]')
+  const copyLink = form.querySelector('[data-copy-link]')
   const status = form.querySelector('[data-password-status]')
   let visible = toggleControl.hasAttribute('data-visible')
   let pending
@@ -90,9 +91,9 @@ for (const form of document.querySelectorAll('form[data-password-actions]')) {
     status.textContent = ''
     try {
       const read = readPassword(form, action, signal)
-      if (action === 'copy') {
+      if (action === 'copy' || action === 'copy_link') {
         await copyPassword(read)
-        if (!signal.aborted) status.textContent = label + '已复制。'
+        if (!signal.aborted) status.textContent = (action === 'copy_link' ? '邀请链接' : label) + '已复制。'
       } else {
         const text = await read
         if (!signal.aborted) {
@@ -105,7 +106,11 @@ for (const form of document.querySelectorAll('form[data-password-actions]')) {
     } catch {
       hide()
       if (!signal.aborted) {
-        status.textContent = action === 'copy' ? '复制失败。请点击显示' + label + '后手动复制。' : '无法读取' + label + '，请刷新页面后重试。'
+        if (action === 'copy_link') {
+          status.textContent = '无法复制邀请链接，请允许剪贴板访问或刷新后重试。'
+        } else {
+          status.textContent = action === 'copy' ? '复制失败。请点击显示' + label + '后手动复制。' : '无法读取' + label + '，请刷新页面后重试。'
+        }
       }
     } finally {
       pending = undefined
@@ -118,6 +123,10 @@ for (const form of document.querySelectorAll('form[data-password-actions]')) {
   form.querySelector('[data-copy-control]').hidden = false
   form.addEventListener('submit', event => { event.preventDefault(); act('reveal') })
   copy.addEventListener('click', () => act('copy'))
+  if (copyLink) {
+    copyLink.hidden = false
+    copyLink.addEventListener('click', () => act('copy_link'))
+  }
   addEventListener('pagehide', () => {
     pending?.abort()
     hide()

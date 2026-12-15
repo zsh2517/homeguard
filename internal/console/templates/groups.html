@@ -1,0 +1,35 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading"><div><h1>{{ title }}</h1>
+  <p class="page-subtitle">{% if section == "site-groups" %}成员站点继承整组权限，同时保留各自的授权。{% else %}用户可以同时加入多个组，获得这些组的全部站点授权。{% endif %}</p>
+</div><a class="primary" href="{{ base }}/new">＋ 新建{{ title }}</a></div>
+<div class="filter-bar" data-filter-bar="groups" hidden>
+  <input type="search" data-filter="search" aria-label="搜索{{ title }}" placeholder="{% if section == 'site-groups' %}搜索网站组、站点或域名{% else %}搜索用户组或成员{% endif %}">
+  {% if section == "site-groups" %}
+    <select aria-label="验证方式" data-filter="access"><option value="">全部验证方式</option><option value="public">公开</option><option value="user">账户登录</option><option value="password">独立密码</option></select>
+    {% include "/acl-filters.html" %}
+  {% endif %}
+  <button type="button" data-reset class="button">重置</button><output></output>
+</div>
+<p class="card empty-state" data-no-results hidden>没有符合条件的{{ title }}。</p>
+<div class="sheet responsive-table" id="groups">
+  <table class="group-list"><thead><tr><th>名称</th><th>成员</th>{% if section == "site-groups" %}<th>网站组授权</th>{% endif %}<th>操作</th></tr></thead>
+    <tbody>
+    {% if section == "site-groups" %}{% set groups = site_groups %}{% else %}{% set groups = user_groups %}{% endif %}
+    {% for g in groups %}
+    <tr data-record data-search="{{ g.Name }} {{ g.Members }}" {% if section == 'site-groups' %}data-accounts="{{ g.Grant.Accounts }}" data-granted="{{ g.Grant.Groups }}" data-access="{% if g.Policy == 'public' %}public{% else %}{% if g.UserAuth %}user {% endif %}{% if g.PasswordAuth %}password{% endif %}{% endif %}"{% endif %}>
+      <td><a class="row-link" href="{{ base }}/{{ g.ID }}/edit">{{ g.Name }}</a></td>
+      <td data-label="成员"><div>{% if section == "site-groups" %}<a class="row-link" href="/sites?group={{ g.ID }}">{{ g.SiteIDs|length }} 个站点</a>{% else %}{{ g.UserIDs|length }} 名用户{% endif %}<span class="help clip-line" title="{{ g.Members }}">{{ g.Members }}</span></div></td>
+      {% if section == "site-groups" %}<td data-label="网站组授权"><span title="{{ g.Grant.Detail }}">{{ g.Grant.Text }}</span></td>{% endif %}
+      <td><div class="row-actions">
+        <a class="button" href="{{ base }}/{{ g.ID }}/edit">编辑</a>
+        <form method="post" action="{{ base }}/{{ g.ID }}/delete" data-confirm="删除「{{ g.Name }}」后，{% if section == 'site-groups' %}成员站点仅保留自身授权，组权限和共享密码随之失效。{% else %}用户仍保留账户，来自该用户组的授权随之失效。{% endif %}">
+          {% include "/csrf.html" %}<button class="danger button">删除</button>
+        </form>
+      </div></td>
+    </tr>
+    {% else %}<tr><td colspan="4" class="empty-state">尚未创建{{ title }}。</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

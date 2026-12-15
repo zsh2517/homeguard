@@ -26,6 +26,7 @@ func (c console) registerRegistration(mux *http.ServeMux) {
 	mux.HandleFunc("POST /system/registration", c.managed("system.registration", c.registrationSettings))
 	mux.HandleFunc("GET /system/invitations", c.authorized(true, c.listInvitations))
 	mux.HandleFunc("POST /system/invitations", c.managed("invitation.create", c.createInvitation))
+	mux.HandleFunc("POST /system/invitations/{id}/reveal", c.managed("invitation.reveal", c.revealInvitation))
 	mux.HandleFunc("POST /system/invitations/{id}/expiry", c.managed("invitation.expiry", c.changeInvitation))
 	mux.HandleFunc("POST /system/invitations/{id}/disable", c.managed("invitation.disable", c.changeInvitation))
 }
@@ -161,7 +162,7 @@ func (c console) registerAccount(w http.ResponseWriter, r *http.Request) {
 type inviteRow struct {
 	ID                                int64
 	Status, Created, Expiry, Username string
-	Editable                          bool
+	Editable, CanReveal               bool
 }
 
 func (c console) renderInvitations(w http.ResponseWriter, r *http.Request, u store.User, status int, extra map[string]any) {
@@ -173,6 +174,7 @@ func (c console) renderInvitations(w http.ResponseWriter, r *http.Request, u sto
 	rows := make([]inviteRow, 0, len(items))
 	for _, item := range items {
 		row := inviteRow{ID: item.ID, Created: item.CreatedAt.In(editorZone).Format("2006-01-02 15:04"), Expiry: item.ExpiresAt.In(editorZone).Format(editorTime + ":05"), Username: item.Username, Editable: !item.Disabled && !item.Used}
+		row.CanReveal = item.CanReveal
 		switch {
 		case item.Used:
 			row.Status = "已使用"
@@ -208,8 +210,39 @@ func (c console) createInvitation(w http.ResponseWriter, r *http.Request, u stor
 		c.renderInvitations(w, r, u, status, map[string]any{"error": msg})
 		return
 	}
-	link := c.origin + "/register?" + url.Values{"invite": {code}}.Encode()
-	c.renderInvitations(w, r, u, 201, map[string]any{"issued_code": code, "issued_link": link})
+	c.renderInvitations(w, r, u, 201, map[string]any{"issued_code": code, "issued_link": c.inviteURL(code)})
+}
+
+func (c console) inviteURL(code string) string {
+	return c.origin + "/register?" + url.Values{"invite": {code}}.Encode()
+}
+
+func (c console) revealInvitation(w http.ResponseWriter, r *http.Request, u store.User) {
+	id, ok := formID(w, r)
+	if !ok {
+		return
+	}
+	audit.ManagementTarget(r, id, 0, "邀请码")
+	code, err := c.store.RevealInvitation(r.Context(), id)
+	if errors.Is(err, store.ErrInviteNotRecoverable) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if err != nil {
+		status, msg := formResult(err)
+		http.Error(w, msg, status)
+		return
+	}
+	if r.Header.Get("Accept") == "text/plain" {
+		if r.PostForm.Get("credential_action") == "copy_link" {
+			plaintextPassword(w, c.inviteURL(code))
+		} else {
+			plaintextPassword(w, code)
+		}
+		return
+	}
+	// Non-scripted browsers can still reveal and select either field.
+	c.renderInvitations(w, r, u, http.StatusOK, map[string]any{"issued_code": code, "issued_link": c.inviteURL(code), "revealed_id": id})
 }
 
 func (c console) changeInvitation(w http.ResponseWriter, r *http.Request, u store.User) {

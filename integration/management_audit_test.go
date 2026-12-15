@@ -140,10 +140,10 @@ func TestManagementAudit(t *testing.T) {
 		{"audit.copy", "console", "success", "admin", passwordName, domain, "", owner.ID, passwordID, s.ID},
 	}
 	settings := map[string]string{
-		"user.create":     "role=user enabled=true password_set=true",
-		"user.update":     "role=user enabled=true password_set=false",
-		"site.create":     "enabled=true policy=allowlist user_auth=false password_auth=true allowed_user_ids=[] upstream_host_mode=upstream access_log_mode=off node_ids=[1]",
-		"site.update":     fmt.Sprintf("enabled=true policy=allowlist user_auth=true password_auth=true allowed_user_ids=[%d] upstream_host_mode=upstream access_log_mode=off node_ids=[1]", u.ID),
+		"user.create":     "role=user enabled=true password_set=true user_group_ids=[]",
+		"user.update":     "role=user enabled=true password_set=false user_group_ids=[]",
+		"site.create":     "enabled=true policy=allowlist user_auth=false password_auth=true allowed_user_ids=[] upstream_host_mode=upstream access_log_mode=off node_ids=[1] site_group_id=0 allowed_user_group_ids=[] request_log_mode=basic",
+		"site.update":     fmt.Sprintf("enabled=true policy=allowlist user_auth=true password_auth=true allowed_user_ids=[%d] upstream_host_mode=upstream access_log_mode=off node_ids=[1] site_group_id=0 allowed_user_group_ids=[] request_log_mode=basic", u.ID),
 		"password.create": "enabled=true expires_at=none",
 		"password.update": "enabled=true expires_at=2099-03-04T04:30:00Z",
 	}

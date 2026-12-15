@@ -1,14 +1,15 @@
 {% extends "/system-base.html" %}
 {% block settings %}
-<div class="grid gap-5">
+<div class="grid min-w-0 gap-3">
 {% if issued_code %}
-<section class="editor" aria-label="新建的邀请码">
-  <h2 class="text-xl font-semibold">邀请码已创建</h2>
+<section class="editor" aria-label="邀请信息">
+  <h2>{% if revealed_id %}邀请码 #{{ revealed_id }}{% else %}邀请码已创建{% endif %}</h2>
   <label>一次性邀请码<input id="issued-code" readonly value="{{ issued_code }}"></label>
   <div><button class="button" type="button" data-copy-target="issued-code" hidden>复制邀请码</button></div>
   <label>邀请链接<input id="issued-link" readonly value="{{ issued_link }}"></label>
   <div><button class="button" type="button" data-copy-target="issued-link" hidden>复制邀请链接</button></div>
-  <p class="help">请保存邀请码或链接，离开此页后仅能查看使用状态。</p>
+  <p class="help">请仅分享给受邀人。管理员可在下方邀请记录中再次查看或复制。</p>
+  <a href="/system/invitations" class="button justify-self-start">完成并隐藏</a>
 </section>
 {% endif %}
 <form class="editor" method="post" action="/system/invitations" data-dirty-guard>
@@ -25,11 +26,15 @@
   <button type="button" class="button" data-reset>重置</button><output></output>
 </div>
 <div class="sheet responsive-table" id="invitation-list"><table class="w-full text-sm">
-  <thead><tr><th>编号</th><th>创建时间（UTC+8）</th><th>状态</th><th>注册用户</th><th>到期时间（UTC+8）</th><th>操作</th></tr></thead>
+  <thead><tr><th>编号 / 创建时间（UTC+8）</th><th>状态 / 注册用户</th><th>邀请码</th><th>到期时间（UTC+8）</th><th>操作</th></tr></thead>
   <tbody>{% for item in invites %}<tr data-record data-status="{{ item.Status }}">
-    <td data-label="编号">#{{ item.ID }}</td><td data-label="创建时间">{{ item.Created }}</td>
-    <td data-label="状态"><span class="badge{% if item.Status == "可使用" %} badge-ok{% elif item.Status == "已过期" %} badge-warn{% endif %}">{{ item.Status }}</span></td>
-    <td data-label="注册用户">{% if item.Username %}{{ item.Username }}{% else %}—{% endif %}</td>
+    <td>#{{ item.ID }}<span class="help">{{ item.Created }}</span></td>
+    <td data-label="状态"><div><span class="badge{% if item.Status == "可使用" %} badge-ok{% elif item.Status == "已过期" %} badge-warn{% endif %}">{{ item.Status }}</span>{% if item.Username %}<span class="help">{{ item.Username }}</span>{% endif %}</div></td>
+    <td data-label="邀请码">{% if item.CanReveal %}
+      <form method="post" action="/system/invitations/{{ item.ID }}/reveal" data-password-actions data-credential-label="邀请码" aria-label="邀请码 #{{ item.ID }}">
+        {% with credential_label="邀请码", copy_link=true %}{% include "/password-actions.html" %}{% endwith %}
+      </form>
+    {% else %}<span class="help">旧版仅存摘要，无法查看原码</span>{% endif %}</td>
     <td data-label="到期时间（UTC+8）">{% if item.Editable %}<input form="expiry-{{ item.ID }}" aria-label="邀请码 {{ item.ID }} 到期时间" type="datetime-local" step="any" name="expires_at" value="{{ item.Expiry }}" required>{% else %}{{ item.Expiry }}{% endif %}</td>
     <td data-label="操作">{% if item.Editable %}<div class="flex flex-wrap gap-2">
       <form id="expiry-{{ item.ID }}" data-dirty-guard action="/system/invitations/{{ item.ID }}/expiry" method="post">{% include "/csrf.html" %}<button class="button whitespace-nowrap">保存时间</button></form>
@@ -39,6 +44,7 @@
 </table></div>
 <p data-no-results class="card empty-state" hidden>没有符合此状态的邀请记录。</p>
 </div>
+<script src="/assets/password-actions.js" defer></script>
 {% else %}<p class="card p-5">暂无邀请码。</p>{% endif %}
 </div>
 {% endblock %}

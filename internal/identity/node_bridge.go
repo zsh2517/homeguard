@@ -14,12 +14,15 @@ import (
 	"strings"
 	"time"
 
+	"homelab-gateway/internal/accesslog"
 	"homelab-gateway/internal/audit"
 	"homelab-gateway/internal/store"
 	"homelab-gateway/internal/visitor"
 )
 
 const maxLoginForm = 16 << 10
+const maxNodeRequest = 256 << 10
+const maxLogHost = 512
 
 // These messages carry only the fields used by the site login UI, the
 // credential check and the optional access log. They cannot relay an upstream request.
@@ -37,6 +40,7 @@ type nodeRequest struct {
 	FetchSite   string            `json:",omitempty"`
 	Form        []byte            `json:",omitempty"`
 	Access      *nodeAccess       `json:",omitempty"`
+	Requests    []accesslog.Entry `json:",omitempty"`
 }
 
 type nodeAccess struct {
@@ -67,6 +71,12 @@ func isLoginPath(path string) bool {
 	return path == loginPath || path == accountPath || path == CallbackPath
 }
 
+// Login and OIDC URLs can include sensitive handshake parameters. Only
+// ordinary site requests, including denied requests, enter the request log.
+func IsGatewayEndpoint(path string) bool {
+	return isLoginPath(path) || path == visitor.ScriptPath
+}
+
 func nodeHTTPResponse(w *httptest.ResponseRecorder) nodeReply {
 	return nodeReply{Status: w.Code, Header: w.Header(), Body: w.Body.Bytes()}
 }
@@ -75,12 +85,21 @@ func nodeHTTPResponse(w *httptest.ResponseRecorder) nodeReply {
 // nodeID. Every operation resolves the host again against that node's live assignments.
 func (s *Service) NodeCall(ctx context.Context, nodeID int64, input []byte) ([]byte, error) {
 	var msg nodeRequest
-	if len(input) > 256<<10 || json.Unmarshal(input, &msg) != nil || msg.SiteID <= 0 {
+	if len(input) > maxNodeRequest || json.Unmarshal(input, &msg) != nil || msg.SiteID <= 0 {
 		return nil, errors.New("invalid gateway request")
 	}
 	authority, err := url.Parse("http://" + msg.Host)
 	if err != nil || authority.Host == "" || authority.Host != msg.Host || authority.Hostname() == "" {
 		return nil, errors.New("invalid site host")
+	}
+	if msg.Action == "request_log" {
+		if len(msg.Host) > maxLogHost {
+			return nil, errors.New("invalid log host")
+		}
+		if err := s.db.AppendRequestLogs(ctx, nodeID, msg.SiteID, authority.Hostname(), msg.Host, msg.Requests); err != nil {
+			return nil, err
+		}
+		return json.Marshal(nodeReply{Status: http.StatusNoContent})
 	}
 	var revision json.RawMessage
 	if msg.Action == "credential" {

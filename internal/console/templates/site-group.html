@@ -1,0 +1,43 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading"><h1>{{ title }}</h1><a href="/site-groups" class="button">返回网站组</a></div>
+<div class="site-layout group-layout">
+  <aside class="site-aside">
+    <nav aria-label="网站组设置">
+      <a href="#group-members">成员站点</a>
+      <a href="#user-access">访问控制</a>
+      <a href="#passwords">共享独立密码</a>
+      <div class="site-submit">
+        <span id="site-draft" role="status" hidden>网站组设置未保存</span>
+        <button form="site-settings" type="submit" class="primary">保存网站组</button>
+      </div>
+    </nav>
+  </aside>
+  <div class="site-sections">
+    <form id="site-settings" action="{{ action }}" method="post" data-group-editor data-dirty-guard{% if error %} data-unsaved{% endif %}>
+      {% include "/csrf.html" %}
+      <section class="form-section" id="group-members">
+        <h2>成员站点</h2>
+        <label>网站组名称<input name="name" required value="{{ site.Name }}"></label>
+        <p class="help">每个站点最多加入一个网站组。这里只列出本组及未分组站点，跨组移动请在站点编辑页操作。站点自身的授权始终保留。</p>
+        <input type="search" data-member-filter="site-members" placeholder="查找站点或域名" aria-label="查找站点" hidden>
+        <div class="member-grid" id="site-members">
+        {% for s in sites %}
+          <label class="toggle" title="本站授权 · {{ s.Local.Detail }}"><input type="checkbox" name="site_ids" value="{{ s.ID }}" {% if s.ID in site.SiteIDs %}checked{% endif %}
+            data-name="{{ s.Name }}" data-mode="{{ s.Local.Mode }}" data-direct="{{ s.Local.Direct }}" data-groups="{{ s.Local.Groups }}"
+            {% if s.IdentityHeaders and s.IdentityHeaders.Enabled and s.IdentityHeaders.Password.Enabled %}data-forwards-password{% endif %}>
+            <span>{{ s.Name }}{% if not s.Enabled %}（已停用）{% endif %}<span class="help">{{ s.Domain }}</span>
+            {% if s.IdentityHeaders and s.IdentityHeaders.Enabled and s.IdentityHeaders.Password.Enabled %}<span class="badge badge-warn">向上游传递密码原文</span>{% endif %}</span></label>
+        {% else %}<p class="help">暂无可选站点，可先保存网站组。</p>{% endfor %}
+        </div>
+      </section>
+    </form>
+    <section class="form-section" id="user-access">
+      <h2>访问控制</h2>
+      <p class="help">以下权限添加到每个成员站点。组或站点任一允许即可访问。网站组公开时，组内所有启用的站点均可匿名访问。</p>
+      {% include "/grants.html" %}
+    </section>
+    {% include "/group-passwords.html" %}
+  </div>
+</div>
+{% endblock %}
