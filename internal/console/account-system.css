@@ -3,12 +3,12 @@
 .account-layout, .settings-layout, .account-sections {
   display:grid;
   grid-template-columns:minmax(0,1fr);
-  gap:20px;
+  gap:12px;
   align-items:start;
 }
 .account-layout, .settings-layout { max-width:1130px; }
 .account-sections .editor, .settings-content .editor { max-width:none; }
-.account-summary { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:18px; }
+.account-summary { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:13px; }
 .account-summary .account-name { width:100%; font-size:17px; }
 .account-summary nav {
   display:flex;
@@ -21,7 +21,7 @@
   border-top:1px solid var(--line);
 }
 .account-summary nav a, .settings-nav a {
-  padding:10px;
+  padding:8px;
   border-radius:7px;
   font-size:14px;
   font-weight:550;
@@ -40,8 +40,8 @@
 .email-choices { display:flex; flex-wrap:wrap; gap:8px; }
 .email-choices:not(:empty) { margin-top:10px; }
 .email-choices .button { min-width:0; white-space:normal; overflow-wrap:anywhere; }
-.settings-switch summary { padding:13px 18px; color:#115e59; font-weight:600; }
-.settings-nav { display:grid; gap:4px; padding:10px; }
+.settings-switch summary { padding:10px 13px; color:#115e59; font-weight:600; }
+.settings-nav { display:grid; gap:4px; padding:8px; }
 .smtp-endpoint { display:grid; grid-template-columns:minmax(0,1fr) minmax(6rem, 24%); gap:12px; }
 .settings-content [hidden] { display:none !important; }
 
@@ -60,8 +60,8 @@
 }
 #external-sign-in::before, #external-sign-in::after { content:""; flex:1; height:1px; background:var(--line); }
 @media (min-width:900px) {
-  .settings-layout { grid-template-columns:185px minmax(0,1fr); gap:24px; }
-  .account-layout { grid-template-columns:235px minmax(0,1fr); gap:24px; }
+  .settings-layout { grid-template-columns:185px minmax(0,1fr); gap:16px; }
+  .account-layout { grid-template-columns:235px minmax(0,1fr); gap:16px; }
   .settings-switch, .account-summary { position:sticky; top:20px; }
   .settings-switch[open] summary { display:none; }
   .account-summary nav { display:grid; }
