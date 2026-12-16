@@ -23,11 +23,10 @@
 
 ## 2. 安装二进制
 
-控制面和网关使用同一个可执行文件，包含管理页面、静态资源和 SQL 迁移。Linux x86-64 主机可以在 GitLab 成功流水线的 `package-linux-amd64` 作业下载产物。解开 GitLab 产物压缩包，进入其中的 `dist/` 目录，校验并解出 `homeguard`。
+控制面和网关使用同一个可执行文件，包含管理页面、静态资源和 SQL 迁移。Linux x86-64 主机可从 GitLab 的 `package-linux-amd64` 作业下载 ZIP，解压一次后进入 `dist/` 目录。也可以从 GitLab Release 直接下载 `homeguard` 和 `SHA256SUMS`，放在同一目录。安装前在该目录校验程序。
 
 ```bash
 sha256sum -c SHA256SUMS
-tar -xzf homeguard-linux-amd64.tar.gz
 ```
 
 也可以在构建机上使用 Go 1.27.4，从仓库根目录编译。

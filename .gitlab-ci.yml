@@ -221,15 +221,14 @@ package-linux-amd64:
   variables:
     GIT_STRATEGY: empty
   script:
-    - mkdir -p package dist
-    - cp gateway package/homeguard
-    - chmod 0755 package/homeguard
-    - tar -czf dist/homeguard-linux-amd64.tar.gz -C package homeguard
-    - cd dist && sha256sum homeguard-linux-amd64.tar.gz > SHA256SUMS
+    - mkdir -p dist
+    - cp gateway dist/homeguard
+    - chmod 0755 dist/homeguard
+    - cd dist && sha256sum homeguard > SHA256SUMS
   artifacts:
     name: "homeguard-linux-amd64-${CI_COMMIT_SHORT_SHA}"
     paths:
-      - dist/homeguard-linux-amd64.tar.gz
+      - dist/homeguard
       - dist/SHA256SUMS
     expire_in: 30 days
 
@@ -252,11 +251,11 @@ release-linux-amd64:
         404) ;;
         *) echo "Release lookup failed (HTTP $status)" >&2; exit 1 ;;
       esac
-      for asset in homeguard-linux-amd64.tar.gz SHA256SUMS; do
+      for asset in homeguard SHA256SUMS; do
         curl --silent --show-error --fail-with-body --header "$auth" \
           --upload-file "dist/$asset" "$registry/$asset"
       done
-      printf '{"tag_name":"%s","name":"HomeGuard %s","description":"Linux x86-64 binary and SHA-256 checksum.","assets":{"links":[{"name":"homeguard-linux-amd64.tar.gz","url":"%s/homeguard-linux-amd64.tar.gz","direct_asset_path":"/homeguard-linux-amd64.tar.gz","link_type":"package"},{"name":"SHA256SUMS","url":"%s/SHA256SUMS","direct_asset_path":"/SHA256SUMS","link_type":"other"}]}}' \
+      printf '{"tag_name":"%s","name":"HomeGuard %s","description":"Linux x86-64 binary and SHA-256 checksum.","assets":{"links":[{"name":"homeguard","url":"%s/homeguard","direct_asset_path":"/homeguard","link_type":"package"},{"name":"SHA256SUMS","url":"%s/SHA256SUMS","direct_asset_path":"/SHA256SUMS","link_type":"other"}]}}' \
         "$CI_COMMIT_TAG" "${CI_COMMIT_TAG#v}" "$registry" "$registry" > release.json
       curl --silent --show-error --fail-with-body --header "$auth" \
         --header 'Content-Type: application/json' --data-binary @release.json "$release_api"
