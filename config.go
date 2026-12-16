@@ -21,6 +21,7 @@ type controlConfig struct {
 }
 
 type nodeConfig struct {
+	Enabled      *bool `toml:"enabled"`
 	Listen       string
 	ControlURL   string `toml:"control_url"`
 	ControlToken string `toml:"control_token"`
@@ -28,6 +29,7 @@ type nodeConfig struct {
 
 type appConfig struct {
 	AllowUpgrade bool `toml:"allowUpgrade"`
+	AllowRestart bool `toml:"allowRestart"`
 }
 
 type gatewayConfig struct {
@@ -38,7 +40,9 @@ type gatewayConfig struct {
 }
 
 func loadConfig() (gatewayConfig, error) {
-	var cfg gatewayConfig
+	// Older installations have always accepted standalone restarts. An
+	// explicit local false opts out independently of binary replacement.
+	cfg := gatewayConfig{App: appConfig{AllowRestart: true}}
 	path := os.Getenv("GATEWAY_CONFIG")
 	if path == "" {
 		path = "homeguard.toml"
@@ -53,6 +57,10 @@ func loadConfig() (gatewayConfig, error) {
 	}
 	if cfg.Control == nil && cfg.Gateway == nil {
 		return cfg, errors.New("configure at least one of [control] or [gateway]")
+	}
+	// Disabled components need no credentials or network configuration.
+	if g := cfg.Gateway; g != nil && g.Enabled != nil && !*g.Enabled {
+		cfg.Gateway = nil
 	}
 	// Keep the established single-address override for development and CI.
 	if addr := os.Getenv("LISTEN_ADDR"); addr != "" {

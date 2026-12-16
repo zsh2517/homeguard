@@ -19,6 +19,9 @@ func TestIndependentControlAndGatewayConfig(t *testing.T) {
 		{"control only", control, true, false, false, false},
 		{"gateway only", gateway, false, true, false, false},
 		{"both", control + gateway, true, true, false, false},
+		{"disabled gateway on control", control + "[gateway]\nenabled=false\n", true, false, false, false},
+		{"disabled standalone", "[gateway]\nenabled=false\ncontrol_token='${EMPTY_NODE_TOKEN}'\n", false, false, false, false},
+		{"explicitly enabled", gateway + "enabled=true\n", false, true, false, false},
 		{"empty app table", "[app]\n" + gateway, false, true, false, false},
 		{"allow upgrade", "[app]\nallowUpgrade=true\n" + gateway, false, true, false, true},
 		{"neither", "", false, false, true, false},
@@ -45,6 +48,9 @@ func TestIndependentControlAndGatewayConfig(t *testing.T) {
 			if cfg.App.AllowUpgrade != tc.upgrades {
 				t.Fatal("unexpected app.allowUpgrade")
 			}
+			if !cfg.App.AllowRestart {
+				t.Fatal("existing config must preserve its remote restart setting")
+			}
 			if cfg.Gateway != nil && (cfg.Gateway.ControlToken != "configured-value" || cfg.Gateway.ControlURL != "http://127.0.0.1:18447") {
 				t.Fatal("gateway token or listening address not resolved")
 			}
@@ -52,5 +58,20 @@ func TestIndependentControlAndGatewayConfig(t *testing.T) {
 				t.Fatal("an omitted self token should remain disabled")
 			}
 		})
+	}
+}
+
+func TestLocalNodeOptOut(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "homeguard.toml")
+	t.Setenv("GATEWAY_CONFIG", path)
+	if err := os.WriteFile(path, []byte("[app]\nallowUpgrade=true\nallowRestart=false\n[gateway]\nenabled=false\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig()
+	if err != nil || cfg.App.AllowRestart || !cfg.App.AllowUpgrade || cfg.Gateway != nil {
+		t.Fatalf("local opt-out ignored: %v", err)
+	}
+	if err := run([]string{"serve"}); err != nil {
+		t.Fatal(err)
 	}
 }

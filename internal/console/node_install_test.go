@@ -14,7 +14,7 @@ func TestNodeInstallPageDefaultsAndProtectedOutput(t *testing.T) {
 	const origin = "https://home.test"
 	req := httptest.NewRequest(http.MethodGet, origin+"/nodes/9/install", nil)
 	opts, account, custom, err := nodeInstallOptions(req, origin)
-	if err != nil || opts.Mode != "curl" || opts.Action != "service" || opts.Init != "systemd" || account != "homeguard" || opts.AllowUpgrade || !opts.Sudo {
+	if err != nil || opts.Mode != "curl" || opts.Action != "service" || opts.Init != "systemd" || account != "homeguard" || opts.AllowUpgrade || opts.AllowRestart || !opts.Sudo {
 		t.Fatalf("unexpected defaults: %+v, %q, %v", opts, account, err)
 	}
 	renderer, err := NewRenderer()
@@ -30,10 +30,29 @@ func TestNodeInstallPageDefaultsAndProtectedOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := out.Body.String()
+	for _, name := range []string{"allow_upgrade", "allow_restart"} {
+		_, after, ok := strings.Cut(result, `name="`+name+`"`)
+		tag, _, _ := strings.Cut(after, ">")
+		if !ok || strings.Contains(tag, "checked") {
+			t.Errorf("missing or preselected remote operation %s", name)
+		}
+	}
 	if !strings.Contains(result, `action="/nodes/9/install"`) || !strings.Contains(result, `value="curl" selected`) ||
 		strings.Contains(result, "</textarea><script>fixture</script>") || !strings.Contains(result, "&lt;script&gt;fixture&lt;/script&gt;") ||
 		out.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("installation output was not rendered as confidential text")
+	}
+}
+
+func TestNodeInstallCapabilitiesIndependent(t *testing.T) {
+	const origin = "https://home.test"
+	for _, name := range []string{"allow_upgrade", "allow_restart"} {
+		req := httptest.NewRequest(http.MethodPost, origin+"/nodes/9/install", nil)
+		req.PostForm = url.Values{"action": {"service"}, name: {"on"}}
+		opts, _, _, err := nodeInstallOptions(req, origin)
+		if err != nil || opts.AllowUpgrade != (name == "allow_upgrade") || opts.AllowRestart != (name == "allow_restart") {
+			t.Fatalf("unexpected install options for %q: %+v (%v)", name, opts, err)
+		}
 	}
 }
 
@@ -69,7 +88,7 @@ func TestNewNodeOffersCopyableInstallCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"/node-install/script.sh", "sudo", "'service'", "'systemd'", "'homeguard'"} {
+	for _, expected := range []string{"/node-install/script.sh", "sudo", "'service'", "'systemd'", "'false' 'homeguard' 'false'"} {
 		if !strings.Contains(command, expected) {
 			t.Errorf("command missing %q", expected)
 		}

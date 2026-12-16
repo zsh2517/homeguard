@@ -14,7 +14,7 @@
     <option value="download" {% if options.Action == "download" %}selected{% endif %}>仅下载</option>
     <option value="run" {% if options.Action == "run" %}selected{% endif %}>下载并运行</option>
     <option value="service-only" {% if options.Action == "service-only" %}selected{% endif %}>仅安装服务</option>
-  </select></label>
+  </select><span class="help">选择「仅安装服务」时，已有程序需支持 allowRestart 配置。</span></label>
   <label data-install-field="service">服务管理<select name="init">
     <option value="systemd" {% if options.Init == "systemd" %}selected{% endif %}>systemd</option>
     <option value="openrc" {% if options.Init == "openrc" %}selected{% endif %}>OpenRC (init.d)</option>
@@ -33,7 +33,14 @@
   <label>安装目录<input name="install_dir" value="{{ options.InstallDir }}" required spellcheck="false"></label>
   <label data-install-field="runtime">节点监听地址<input name="listen" value="{{ options.Listen }}" spellcheck="false"></label>
   <label class="toggle"><input type="checkbox" name="sudo" {% if options.Sudo %}checked{% endif %}>通过 sudo 运行安装命令</label>
-  <label class="toggle" data-install-field="runtime"><input type="checkbox" name="allow_upgrade" {% if options.AllowUpgrade %}checked{% endif %}>允许控制面更新此节点</label>
+  <div data-install-field="runtime">
+    <label class="toggle"><input type="checkbox" name="allow_upgrade" aria-describedby="upgrade-help" {% if options.AllowUpgrade %}checked{% endif %}>允许控制面更新此节点</label>
+    <p class="help" id="upgrade-help">此选项只影响安装脚本。安装时未勾选，日后开启更新还需核对程序目录的归属和 systemd 写权限。请按部署指南配置并重启节点。</p>
+  </div>
+  <div data-install-field="runtime">
+    <label class="toggle"><input type="checkbox" name="allow_restart" aria-describedby="restart-help" {% if options.AllowRestart %}checked{% endif %}>允许控制面重启此节点</label>
+    <p class="help" id="restart-help">仅控制单独发起的远程重启。若允许更新，程序更新成功后仍会自动重启。</p>
+  </div>
   <p class="help" id="install-stale" role="status" hidden>安装参数已修改，请重新生成命令后再复制。</p>
   <div class="actions"><button class="primary">生成安装命令</button><button class="button" name="output" value="download">下载脚本</button></div>
 </form>

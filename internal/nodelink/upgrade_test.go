@@ -64,7 +64,7 @@ func TestNodeUpgradeAndRestart(t *testing.T) {
 					return nil
 				}
 			}
-			node.ConfigureUpgrade(scenario.build, install, func() { restarted <- struct{}{} })
+			node.ConfigureUpgrade(scenario.build, LocalPermissions{AllowUpgrade: scenario.allow, AllowRestart: true}, install, func() { restarted <- struct{}{} })
 			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
 			go node.Run(ctx)

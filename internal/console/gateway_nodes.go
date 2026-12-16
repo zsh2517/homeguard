@@ -96,7 +96,92 @@ type gatewayNodeRow struct {
 	Status     string
 	Sites      []store.Site
 	Upgrade    nodeUpgradeView
+	Settings   nodeConfigView
 	CanRestart bool
+}
+
+// Keep the last report separate from live maintenance actions. A stored
+// capability alone must never enable a button while the node is offline.
+type nodeConfigView struct {
+	ReportedAt, Platform, Local, Effective, Restart, Note string
+}
+
+func nodeSettings(n store.GatewayNode, live nodelink.UpgradeStatus, online bool) nodeConfigView {
+	cfg := n.Config
+	view := nodeConfigView{Local: "未上报", Effective: "等待连接"}
+	if online {
+		view.Effective, _ = upgradeIssue(live.Issue)
+		if live.Allowed {
+			view.Effective = "允许更新"
+		}
+	}
+	if n.ID == store.SelfNodeID {
+		view.Effective = "随控制面更新"
+	}
+	if cfg.ReportedAt != nil {
+		view.ReportedAt = cfg.ReportedAt.In(auditZone).Format("2006-01-02 15:04:05 -07:00")
+	}
+	report := cfg.Report
+	if report == nil {
+		view.Note = "尚未收到节点配置。"
+		return view
+	}
+	if report.OS != "" && report.Arch != "" {
+		view.Platform = report.OS + "/" + report.Arch
+	}
+	if n.ID == store.SelfNodeID {
+		return view
+	}
+	if report.Legacy {
+		view.Note = "旧版节点未上报本机开关和具体限制原因。"
+		view.Restart = "不支持"
+		if report.CanRestart {
+			view.Restart = "支持"
+		}
+	} else {
+		view.Local, view.Restart = "禁止", "禁止"
+		if report.AllowUpgrade {
+			view.Local = "允许"
+		}
+		if report.CanRestart {
+			view.Restart = "允许"
+		}
+	}
+	if !online {
+		switch {
+		case report.UpgradeIssue != "":
+			reason, hint := upgradeIssue(report.UpgradeIssue)
+			view.Note = "上次连接时" + reason + "。" + hint
+		case report.AllowUpgrade:
+			view.Note = "上次连接时允许更新，当前离线。"
+		default:
+			view.Note = "上次连接时未允许更新，当前离线。"
+		}
+	}
+	return view
+}
+
+func upgradeIssue(issue string) (string, string) {
+	switch issue {
+	case "local_disabled":
+		return "本机未开启", "请在网关的 [app] 下设置 allowUpgrade = true，并重启该节点。"
+	case "legacy_disabled":
+		return "旧版不允许更新", "旧版节点未说明原因。请在节点本机检查更新开关、连接方式和程序目录权限。"
+	case "transport":
+		return "连接不支持更新", "请使用 HTTPS 连接控制面。同机部署也可使用 HTTP 和回环 IP 地址。"
+	case "permissions":
+		return "程序权限不符", "请核对程序和所在目录的所有者及权限。两者都应归服务用户所有，且仅所有者可写。"
+	case "readonly":
+		return "目录不可写", "服务无法写入程序目录。请检查目录权限、只读挂载和 systemd 的 ReadWritePaths。"
+	case "capabilities":
+		return "文件能力受限", "程序设置了 Linux 文件能力，无法安全替换。请在节点上手动更新。"
+	case "unsupported":
+		return "系统不支持更新", "远程更新仅支持 Linux 节点。"
+	case "installer":
+		return "更新初始化失败", "节点无法初始化更新，请检查本机启动日志。"
+	default:
+		return "不允许更新", "节点未提供可用的更新能力，请检查节点版本和启动日志。"
+	}
 }
 
 type nodeUpgradeView struct {
@@ -113,11 +198,11 @@ func nodeUpgrade(id int64, live nodelink.UpgradeStatus) nodeUpgradeView {
 		view.Status = "随控制面更新"
 		return view
 	}
+	if live.State == "offline" {
+		return view
+	}
 	if !live.Allowed {
-		if live.State == "offline" && live.Version == "" {
-			return view
-		}
-		view.Status = "不允许更新"
+		view.Status, view.Hint = upgradeIssue(live.Issue)
 		return view
 	}
 	view.ShowButton = true
@@ -140,8 +225,6 @@ func nodeUpgrade(id int64, live nodelink.UpgradeStatus) nodeUpgradeView {
 	case "restarting":
 		view.Status = "等待节点重启"
 		view.Hint = "节点重连后显示新版本"
-	case "offline":
-		view.Hint = "节点离线"
 	case "platform":
 		view.Hint = "与当前控制面的平台不匹配"
 	default:
@@ -328,7 +411,15 @@ func (c console) nodeRow(n store.GatewayNode) gatewayNodeRow {
 		online = connected
 		version = c.nodes.Manager.UpgradeStatus(n.ID)
 	}
+	if !online || version.State == "offline" {
+		online = false
+		version = nodelink.UpgradeStatus{State: "offline", Version: version.Version}
+	}
+	if version.Version == "" && n.Config.Report != nil {
+		version.Version = n.Config.Report.Version
+	}
 	row.Upgrade = nodeUpgrade(n.ID, version)
+	row.Settings = nodeSettings(n, version, online)
 	row.CanRestart = online && version.CanRestart && n.ID != store.SelfNodeID
 	if !seen.IsZero() {
 		row.Seen = seen.In(auditZone).Format("2006-01-02 15:04:05 -07:00")
@@ -357,11 +448,12 @@ func (c console) nodeStatus(w http.ResponseWriter, r *http.Request, _ store.User
 		SeenUnix           int64
 		CanRestart         bool
 		Upgrade            nodeUpgradeView
+		Config             nodeConfigView
 	}
 	result := make(map[int64]snapshot, len(nodes))
 	for _, n := range nodes {
 		row := c.nodeRow(n)
-		result[n.ID] = snapshot{n.Name, row.Status, row.Seen, row.SeenUnix, row.CanRestart, row.Upgrade}
+		result[n.ID] = snapshot{n.Name, row.Status, row.Seen, row.SeenUnix, row.CanRestart, row.Upgrade, row.Settings}
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
@@ -26,6 +27,7 @@ type directory interface {
 	NodeByToken(context.Context, string) (store.GatewayNode, error)
 	NodeSites(context.Context, int64) ([]store.Site, error)
 	TouchNode(context.Context, int64) error
+	ReportNodeConfig(context.Context, int64, store.NodeReport, [32]byte) error
 	DataPlaneIdentityHeaderKey(context.Context, store.Site) (string, error)
 	ProxySettings() clientip.Policy
 }
@@ -52,13 +54,12 @@ type Server struct {
 	wake, progress chan struct{}
 	build          Build
 	upgradeSource  *upgradeSource
-	nodeBuilds     map[int64]nodeBuild
 	closeSource    func() error
 	closeOnce      sync.Once
 }
 
 func NewServer(nodes directory, authorization func(context.Context) (json.RawMessage, error), bridge func(context.Context, int64, []byte) ([]byte, error)) *Server {
-	s := &Server{nodes: nodes, authorization: authorization, bridge: bridge, active: map[int64]*session{}, last: map[int64]time.Time{}, wake: make(chan struct{}), progress: make(chan struct{}), rpc: grpc.NewServer(grpc.MaxRecvMsgSize(maxMessage), grpc.MaxSendMsgSize(maxMessage)), nodeBuilds: map[int64]nodeBuild{}}
+	s := &Server{nodes: nodes, authorization: authorization, bridge: bridge, active: map[int64]*session{}, last: map[int64]time.Time{}, wake: make(chan struct{}), progress: make(chan struct{}), rpc: grpc.NewServer(grpc.MaxRecvMsgSize(maxMessage), grpc.MaxSendMsgSize(maxMessage))}
 	s.rpc.RegisterService(&serviceDescription, s)
 	return s
 }
@@ -78,7 +79,7 @@ func (s *Server) LastSeen(id int64) (time.Time, bool) {
 	defer s.mu.Unlock()
 	t := s.last[id]
 	p := s.active[id]
-	return t, p != nil && time.Since(p.seen) < lease
+	return t, p != nil && !p.revoked && time.Since(p.seen) < lease
 }
 
 func (s *Server) notifyLocked() {
@@ -170,10 +171,12 @@ func (s *Server) load(ctx context.Context, id int64, auth json.RawMessage, p cli
 
 func (s *Server) connect(stream grpc.ServerStream) error {
 	ctx := stream.Context()
-	id, err := s.identify(ctx)
+	headers := metadata.ValueFromIncomingContext(ctx, "authorization")
+	id, err := s.identifyNode(ctx, headers)
 	if err != nil {
 		return err
 	}
+	digest := sha256.Sum256([]byte(strings.TrimPrefix(headers[0], "Bearer ")))
 	p := &session{proof: rand.Text(), build: connectedBuild(ctx)}
 	s.mu.Lock()
 	if s.active[id] != nil {
@@ -253,6 +256,18 @@ func (s *Server) connect(stream grpc.ServerStream) error {
 		if err = sendUpdate(stream, frame, acks, readErr); err != nil {
 			return err
 		}
+		if seq == 1 {
+			// Only the authenticated winner of the connection slot may publish,
+			// after it has accepted the complete initial snapshot. Rotation
+			// invalidates a pending write as well as the previous report.
+			err = s.nodes.ReportNodeConfig(ctx, id, p.build.report, digest)
+			if errors.Is(err, sql.ErrNoRows) {
+				return status.Error(codes.Unauthenticated, "node identity changed")
+			}
+			if err != nil {
+				return status.Error(codes.Unavailable, "cannot record node capabilities")
+			}
+		}
 		now := time.Now()
 		if now.Sub(persisted) >= heartbeat {
 			if err = s.nodes.TouchNode(ctx, id); err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -267,7 +282,6 @@ func (s *Server) connect(stream grpc.ServerStream) error {
 		p.applied = gen
 		p.seen = now
 		s.last[id] = now
-		s.nodeBuilds[id] = p.build
 		s.signalProgress()
 		s.mu.Unlock()
 		applied = gen

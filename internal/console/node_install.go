@@ -29,7 +29,8 @@ func nodeInstallOptions(r *http.Request, controlURL string) (opts nodeinstall.Op
 	opts = nodeinstall.Options{
 		Mode: r.PostForm.Get("mode"), Action: r.PostForm.Get("action"), Runner: r.PostForm.Get("runner"),
 		Init: r.PostForm.Get("init"), Listen: r.PostForm.Get("listen"), InstallDir: r.PostForm.Get("install_dir"),
-		ControlURL: controlURL, AllowUpgrade: r.PostForm.Has("allow_upgrade"), Sudo: r.PostForm.Has("sudo"),
+		ControlURL: controlURL, Sudo: r.PostForm.Has("sudo"),
+		AllowUpgrade: r.PostForm.Has("allow_upgrade"), AllowRestart: r.PostForm.Has("allow_restart"),
 	}
 	account, customUser = r.PostForm.Get("account"), r.PostForm.Get("service_user")
 	switch account {
@@ -91,7 +92,8 @@ func (c console) nodeInstall(w http.ResponseWriter, r *http.Request, u store.Use
 		var script string
 		script, err = nodeinstall.Generate(opts)
 		if err == nil {
-			audit.ManagementSettings(r.Context(), fmt.Sprintf("mode=%s action=%s init=%s include_token=%t", opts.Mode, opts.Action, opts.Init, opts.Token != ""))
+			audit.ManagementSettings(r.Context(), fmt.Sprintf("mode=%s action=%s init=%s include_token=%t allow_upgrade=%t allow_restart=%t",
+				opts.Mode, opts.Action, opts.Init, opts.Token != "", opts.AllowUpgrade, opts.AllowRestart))
 			if r.PostForm.Get("output") == "download" {
 				w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="homeguard-node-%d.sh"`, id))
 				w.Header().Set("Content-Type", "text/plain; charset=utf-8")

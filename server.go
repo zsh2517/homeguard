@@ -183,9 +183,11 @@ func serve(db *sql.DB, cfg gatewayConfig) error {
 			return err
 		}
 		var install func(context.Context, nodelink.Upgrade, io.Reader) error
+		var installIssue string
 		if cfg.App.AllowUpgrade {
 			installer, err := appupgrade.NewInstaller()
 			if err != nil {
+				installIssue = appupgrade.Issue(err)
 				log.Printf("node upgrades disabled: %v", err)
 			} else {
 				install = func(ctx context.Context, upgrade nodelink.Upgrade, source io.Reader) error {
@@ -193,7 +195,9 @@ func serve(db *sql.DB, cfg gatewayConfig) error {
 				}
 			}
 		}
-		client.ConfigureUpgrade(currentBuild(), install, restart)
+		client.ConfigureUpgrade(currentBuild(), nodelink.LocalPermissions{
+			AllowUpgrade: cfg.App.AllowUpgrade, AllowRestart: cfg.App.AllowRestart, UpgradeIssue: installIssue,
+		}, install, restart)
 		admission := identity.NewNodeAdmission(client)
 		data := newDataPlane(client.SiteByDomain, admission.Admit, client.IdentityKey)
 		data.requestLog = admission.RequestLogger(stop)

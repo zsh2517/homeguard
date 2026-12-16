@@ -23,10 +23,11 @@ type GatewayNode struct {
 	ID       int64
 	Name     string
 	LastSeen *time.Time
+	Config   NodeConfig
 }
 
 func (s *Store) GatewayNodes(ctx context.Context) ([]GatewayNode, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT id,name,last_seen FROM gateway_nodes WHERE deleted_at IS NULL ORDER BY (id=1) DESC,name,id")
+	rows, err := s.DB.QueryContext(ctx, "SELECT id,name,last_seen,"+nodeConfigColumns+" FROM gateway_nodes WHERE deleted_at IS NULL ORDER BY (id=1) DESC,name,id")
 	if err != nil {
 		return nil, err
 	}
@@ -34,7 +35,7 @@ func (s *Store) GatewayNodes(ctx context.Context) ([]GatewayNode, error) {
 	var nodes []GatewayNode
 	for rows.Next() {
 		var n GatewayNode
-		if err := rows.Scan(&n.ID, &n.Name, &n.LastSeen); err != nil {
+		if err := n.Config.scan(rows, &n.ID, &n.Name, &n.LastSeen); err != nil {
 			return nil, err
 		}
 		nodes = append(nodes, n)
@@ -57,7 +58,8 @@ func (s *Store) EnsureSelfNode(ctx context.Context, token string) error {
 				FROM generate_series(0,(SELECT count(*) FROM gateway_nodes)) i) names
 				WHERE NOT EXISTS (SELECT FROM gateway_nodes WHERE deleted_at IS NULL AND lower(name)=lower(candidate))
 				ORDER BY i LIMIT 1)), $1)
-		ON CONFLICT (id) DO UPDATE SET token_hash=EXCLUDED.token_hash
+		ON CONFLICT (id) DO UPDATE SET token_hash=EXCLUDED.token_hash,
+			reported_config=NULL,config_reported_at=NULL
 		WHERE gateway_nodes.token_hash IS DISTINCT FROM EXCLUDED.token_hash`, hash)
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.ConstraintName == "gateway_nodes_token_hash_key" {
@@ -154,7 +156,9 @@ func (s *Store) RotateNodeToken(ctx context.Context, id int64) (GatewayNode, str
 		return GatewayNode{}, "", err
 	}
 	n := GatewayNode{ID: id}
-	err = tx.QueryRowContext(ctx, "UPDATE gateway_nodes SET token_hash=$2,token_cipher=$3 WHERE id=$1 AND id<>1 AND deleted_at IS NULL RETURNING name", id, hash, cipher).Scan(&n.Name)
+	err = tx.QueryRowContext(ctx, `UPDATE gateway_nodes SET token_hash=$2,token_cipher=$3,
+		reported_config=NULL,config_reported_at=NULL
+		WHERE id=$1 AND id<>1 AND deleted_at IS NULL RETURNING name`, id, hash, cipher).Scan(&n.Name)
 	if err != nil {
 		return GatewayNode{}, "", err
 	}

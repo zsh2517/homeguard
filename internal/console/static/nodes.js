@@ -26,11 +26,13 @@
       const version = row.querySelector('[data-version]')
       const maintenance = row.querySelector('[data-maintenance]')
       const target = maintenance.querySelector('[name="target_version"]')
+      const hint = maintenance.querySelector('[data-upgrade-hint]')
       const upgrade = current?.Upgrade
       // Only update live fields. Never replace an open detail, an unsaved name or a credential.
       const stale = !current || current.Name !== row.querySelector('.node-name strong').textContent ||
         current.CanRestart !== !!maintenance.querySelector('form[action$="/restart"]') ||
-        upgrade.Available !== !!target || (target && (target.value !== upgrade.TargetVersion || version.textContent !== upgrade.Version))
+        upgrade.ShowButton !== !!(target || hint) || upgrade.Available !== !!target ||
+        (target && (target.value !== upgrade.TargetVersion || version.textContent !== upgrade.Version))
       if (stale) {
         changed = true
         row.querySelector('[data-stale]').hidden = false
@@ -47,7 +49,17 @@
       seen.title = current.Seen
       row.querySelector('[data-last]').textContent = current.Seen
       version.textContent = upgrade.Version
-      row.querySelector('[data-upgrade]').textContent = upgrade.Status || (upgrade.Available ? '可更新至 ' + upgrade.TargetVersion : '')
+      const summary = row.querySelector('[data-upgrade]')
+      summary.textContent = upgrade.Status || (upgrade.Available ? '可更新至 ' + upgrade.TargetVersion : '')
+      summary.title = upgrade.Hint
+      for (const field of row.querySelectorAll('[data-setting]')) {
+        field.textContent = current.Config[field.dataset.setting] || (field.dataset.setting === 'Note' ? '' : '—')
+      }
+      row.querySelector('[data-reason]').textContent = upgrade.ShowButton ? '' : upgrade.Hint
+      if (hint) {
+        hint.textContent = upgrade.Hint
+        hint.previousElementSibling.title = upgrade.Hint
+      }
       updateSeen(seen)
     }
     document.querySelector('[data-online]').textContent = online

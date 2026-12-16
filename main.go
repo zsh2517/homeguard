@@ -16,7 +16,7 @@ import (
 )
 
 // The release pipeline confirms that this version matches the Git tag.
-var version = "0.4.0"
+var version = "0.5.0"
 
 var errRestart = errors.New("HomeGuard restart requested")
 
@@ -98,6 +98,10 @@ func run(args []string) error {
 	cfg, err := loadConfig()
 	if err != nil {
 		return err
+	}
+	if cfg.Control == nil && cfg.Gateway == nil {
+		log.Print("gateway disabled locally; no listeners or control connection started")
+		return nil
 	}
 	if cfg.Control == nil {
 		return serve(nil, cfg)

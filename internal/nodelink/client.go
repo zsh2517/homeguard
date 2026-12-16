@@ -46,6 +46,7 @@ type Client struct {
 	changed          chan struct{}
 	build            Build
 	upgradeTransport bool
+	permissions      LocalPermissions
 	install          func(context.Context, Upgrade, io.Reader) error
 	restart          func()
 	upgradeMu        sync.Mutex
@@ -225,7 +226,7 @@ func (c *Client) runStream(ctx context.Context) error {
 			lastUpgrade = offer.ID
 			go c.applyUpgrade(ctx, proof, *offer)
 		}
-		if frame.Restart != "" && !restartRequested && c.restart != nil {
+		if frame.Restart != "" && !restartRequested && c.allowsRestart() {
 			restartRequested = true
 			log.Print("HomeGuard restart requested by the connected controller")
 			go c.restart()

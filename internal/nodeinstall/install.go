@@ -35,6 +35,7 @@ type Options struct {
 	ControlURL   string
 	Token        string
 	AllowUpgrade bool
+	AllowRestart bool
 	Sudo         bool
 	ServiceUser  string
 }
@@ -94,7 +95,7 @@ func Generate(opts Options) (string, error) {
 	}
 	out.WriteString("bash -s --")
 	for _, arg := range []string{opts.Action, opts.Runner, opts.Init, path.Clean(opts.InstallDir), opts.Listen,
-		control, strconv.FormatBool(opts.AllowUpgrade), opts.ServiceUser} {
+		control, strconv.FormatBool(opts.AllowUpgrade), opts.ServiceUser, strconv.FormatBool(opts.AllowRestart)} {
 		out.WriteString(" " + quote(arg))
 	}
 	if opts.Mode == "heredoc" {

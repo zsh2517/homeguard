@@ -41,6 +41,9 @@ func (d *testNodes) NodeSites(_ context.Context, id int64) ([]store.Site, error)
 	return append([]store.Site(nil), d.sites...), nil
 }
 func (*testNodes) TouchNode(context.Context, int64) error { return nil }
+func (*testNodes) ReportNodeConfig(context.Context, int64, store.NodeReport, [32]byte) error {
+	return nil
+}
 func (*testNodes) DataPlaneIdentityHeaderKey(context.Context, store.Site) (string, error) {
 	return "configured", nil
 }

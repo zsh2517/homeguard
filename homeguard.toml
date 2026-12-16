@@ -1,5 +1,6 @@
 [app]
 allowUpgrade = false
+allowRestart = false
 
 [control]
 listen = "127.0.0.1:18447"
@@ -7,6 +8,7 @@ public_url = "http://localhost:18447"
 self_token = "${HOMEGUARD_SELF_TOKEN}"
 
 [gateway]
+enabled = true
 listen = "127.0.0.1:18448"
 control_url = "http://127.0.0.1:18447"
 control_token = "${HOMEGUARD_SELF_TOKEN}"

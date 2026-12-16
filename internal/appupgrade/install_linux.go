@@ -41,7 +41,7 @@ func NewInstaller() (*Installer, error) {
 	}
 	defer current.Close()
 	if _, err := syscall.Getxattr(runningExecutable, "security.capability", nil); err == nil {
-		return nil, errors.New("cannot replace an executable with file capabilities")
+		return nil, errCapabilities
 	} else if !errors.Is(err, syscall.ENODATA) && !errors.Is(err, syscall.ENOTSUP) {
 		return nil, fmt.Errorf("check executable capabilities: %w", err)
 	}
@@ -59,11 +59,11 @@ func newInstaller(path string, current *os.File) (*Installer, error) {
 	}
 	uid := uint32(os.Geteuid())
 	if !parent.IsDir() || parent.Sys().(*syscall.Stat_t).Uid != uid || parent.Mode().Perm()&0022 != 0 {
-		return nil, errors.New("executable directory must be owned by the service user and writable only by its owner")
+		return nil, errDirectoryOwner
 	}
 	// An ordinary systemd service has the same real and effective UID.
 	if err := syscall.Access(directory, 3); err != nil { // W_OK | X_OK
-		return nil, fmt.Errorf("executable directory is not writable: %w", err)
+		return nil, fmt.Errorf("%w: %w", errReadOnly, err)
 	}
 	file, err := current.Stat()
 	if err != nil {
@@ -74,7 +74,7 @@ func newInstaller(path string, current *os.File) (*Installer, error) {
 		return nil, err
 	}
 	if !safeExecutable(pathFile) || !os.SameFile(pathFile, file) || file.Sys().(*syscall.Stat_t).Uid != uid {
-		return nil, errors.New("running executable must be a regular file owned by the service user without setuid or setgid")
+		return nil, errBinaryOwner
 	}
 	format, err := readExecutableFormat(current)
 	if err != nil {

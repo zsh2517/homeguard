@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/wrapperspb"
+	"homelab-gateway/internal/store"
 )
 
 const (
@@ -46,6 +47,7 @@ type UpgradeStatus struct {
 	Version       string
 	TargetVersion string
 	Allowed       bool
+	Issue         string
 	State         string
 	CanRestart    bool
 	Restarting    bool
@@ -54,6 +56,7 @@ type UpgradeStatus struct {
 type nodeBuild struct {
 	Build
 	allowed, canRestart bool
+	report              store.NodeReport
 }
 
 type upgradeJob struct {
@@ -115,10 +118,35 @@ func connectedBuild(ctx context.Context) nodeBuild {
 	build := Build{Version: read("homeguard-version"), OS: read("homeguard-goos"), Arch: read("homeguard-goarch")}
 	if _, ok := releaseVersion(build.Version); !ok {
 		// The initial release used this wire protocol without build metadata.
-		return nodeBuild{Build: Build{Version: "0.1.0"}}
+		return nodeBuild{Build: Build{Version: "0.1.0"}, report: store.NodeReport{Version: "0.1.0", Legacy: true, UpgradeIssue: "legacy_disabled"}}
 	}
-	return nodeBuild{Build: build, allowed: read("homeguard-allow-upgrade") == "true" && validPlatform(build.OS) && validPlatform(build.Arch),
-		canRestart: read("homeguard-allow-restart") == "true"}
+	if !validPlatform(build.OS) || !validPlatform(build.Arch) {
+		build.OS, build.Arch = "", ""
+	}
+	allowed := read("homeguard-allow-upgrade") == "true" && build.OS != ""
+	r := store.NodeReport{Version: build.Version, OS: build.OS, Arch: build.Arch,
+		CanRestart: read("homeguard-allow-restart") == "true"}
+	// Older nodes send only the effective flag. Their TOML and any reason
+	// for disabling upgrades cannot be inferred from that flag.
+	if len(metadata.ValueFromIncomingContext(ctx, "homeguard-upgrade-configured")) == 0 {
+		r.Legacy, r.AllowUpgrade = true, allowed
+		if !allowed {
+			r.UpgradeIssue = "legacy_disabled"
+		}
+	} else {
+		r.AllowUpgrade = read("homeguard-upgrade-configured") == "true"
+		r.UpgradeIssue = read("homeguard-upgrade-issue")
+		switch {
+		case !r.AllowUpgrade:
+			r.UpgradeIssue = "local_disabled"
+		case !r.Valid() || (!allowed && r.UpgradeIssue == ""):
+			r.UpgradeIssue = "installer"
+		}
+		if r.OS == "" {
+			r.Legacy, r.AllowUpgrade, r.UpgradeIssue = true, false, "legacy_disabled"
+		}
+	}
+	return nodeBuild{Build: build, report: r, allowed: allowed && r.AllowUpgrade && r.UpgradeIssue == "", canRestart: r.CanRestart}
 }
 
 // ConfigureUpgrade records the live controller build. executable must denote
@@ -150,20 +178,18 @@ func (s *Server) UpgradeStatus(id int64) UpgradeStatus {
 }
 
 func (s *Server) upgradeStatusLocked(id int64) UpgradeStatus {
-	build := s.nodeBuilds[id]
-	view := UpgradeStatus{Version: build.Version, TargetVersion: s.build.Version, Allowed: build.allowed}
 	p := s.active[id]
 	online := p != nil && !p.revoked && time.Since(p.seen) < lease
-	busy := false
-	if online {
-		now := time.Now()
-		view.Restarting = p.restart != nil && now.Before(p.restart.until)
-		busy = p.upgrade != nil && p.upgrade.state != "failed" && now.Before(p.upgrade.until)
-		view.CanRestart = build.canRestart && !busy && !view.Restarting
+	if !online {
+		return UpgradeStatus{State: "offline", TargetVersion: s.build.Version}
 	}
+	build := p.build
+	view := UpgradeStatus{Version: build.Version, TargetVersion: s.build.Version, Allowed: build.allowed, Issue: build.report.UpgradeIssue}
+	now := time.Now()
+	view.Restarting = p.restart != nil && now.Before(p.restart.until)
+	busy := p.upgrade != nil && p.upgrade.state != "failed" && now.Before(p.upgrade.until)
+	view.CanRestart = build.canRestart && !busy && !view.Restarting
 	switch {
-	case !online:
-		view.State = "offline"
 	case !build.allowed:
 		view.State = "disabled"
 	case view.Restarting:
@@ -251,7 +277,7 @@ func (s *Server) RequestRestart(id int64, authorize ...func() error) error {
 			return errors.New("节点当前离线。")
 		}
 		if !p.build.canRestart {
-			return errors.New("该节点版本不支持远程重启。")
+			return errors.New("该节点未允许单独远程重启。")
 		}
 		return errors.New("节点正在重启或更新。")
 	}
@@ -392,8 +418,32 @@ func (s *Server) reportUpgrade(ctx context.Context, req *wrapperspb.BytesValue) 
 	return wrapperspb.Bytes(nil), nil
 }
 
-func (c *Client) ConfigureUpgrade(build Build, install func(context.Context, Upgrade, io.Reader) error, restart func()) {
+// LocalPermissions is set only during process startup. There are no fields
+// for overriding it in controller-supplied configuration snapshots.
+type LocalPermissions struct {
+	AllowUpgrade, AllowRestart bool
+	UpgradeIssue               string
+}
+
+func (c *Client) ConfigureUpgrade(build Build, local LocalPermissions, install func(context.Context, Upgrade, io.Reader) error, restart func()) {
 	c.build, c.install, c.restart = build, install, restart
+	switch {
+	case !local.AllowUpgrade:
+		local.UpgradeIssue = "local_disabled"
+	case !c.upgradeTransport:
+		local.UpgradeIssue = "transport"
+	case install == nil && local.UpgradeIssue == "":
+		local.UpgradeIssue = "installer"
+	}
+	c.permissions = local
+}
+
+func (c *Client) allowsUpgrade() bool {
+	return c.permissions.AllowUpgrade && c.permissions.UpgradeIssue == "" && c.install != nil && c.upgradeTransport
+}
+
+func (c *Client) allowsRestart() bool {
+	return c.permissions.AllowRestart && c.restart != nil
 }
 
 func (c *Client) upgradeMetadata(ctx context.Context) context.Context {
@@ -402,12 +452,14 @@ func (c *Client) upgradeMetadata(ctx context.Context) context.Context {
 	}
 	return metadata.AppendToOutgoingContext(ctx, "homeguard-version", c.build.Version,
 		"homeguard-goos", c.build.OS, "homeguard-goarch", c.build.Arch,
-		"homeguard-allow-upgrade", strconv.FormatBool(c.install != nil && c.upgradeTransport),
-		"homeguard-allow-restart", strconv.FormatBool(c.restart != nil))
+		"homeguard-allow-upgrade", strconv.FormatBool(c.allowsUpgrade()),
+		"homeguard-upgrade-configured", strconv.FormatBool(c.permissions.AllowUpgrade),
+		"homeguard-upgrade-issue", c.permissions.UpgradeIssue,
+		"homeguard-allow-restart", strconv.FormatBool(c.allowsRestart()))
 }
 
 func (c *Client) acceptUpgrade(offer Upgrade) bool {
-	if c.install == nil || !c.upgradeTransport || len(offer.ID) == 0 || len(offer.ID) > 64 || offer.Size <= 0 || offer.Size > maxUpgradeSize ||
+	if !c.allowsUpgrade() || len(offer.ID) == 0 || len(offer.ID) > 64 || offer.Size <= 0 || offer.Size > maxUpgradeSize ||
 		len(offer.SHA256) != sha256.Size*2 || offer.OS != c.build.OS || offer.Arch != c.build.Arch || !newerRelease(offer.Version, c.build.Version) {
 		return false
 	}

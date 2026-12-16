@@ -16,7 +16,7 @@
   <label>节点 Token<input id="node-token" readonly value="{{ token }}" autocomplete="off" spellcheck="false"></label>
   {% if created_script %}
   <label>默认安装命令<textarea id="node-install-command" class="font-mono text-sm" rows="6" spellcheck="false" readonly>{{ created_script }}</textarea></label>
-  <p class="help">在目标节点的 Bash 终端执行，将通过 systemd 安装并启动节点。命令包含 Token，请妥善保管。</p>
+  <p class="help">在目标节点的 Bash 终端执行，将通过 systemd 安装并启动节点。默认关闭远程更新和重启，需开启时可自定义安装脚本。命令包含 Token，请妥善保管。</p>
   <script src="/assets/node-install.js" defer></script>
   {% elif created_script_error %}<p class="help">{{ created_script_error }}</p>
   {% else %}<p class="help">原 Token 已失效，请更新目标网关的连接配置。</p>{% endif %}
@@ -71,7 +71,7 @@
       <span class="node-name"><strong>{{ node.Name }}</strong><span class="help">#{{ node.ID }}{% if node.ID == 1 %} · 保留节点{% endif %}</span></span>
       <span class="node-state"><span data-status class="badge{% if node.Status == "在线" %} badge-ok{% elif node.Status == "离线" %} badge-danger{% elif node.Status == "重启中" %} badge-warn{% endif %}">{{ node.Status }}</span></span>
       <span class="node-version"><span class="node-caption">版本</span><span data-version>{{ node.Upgrade.Version }}</span>
-        <span class="help" data-upgrade>{% if node.Upgrade.Status %}{{ node.Upgrade.Status }}{% elif node.Upgrade.Available %}可更新至 {{ node.Upgrade.TargetVersion }}{% endif %}</span>
+        <span class="help" data-upgrade title="{{ node.Upgrade.Hint }}">{% if node.Upgrade.Status %}{{ node.Upgrade.Status }}{% elif node.Upgrade.Available %}可更新至 {{ node.Upgrade.TargetVersion }}{% endif %}</span>
       </span>
       <span class="node-sites">{{ node.Sites|length }} 个<span class="node-caption">站点</span></span>
       <span class="node-seen"><span class="node-caption">心跳</span><span data-seen="{{ node.SeenUnix }}" title="{{ node.Seen }}">{{ node.Seen }}</span></span>
@@ -79,6 +79,16 @@
     </summary>
     <div class="node-info">
       <div class="node-config">
+        <h2>节点上报</h2>
+        <dl class="node-report">
+          <dt>最近上报</dt><dd data-setting="ReportedAt">{{ node.Settings.ReportedAt or '—' }}</dd>
+          <dt>运行平台</dt><dd data-setting="Platform">{{ node.Settings.Platform or '—' }}</dd>
+          {% if node.ID != 1 %}
+          <dt>本机更新开关</dt><dd data-setting="Local">{{ node.Settings.Local }}</dd>
+          <dt>远程重启</dt><dd data-setting="Restart">{{ node.Settings.Restart or '—' }}</dd>
+          {% endif %}
+        </dl>
+        <p class="help" data-setting="Note">{{ node.Settings.Note }}</p>
         <h2>分配的站点</h2>
         <div class="node-tools">{% for site in node.Sites %}
           <a class="underline" href="/sites/{{ site.ID }}/edit">{{ site.Name }}{% if not site.Enabled %}（已停用）{% endif %}</a>
@@ -97,7 +107,8 @@
         {% else %}<p class="help">保留节点凭据由控制面配置管理。</p>{% endif %}
       </div>
       <div class="node-actions">
-        <h2>节点维护</h2>
+        <h2>节点维护 · <span data-setting="Effective">{{ node.Settings.Effective }}</span></h2>
+        <p class="help" data-reason>{% if not node.Upgrade.ShowButton %}{{ node.Upgrade.Hint }}{% endif %}</p>
         <p class="help">最近心跳 <span data-last>{{ node.Seen }}</span></p>
         <p class="help" data-stale hidden>节点信息已变更，请<a class="underline" href="/nodes">重新载入</a>后再操作。</p>
         <div data-maintenance>
@@ -111,7 +122,7 @@
             </form>
           </details>
           {% elif node.Upgrade.ShowButton %}
-            <div class="node-tools"><button type="button" class="button" title="{{ node.Upgrade.Hint }}" disabled>更新</button><span class="help">{{ node.Upgrade.Hint }}</span></div>
+            <div class="node-tools"><button type="button" class="button" title="{{ node.Upgrade.Hint }}" disabled>更新</button><span class="help" data-upgrade-hint>{{ node.Upgrade.Hint }}</span></div>
           {% endif %}
           {% if node.CanRestart %}
           <details>

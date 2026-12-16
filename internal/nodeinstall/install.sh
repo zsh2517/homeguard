@@ -17,8 +17,15 @@ need() {
 # The generator also validates these options. Validate again for callers of
 # the standalone script, before touching the filesystem or sending credentials.
 parse_options() {
-    [[ $# == 8 ]] || fail 'use a command generated in HomeGuard node management'
+    [[ $# == 8 || $# == 9 ]] || fail 'use a command generated in HomeGuard node management'
     action=$1 runner=$2 init=$3 install_dir=$4 listen=$5 control=$6 allow_upgrade=$7 account=$8
+    # Commands copied before the restart option existed must still produce
+    # the original configuration, including for an existing installation.
+    allow_restart=
+    if [[ $# == 9 ]]; then
+        allow_restart=$9
+        [[ "$allow_restart" == true || "$allow_restart" == false ]] || fail 'invalid restart setting'
+    fi
     node_token=${HOMEGUARD_NODE_TOKEN:-}
     unset HOMEGUARD_NODE_TOKEN
     case "$action" in download|run|service|service-only) ;; *) fail 'invalid install stage' ;; esac
@@ -120,8 +127,13 @@ check_or_install() {
 
 prepare_config() {
     config_tmp=$(mktemp "$install_dir/.homeguard-config.XXXXXXXX")
-    printf '[app]\nallowUpgrade = %s\n\n[gateway]\nlisten = "%s"\ncontrol_url = "%s"\ncontrol_token = "%s"\n' \
-        "$allow_upgrade" "$listen" "$control" "$node_token" >"$config_tmp"
+    {
+        printf '[app]\nallowUpgrade = %s\n' "$allow_upgrade"
+        if [[ -n "$allow_restart" ]]; then
+            printf 'allowRestart = %s\n' "$allow_restart"
+        fi
+        printf '\n[gateway]\nlisten = "%s"\ncontrol_url = "%s"\ncontrol_token = "%s"\n' "$listen" "$control" "$node_token"
+    } >"$config_tmp"
     if [[ $EUID == 0 ]]; then
         chown "$account_uid:$account_gid" "$config_tmp"
     fi

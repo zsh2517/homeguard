@@ -34,6 +34,8 @@
   .node-config h2:not(:first-child) { @apply mt-2; }
   .node-config a { @apply min-w-0; }
   .node-config form { @apply relative; }
+  .node-report { @apply grid gap-x-3 gap-y-1; grid-template-columns:auto minmax(0,1fr); }
+  .node-report dt { @apply text-slate-600; }
   .node-actions { @apply text-sm; }
   .node-actions summary { @apply w-fit py-2.5 font-medium text-teal-800; }
   .node-actions details[open] { @apply mb-2 rounded-lg border border-slate-200 bg-white px-3 pb-3; }

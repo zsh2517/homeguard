@@ -74,11 +74,15 @@ func TestNodeVersionControls(t *testing.T) {
 
 type nodeStatusFixture struct {
 	nodeManager
-	seen time.Time
+	seen   time.Time
+	status nodelink.UpgradeStatus
 }
 
 func (f nodeStatusFixture) LastSeen(int64) (time.Time, bool) { return f.seen, true }
 func (f nodeStatusFixture) UpgradeStatus(int64) nodelink.UpgradeStatus {
+	if f.status.State != "" {
+		return f.status
+	}
 	return nodelink.UpgradeStatus{Version: "0.1.9", TargetVersion: "0.2.0", Allowed: true, CanRestart: true, State: "available"}
 }
 
@@ -98,6 +102,82 @@ func TestNodeHeartbeatAndMaintenance(t *testing.T) {
 	row = c.nodeRow(store.GatewayNode{ID: store.SelfNodeID})
 	if row.CanRestart || row.Upgrade.Available {
 		t.Fatal("reserved node should follow control maintenance")
+	}
+}
+
+func TestNodeUpgradeIssueHints(t *testing.T) {
+	for issue, help := range map[string]string{
+		"local_disabled":           "allowUpgrade",
+		"legacy_disabled":          "未说明原因",
+		"permissions":              "服务用户",
+		"readonly":                 "ReadWritePaths",
+		"capabilities":             "Linux 文件能力",
+		"unsupported":              "仅支持 Linux",
+		"installer":                "启动日志",
+		"transport":                "HTTPS",
+		"unrecognized-remote-data": "启动日志",
+	} {
+		view := nodeUpgrade(2, nodelink.UpgradeStatus{State: "disabled", Issue: issue})
+		if view.Available || view.ShowButton || view.Status == "" || !strings.Contains(view.Hint, help) ||
+			strings.Contains(view.Hint, "unrecognized-remote-data") {
+			t.Errorf("incorrect handling for %q: %+v", issue, view)
+		}
+	}
+}
+
+func TestNodeReportSeparateFromLiveActions(t *testing.T) {
+	stamp := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	report := &store.NodeReport{Version: "0.5.0", OS: "linux", Arch: "amd64", AllowUpgrade: true, CanRestart: true, UpgradeIssue: "readonly"}
+	n := store.GatewayNode{ID: 2, LastSeen: &stamp, Config: store.NodeConfig{Report: report, ReportedAt: &stamp}}
+	offline := (console{}).nodeRow(n)
+	if offline.Upgrade.Version != report.Version || offline.Status != "离线" || offline.Upgrade.ShowButton || offline.CanRestart ||
+		offline.Settings.Local != "允许" || offline.Settings.Platform != "linux/amd64" ||
+		offline.Settings.ReportedAt != "2026-12-01 08:00:00 +08:00" || !strings.Contains(offline.Settings.Note, "ReadWritePaths") {
+		t.Fatalf("offline node lost its last report or exposed a live action: %+v", offline)
+	}
+	online := (console{nodes: NodeOptions{Manager: nodeStatusFixture{seen: stamp}}}).nodeRow(n)
+	restricted := nodeSettings(n, nodelink.UpgradeStatus{State: "disabled", Issue: "readonly"}, true)
+	if restricted.Local != "允许" || restricted.Effective != "目录不可写" {
+		t.Fatal("local permission and installer availability must be distinct", restricted)
+	}
+	if !online.Upgrade.Available || online.Upgrade.Version != "0.1.9" || online.Settings.Effective != "允许更新" || online.Settings.Note != "" {
+		t.Fatal("stale report overrode live connection", online)
+	}
+	report.CanRestart, report.UpgradeIssue = false, ""
+	manager := nodeStatusFixture{seen: stamp, status: nodelink.UpgradeStatus{
+		Version: report.Version, TargetVersion: "0.6.0", State: "available", Allowed: true,
+	}}
+	upgradeOnly := (console{nodes: NodeOptions{Manager: manager}}).nodeRow(n)
+	if !upgradeOnly.Upgrade.Available || upgradeOnly.CanRestart || upgradeOnly.Settings.Restart != "禁止" || upgradeOnly.Settings.Local != "允许" {
+		t.Fatalf("upgrade and standalone restart must be independent: %+v", upgradeOnly)
+	}
+	n.Config.Report = &store.NodeReport{Version: "0.2.0", Legacy: true, AllowUpgrade: true}
+	legacy := (console{}).nodeRow(n)
+	if legacy.Settings.Local != "未上报" || !strings.Contains(legacy.Settings.Note, "上次连接时允许更新") {
+		t.Fatal("legacy capability must not be taken as a local switch", legacy.Settings)
+	}
+	render, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	err = render.Render(w, 200, "nodes.html", map[string]any{
+		"user":  store.User{Username: "admin", Role: "admin"},
+		"nodes": []gatewayNodeRow{offline},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := w.Body.String()
+	for _, part := range []string{"linux/amd64", "最近上报", "ReadWritePaths", "本机更新开关", "0.5.0"} {
+		if !strings.Contains(page, part) {
+			t.Errorf("missing report detail %q", part)
+		}
+	}
+	for _, action := range []string{"/nodes/2/upgrade", "/nodes/2/restart", "/nodes/2/config", `name="allow_upgrade"`} {
+		if strings.Contains(page, action) {
+			t.Errorf("unexpected action %q", action)
+		}
 	}
 }
 
