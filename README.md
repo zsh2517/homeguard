@@ -66,9 +66,13 @@ npx --yes tailwindcss@3.4.17 -i internal/console/styles.css -o internal/console/
 
 ## 监听与站点
 
-服务读取只读的 `homeguard.toml`。存在 `[control]` 时启动控制面，存在 `[gateway]` 时启动网关，至少需要其中一段。旧部署请将 `gateway.toml` 重命名为 `homeguard.toml`，把 `[data]` 改为 `[gateway]`，并补充节点凭据和控制面地址。两个组件合并部署的示例如下。
+服务读取只读的 `homeguard.toml`。存在 `[control]` 时启动控制面，存在 `[gateway]` 且未设 `enabled = false` 时启动网关，至少需要其中一段。旧部署请将 `gateway.toml` 重命名为 `homeguard.toml`，把 `[data]` 改为 `[gateway]`，并补充节点凭据和控制面地址。两个组件合并部署的示例如下。
 
 ```toml
+[app]
+allowUpgrade = false
+allowRestart = false
+
 [control]
 listen = "127.0.0.1:18447"
 public_url = "http://localhost:18447"
@@ -79,6 +83,8 @@ listen = "127.0.0.1:18448"
 control_url = "http://127.0.0.1:18447"
 control_token = "${HOMEGUARD_SELF_TOKEN}"
 ```
+
+网关在本机决定是否连接、是否接受程序更新和单独重启。每次重连时控制面记录最新能力，只有当前连接可接受操作。旧配置省略 `allowRestart` 时仍允许单独重启。参见[节点权限与升级指南](docs/node-permissions.md)。
 
 只部署中心时保留 `[control]` 并配置数据库。只部署网关时保留 `[gateway]`，填入中心的地址以及「节点管理」提供的 Token，即可独立运行，无需数据库连接。两个 Token 字段均可直接填写值，或使用示例中的整字段环境变量引用。即使两段位于同一文件，网关也按 `control_url` 和 `control_token` 注册。地址可以是可达的监听地址（如 `127.0.0.1:18447`），也可以是中心的公网 HTTPS 地址。
 
@@ -243,7 +249,7 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 
 版本 26 为公开站点保留上次非公开时的用户范围和登录方式。只有当前访问模式参与鉴权。切换至所有已登录用户、关闭账户登录或公开时保留原指定名单，切回指定用户后可直接使用。主动取消的授权和已删除账户不会恢复。外部应用切换至所有用户也保留原名单。
 
-版本 27 新增网站组、用户组及授权关系，版本 28 增加登录有效期和新邀请码密文，版本 29 新增访问日志与站点会话关联。请按[0.4.0 升级与回退指南](docs/upgrade-0.4.md)停服、备份、迁移，确认 `version=29 dirty=false` 后再启动控制面。
+版本 27 新增网站组、用户组及授权关系，版本 28 增加登录有效期和新邀请码密文，版本 29 新增访问日志与站点会话关联。版本 30 保存每个节点最近一次上报的能力和时间。请按[0.5.0 升级与回退指南](docs/node-permissions.md)停服、备份、迁移，确认 `version=30 dirty=false` 后再启动控制面。
 
 在仓库根目录执行以下命令，检查代码、运行单元测试并构建网关。构建产物包含管理页面和样式。
 
