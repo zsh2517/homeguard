@@ -78,6 +78,32 @@ https_listen = "0.0.0.0:18449"
 - **节点同步**在启动、重连、分配变化、授权变化和签发成功时推送完整业务快照。网关不写证书文件，使用内存里的密钥完成握手。撤权更新后停止使用相应证书，断线超过租约也会失效。Linux 发布构建使用 [Go runtime/secret](https://pkg.go.dev/runtime/secret) 处理密钥解析并清理临时私钥字节。堆对象释放依赖垃圾回收，不能保证所有内存立即擦除。撤权不能追回已被复制的私钥。
 - **续签**在剩余有效期为证书寿命的三分之一或 30 天时启动，取较短者。失败后保留尚未到期的旧证书，6 小时后自动重试，也可以从证书详情手动重试。删除管理记录不会在 CA 吊销证书。
 
+## 签发日志与故障定位
+
+从 0.6.1 起，签发任务会将分阶段的结构化日志写入控制面进程的标准错误流。单独升级到 0.6.1 仍使用数据库版本 31。使用 systemd 的部署可在控制面主机实时查看，或按证书编号查找，例如证书 #1。
+
+```bash
+sudo journalctl -u homeguard.service -f -o cat -g 'certificate\.'
+sudo journalctl -u homeguard.service --since '24 hours ago' --no-pager -o cat \
+  | grep -E 'certificate\..*cert_id=1([[:space:]]|$)'
+```
+
+对照 `cert_id` 和 `attempt` 跟踪同一次申请，`staging=true` 表示测试环境。请重点查看首次出现的错误以及后续清理结果。
+
+| 事件 | 检查方向 |
+| --- | --- |
+| `certificate.dns.resolve_failed` | 托管区域、服务商配置和密钥解密 |
+| `certificate.dns.append_failed` | 确认 `zone` 是实际托管区域，再看账号权限、网络、配额和服务商错误码 |
+| `certificate.dns.wait_failed` | 已提交 TXT，核对公网权威解析、本机解析器与负缓存 |
+| `certificate.dns.cleanup_failed` | 核对删除权限及残留 TXT，保留仍用于其他申请的记录 |
+| `certificate.http.present_failed` | 站点是否启用、入口节点是否在线并确认挑战 |
+| `certificate.acme.obtain_failed` | 结合前序挑战结果和 CA 错误分类判断 |
+| `certificate.order.publish_pending` | 已保存签发结果，等待网关确认 |
+
+四家 DNS 提供商均会记录操作阶段和结果。接口支持时附带 `http_status`、`remote_code` 和 `request_id`，便于对照服务商侧的操作审计。腾讯云即使返回 HTTP 200 也可能在业务响应中返回错误。记录名称和托管域名会出现在日志里，请按需限制日志访问。程序不会主动输出凭据、签名、挑战 TXT 值、私钥、原始请求或完整响应。
+
+旧版 0.6.0 的 `last_error` 只保留最近一次公开摘要，升级后无法恢复被丢弃的原始错误。若状态仍为 `failed`，可按当前重试策略用 `next_attempt - interval '6 hours'` 推算最近失败时间，对照 DNS 服务商的操作记录。
+
 ## 本地验证
 
 `go test ./internal/certissuer ./internal/nodelink ./internal/console` 使用本地 ACME 模拟服务、DNS 请求替身、gRPC 流和临时 TLS 证书，无需真实域名或 DNS 凭据。数据库迁移、受限角色、加密和签发切换由 CI 的临时 PostgreSQL 库覆盖。请勿将测试库连接指向线上环境。

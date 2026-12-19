@@ -38,6 +38,8 @@ func (s providerStore) ResolveDNS(ctx context.Context, name string) (store.DNSZo
 func TestProviderWireFormats(t *testing.T) {
 	for _, kind := range []string{"cloudflare", "alidns", "tencentcloud", "dynadot"} {
 		t.Run(kind, func(t *testing.T) {
+			buf := captureDiagnostics(t)
+			ctx := orderContext(t.Context(), store.Certificate{ID: 8, Attempt: 2, Method: "dns-01", Domains: []string{"web.example.org"}})
 			provider := providerStore{&testStore{}, kind}
 			s := dnsSolver{issuer: newIssuer(provider, nil), writes: map[string]dnsWrite{}}
 			ch := acme.Challenge{Identifier: acme.Identifier{Type: "dns", Value: "web.example.org"}, KeyAuthorization: "token.opaque"}
@@ -106,13 +108,13 @@ func TestProviderWireFormats(t *testing.T) {
 					}
 					switch req.Header.Get("X-Tc-Action") {
 					case "CreateRecord":
-						if !strings.Contains(string(body), want) || !strings.Contains(string(body), "_acme-challenge.web") {
-							t.Error("unexpected DNSPod payload", string(body))
+						if !strings.Contains(string(body), want) || !strings.Contains(string(body), "_acme-challenge.web") ||
+							!strings.Contains(string(body), `"RecordLine":"默认"`) || !strings.Contains(string(body), `"TTL":600`) ||
+							!strings.HasPrefix(req.Header.Get("Authorization"), "TC3-HMAC-SHA256 ") || req.Header.Get("X-TC-Version") != "2021-03-23" {
+							t.Error("unexpected DNSPod request")
 						}
 						appended++
-						response = `{"Response":{"RecordId":123}}`
-					case "DescribeRecordList":
-						response = fmt.Sprintf(`{"Response":{"RecordList":[{"Name":"_acme-challenge.web","RecordId":1,"Type":"TXT","Value":"other"},{"Name":"_acme-challenge.web","RecordId":123,"Type":"TXT","Value":"%s"}]}}`, want)
+						response = `{"Response":{"RecordId":123,"RequestId":"` + requestID + `"}}`
 					case "DeleteRecord":
 						if !strings.Contains(string(body), `"RecordId":123`) {
 							t.Error("wrong DNSPod record ID", string(body))
@@ -151,10 +153,14 @@ func TestProviderWireFormats(t *testing.T) {
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(response))}, nil
 			})
-			if err := s.Present(t.Context(), ch); err != nil {
+			if err := s.Present(ctx, ch); err != nil {
 				t.Fatal(err)
 			}
-			canceled, cancel := context.WithCancel(t.Context())
+			s.lookupTXT = func(context.Context, string) ([]string, error) { return []string{want}, nil }
+			if err := s.Wait(ctx, ch); err != nil {
+				t.Fatal(err)
+			}
+			canceled, cancel := context.WithCancel(ctx)
 			cancel()
 			if err := s.CleanUp(canceled, ch); err != nil {
 				t.Fatal(err)
@@ -165,6 +171,13 @@ func TestProviderWireFormats(t *testing.T) {
 			if appended != 1 || removed != 1 || len(provider.resolved) != 1 {
 				t.Fatalf("unexpected append/remove/resolve counts %d/%d/%d", appended, removed, len(provider.resolved))
 			}
+			for _, stage := range []string{"resolved", "append_verified", "wait", "propagated", "cleanup", "cleaned"} {
+				entry := event(t, buf, "certificate.dns."+stage)
+				if entry["provider"] != kind || entry["cert_id"] != float64(8) || entry["attempt"] != float64(2) {
+					t.Errorf("lost context at %s", stage)
+				}
+			}
+			checkRedacted(t, buf.String(), ch.KeyAuthorization, want)
 		})
 	}
 }
@@ -189,6 +202,7 @@ func TestDNSFailureDoesNotDeleteOrLeakSecrets(t *testing.T) {
 }
 
 func TestDelegatedChallengeApexAndPropagation(t *testing.T) {
+	buf := captureDiagnostics(t)
 	repo := &testStore{}
 	s := dnsSolver{issuer: newIssuer(repo, nil), writes: map[string]dnsWrite{}}
 	ch := acme.Challenge{Identifier: acme.Identifier{Type: "dns", Value: "delegated.example.org"}, KeyAuthorization: "token.opaque"}
@@ -214,6 +228,11 @@ func TestDelegatedChallengeApexAndPropagation(t *testing.T) {
 	if s.Wait(ctx, ch) == nil {
 		t.Fatal("unrelated TXT value must not satisfy propagation")
 	}
+	wait := event(t, buf, "certificate.dns.wait_failed")
+	if wait["reason"] != "canceled" || wait["last_result"] != "txt_not_visible" {
+		t.Fatal("unexpected propagation diagnosis")
+	}
+	checkRedacted(t, buf.String(), "unrelated", ch.KeyAuthorization, ch.DNS01KeyAuthorization())
 	if err := s.CleanUp(ctx, ch); err != nil || len(dns.values[owner]) != 1 || dns.values[owner][0] != "unrelated" {
 		t.Fatal("cleanup must keep unrelated records", err)
 	}

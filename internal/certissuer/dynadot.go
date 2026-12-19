@@ -10,8 +10,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
-	"time"
 
 	"github.com/libdns/libdns"
 )
@@ -70,8 +70,7 @@ func (p *dynadot) change(ctx context.Context, method, zone string, records []lib
 	req.Header.Set("X-Signature", base64.StdEncoding.EncodeToString(mac.Sum(nil)))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	client := http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
+	resp, err := providerClient().Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -79,9 +78,18 @@ func (p *dynadot) change(ctx context.Context, method, zone string, records []lib
 	var answer struct {
 		Code *int `json:"code"`
 	}
-	if resp.StatusCode/100 != 2 || json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&answer) != nil ||
-		answer.Code == nil || (*answer.Code != 200 && *answer.Code != 0) {
-		return nil, errors.New("Dynadot did not confirm the TXT operation")
+	d := responseMeta(resp.StatusCode, resp.Header.Get("X-Request-ID"), p.key, p.secret)
+	err = json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&answer)
+	if err == nil && answer.Code != nil && *answer.Code != 200 && *answer.Code != 0 && *answer.Code >= -999999 && *answer.Code <= 999999 {
+		d.code = strconv.Itoa(*answer.Code)
 	}
+	if resp.StatusCode/100 != 2 || err != nil || answer.Code == nil || (*answer.Code != 200 && *answer.Code != 0) {
+		d.httpFailure()
+		if resp.StatusCode/100 == 2 && (err != nil || answer.Code == nil) {
+			d.reason = "invalid_response"
+		}
+		return nil, d
+	}
+	d.fields(logger(ctx)).Info("certificate.dns.api_confirmed")
 	return records, nil
 }
