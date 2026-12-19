@@ -75,47 +75,46 @@
       </span>
       <span class="node-sites">{{ node.Sites|length }} 个<span class="node-caption">站点</span></span>
       <span class="node-seen"><span class="node-caption">心跳</span><span data-seen="{{ node.SeenUnix }}" title="{{ node.Seen }}">{{ node.Seen }}</span></span>
-      <span class="node-link">详情</span>
+      <span class="node-links">
+        <span class="node-link"><span class="expand-node">详情</span><span class="collapse-node">收起</span></span>
+        <a class="node-settings-link" href="/nodes/{{ node.ID }}/settings" aria-label="{{ node.Name }} 的节点设置">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>设置
+        </a>
+      </span>
     </summary>
     <div class="node-info">
-      <div class="node-config">
-        <h2>节点上报</h2>
+      <section class="node-runtime">
+        <h2><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>运行信息</h2>
         <dl class="node-report">
-          <dt>最近上报</dt><dd data-setting="ReportedAt">{{ node.Settings.ReportedAt or '—' }}</dd>
           <dt>运行平台</dt><dd data-setting="Platform">{{ node.Settings.Platform or '—' }}</dd>
+          <dt>最近心跳</dt><dd data-last>{{ node.Seen }}</dd>
+          <dt>最近上报</dt><dd data-setting="ReportedAt">{{ node.Settings.ReportedAt or '—' }}</dd>
           {% if node.ID != 1 %}
           <dt>本机更新开关</dt><dd data-setting="Local">{{ node.Settings.Local }}</dd>
           <dt>远程重启</dt><dd data-setting="Restart">{{ node.Settings.Restart or '—' }}</dd>
           {% endif %}
         </dl>
         <p class="help" data-setting="Note">{{ node.Settings.Note }}</p>
-        <h2>分配的站点</h2>
-        <div class="node-tools">{% for site in node.Sites %}
-          <a class="underline" href="/sites/{{ site.ID }}/edit">{{ site.Name }}{% if not site.Enabled %}（已停用）{% endif %}</a>
-          {% else %}<a class="underline" href="/sites">前往站点管理分配站点</a>{% endfor %}
+      </section>
+      <section class="node-assigned">
+        <h2><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 4 5 14 0 18C7 17 7 7 12 3Z"/></svg>已分配站点<span>{{ node.Sites|length }}</span></h2>
+        <div class="node-site-links">
+          {% for site in node.Sites %}
+          <a href="/sites/{{ site.ID }}/edit" title="{{ site.Name }} · {{ site.Domain }}{% if not site.Enabled %}（已停用）{% endif %}"><span>{{ site.Name }}</span>{% if not site.Enabled %}<small>已停用</small>{% endif %}</a>
+          {% else %}<p class="help">尚未分配站点。<a class="row-link" href="/sites">前往站点管理</a></p>{% endfor %}
         </div>
-        <h2>部署与凭据</h2>
-        <div class="node-tools">
-          <a class="button" href="/nodes/{{ node.ID }}/fallback">回退设置</a>
-          {% if node.ID != 1 %}<a class="button" href="/nodes/{{ node.ID }}/install">安装脚本</a>{% endif %}
-          <a class="button" href="/nodes/{{ node.ID }}/proxy-config">导出前置网关配置</a>
+      </section>
+      <section class="node-maintenance">
+        <div class="node-maintenance-info">
+          <h2><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 6.8a6 6 0 0 1-7.5 7.7l-6.8 6.7a2.7 2.7 0 0 1-3.8-3.8l6.8-6.8a6 6 0 0 1 7.7-7.5L13.5 7l.8 2.8 2.8.8Z"/></svg>节点维护</h2>
+          <span data-setting="Effective">{{ node.Settings.Effective }}</span>
+          <p class="help" data-reason>{% if not node.Upgrade.ShowButton %}{{ node.Upgrade.Hint }}{% endif %}</p>
         </div>
-        {% if node.ID != 1 %}
-        <form method="post" action="/nodes/{{ node.ID }}/token" data-password-actions data-credential-label="Token">
-          <span class="help">节点 Token</span>
-          {% with credential_label="Token" %}{% include "/password-actions.html" %}{% endwith %}
-        </form>
-        {% else %}<p class="help">保留节点凭据由控制面配置管理。</p>{% endif %}
-      </div>
-      <div class="node-actions">
-        <h2>节点维护 · <span data-setting="Effective">{{ node.Settings.Effective }}</span></h2>
-        <p class="help" data-reason>{% if not node.Upgrade.ShowButton %}{{ node.Upgrade.Hint }}{% endif %}</p>
-        <p class="help">最近心跳 <span data-last>{{ node.Seen }}</span></p>
-        <p class="help" data-stale hidden>节点信息已变更，请<a class="underline" href="/nodes">重新载入</a>后再操作。</p>
+        <p class="help" data-stale hidden>节点信息已变更，请<a class="row-link" href="/nodes">重新载入</a>后再操作。</p>
         <div data-maintenance>
           {% if node.Upgrade.Available %}
-          <details>
-            <summary>更新并重启至 {{ node.Upgrade.TargetVersion }}</summary>
+          <details name="maintenance-{{ node.ID }}">
+            <summary class="button">更新并重启至 {{ node.Upgrade.TargetVersion }}</summary>
             <form method="post" action="/nodes/{{ node.ID }}/upgrade">{% include "/csrf.html" %}
               <input type="hidden" name="target_version" value="{{ node.Upgrade.TargetVersion }}">
               <p>将「{{ node.Name }}」从 {{ node.Upgrade.Version }} 更新至 {{ node.Upgrade.TargetVersion }} 并重启。该节点分配的 {{ node.Sites|length }} 个站点可能短暂中断。</p>
@@ -123,11 +122,11 @@
             </form>
           </details>
           {% elif node.Upgrade.ShowButton %}
-            <div class="node-tools"><button type="button" class="button" title="{{ node.Upgrade.Hint }}" disabled>更新</button><span class="help" data-upgrade-hint>{{ node.Upgrade.Hint }}</span></div>
+          <div class="node-tools"><button type="button" class="button" title="{{ node.Upgrade.Hint }}" disabled>更新</button><span class="help" data-upgrade-hint>{{ node.Upgrade.Hint }}</span></div>
           {% endif %}
           {% if node.CanRestart %}
-          <details>
-            <summary>重启节点</summary>
+          <details name="maintenance-{{ node.ID }}">
+            <summary class="button">重启节点</summary>
             <form method="post" action="/nodes/{{ node.ID }}/restart">{% include "/csrf.html" %}
               <p>重启「{{ node.Name }}」期间，该节点分配的 {{ node.Sites|length }} 个站点可能短暂中断。</p>
               <button class="button danger">确认重启节点</button>
@@ -135,24 +134,7 @@
           </details>
           {% endif %}
         </div>
-        <details>
-          <summary>重命名</summary>
-          <form method="post" action="/nodes/{{ node.ID }}/rename" data-dirty-guard>{% include "/csrf.html" %}
-            <label>节点名称<input name="name" value="{{ node.Name }}" required maxlength="120"></label>
-            <button class="button">保存名称</button>
-          </form>
-        </details>
-        {% if node.ID != 1 %}
-        <details>
-          <summary>轮换 Token</summary>
-          <form method="post" action="/nodes/{{ node.ID }}/rotate">{% include "/csrf.html" %}
-            <p>「{{ node.Name }}」的旧 Token 会立即失效。请使用新 Token 更新此网关的配置并重新连接。</p>
-            <button class="button danger">确认轮换 Token</button>
-          </form>
-        </details>
-        <a class="button danger" href="/nodes/{{ node.ID }}/delete">删除节点</a>
-        {% endif %}
-      </div>
+      </section>
     </div>
   </details>
   {% else %}<p class="empty-state">暂无网关节点。</p>{% endfor %}
@@ -161,6 +143,5 @@
   <label>节点名称<input required maxlength="120" name="name" placeholder="例如 edge-hk-01" value="{{ new_name }}"{% if create_failed %} aria-invalid="true"{% endif %}></label>
   <button class="primary">创建节点并生成 Token</button>
 </form>
-<script src="/assets/password-actions.js" defer></script>
 <script src="/assets/nodes.js" defer></script>
 {% endblock %}

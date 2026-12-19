@@ -4,6 +4,6 @@
 <form class="editor" method="post" action="/nodes/{{ node.ID }}/delete">
   {% include "/csrf.html" %}
   <p>删除「{{ node.Name }}」并撤销其 Token 和全部站点分配？</p>
-  <div class="actions"><a class="button" href="/nodes">取消</a><button class="button danger">确认删除</button></div>
+  <div class="actions"><a class="button" href="/nodes/{{ node.ID }}/settings#danger">取消</a><button class="button danger">确认删除</button></div>
 </form>
 {% endblock %}

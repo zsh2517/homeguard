@@ -24,7 +24,8 @@ var nodesScript []byte
 func (c console) registerNodes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /nodes", c.authorized(true, c.listNodes))
 	mux.HandleFunc("GET /nodes/status", c.authorized(true, c.nodeStatus))
-	mux.HandleFunc("GET /nodes/{id}/fallback", c.authorized(true, c.nodeFallback))
+	mux.HandleFunc("GET /nodes/{id}/settings", c.authorized(true, c.showNodeSettings))
+	mux.HandleFunc("GET /nodes/{id}/fallback", c.authorized(true, c.legacyNodeFallback))
 	mux.HandleFunc("POST /nodes/{id}/fallback", c.managed("node.fallback", c.nodeFallback))
 	mux.HandleFunc("GET /assets/nodes.js", func(w http.ResponseWriter, r *http.Request) { serveScript(w, r, nodesScript) })
 	mux.HandleFunc("GET /nodes/{id}/proxy-config", c.authorized(true, c.exportNodeProxy))
@@ -75,20 +76,7 @@ func (c console) revealNode(w http.ResponseWriter, r *http.Request, u store.User
 		plaintextPassword(w, token)
 		return
 	}
-	c.render(w, r, 200, "password.html", map[string]any{"user": u, "title": "查看节点 Token", "secret": token, "credential_label": "Token", "reveal_url": r.URL.Path, "back": "/nodes", "back_label": "返回节点管理"})
-}
-
-func (c console) renameNode(w http.ResponseWriter, r *http.Request, u store.User) {
-	id, ok := formID(w, r)
-	if !ok {
-		return
-	}
-	if err := c.store.RenameNode(r.Context(), id, r.PostForm.Get("name")); err != nil {
-		status, msg := formResult(err)
-		c.renderNodes(w, r, u, status, msg, store.GatewayNode{}, "")
-		return
-	}
-	http.Redirect(w, r, "/nodes", http.StatusSeeOther)
+	c.render(w, r, 200, "password.html", map[string]any{"user": u, "title": "查看节点 Token", "secret": token, "credential_label": "Token", "reveal_url": r.URL.Path, "back": nodeSettingsURL(id) + "#deployment", "back_label": "返回节点设置"})
 }
 
 type gatewayNodeRow struct {

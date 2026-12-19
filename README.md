@@ -92,7 +92,7 @@ control_token = "${HOMEGUARD_SELF_TOKEN}"
 
 在「节点管理」查看连接状态和最近心跳，在站点编辑页选择哪些节点承接该站点。升级前已有站点和默认新建站点分配给 ID 1。节点通过双向 gRPC 流接收配置并确认生效，正常代理流量直接访问本站点的上游。尚未取得配置或断线超过 15 秒租期时，节点返回 503。新登录、首次校验凭据和启用了访问记录的请求会与中心通信。
 
-未匹配站点的 HTTP 请求默认返回 404。自 0.8.0 起，可以在节点详情的「回退设置」分别配置 HTTP 转发和 HTTPS 透传。HTTP 保留原始 Host 并设置 X-Forwarded-For，未匹配站点时不自动跳转。HTTPS 仅透传带有未匹配域名 SNI 的 TLS 连接，可选 PROXY protocol v1 或 v2。详见[节点回退与升级指南](docs/node-fallback.md)。
+未匹配站点的 HTTP 请求默认返回 404。自 0.8.0 起，可以在「节点管理」点击节点行的「设置」，在「流量回退」中分别配置 HTTP 转发和 HTTPS 透传。HTTP 保留原始 Host 并设置 X-Forwarded-For，未匹配站点时不自动跳转。HTTPS 仅透传带有未匹配域名 SNI 的 TLS 连接，可选 PROXY protocol v1 或 v2。详见[节点回退与升级指南](docs/node-fallback.md)。
 
 原生 gRPC 与管理页面复用控制监听端口。跨网络连接宜用 HTTPS；在 Nginx / Caddy 终止 TLS 时，将路径前缀 `/homeguard.node.v1.Control/` 以 HTTP/2 转发到控制监听器（明文回源使用 h2c）。Cloudflare 公共橙云代理需要按其文档开启 gRPC，Cloudflare Tunnel 公共主机名目前不支持原生 gRPC。[Cloudflare gRPC 要求](https://developers.cloudflare.com/network/grpc-connections/)
 

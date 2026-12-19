@@ -1,9 +1,22 @@
 (() => {
-  const fallback = document.getElementById('node-fallback')
-  if (fallback) {
+  const settings = document.querySelector('.node-settings')
+  if (settings) {
+    const links = [...settings.querySelectorAll('.settings-nav a')]
+    const highlight = () => {
+      const current = links.find(link => link.hash === location.hash) || links[0]
+      for (const link of links) {
+        if (link === current) link.setAttribute('aria-current', 'location')
+        else link.removeAttribute('aria-current')
+      }
+    }
+    highlight()
+    addEventListener('hashchange', highlight)
+    const fallback = document.getElementById('node-fallback')
+    if (!fallback) return
     const { https_addr: address, proxy_protocol: protocol } = fallback.elements
     const sync = () => { protocol.disabled = !address.value.trim() }
     address.addEventListener('input', sync)
+    addEventListener('pageshow', sync)
     sync()
     return
   }
@@ -37,7 +50,7 @@
       const target = maintenance.querySelector('[name="target_version"]')
       const hint = maintenance.querySelector('[data-upgrade-hint]')
       const upgrade = current?.Upgrade
-      // Only update live fields. Never replace an open detail, an unsaved name or a credential.
+      // Update live fields without replacing an open detail or confirmation.
       const stale = !current || current.Name !== row.querySelector('.node-name strong').textContent ||
         current.CanRestart !== !!maintenance.querySelector('form[action$="/restart"]') ||
         upgrade.ShowButton !== !!(target || hint) || upgrade.Available !== !!target ||

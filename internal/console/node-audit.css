@@ -12,14 +12,19 @@
   .node-list { @apply text-sm; overflow-wrap:anywhere; }
   .node-row {
     @apply grid items-center gap-3 px-3 py-2.5;
-    grid-template-columns:minmax(0,1.45fr) 5.5rem minmax(0,1fr) 5rem minmax(0,1.2fr) 3.25rem;
+    grid-template-columns:minmax(0,1.45fr) 5rem minmax(0,1fr) 5rem minmax(0,1fr) 8.5rem;
   }
   .node-labels { @apply cursor-default rounded-t-xl bg-slate-50 py-2 font-medium text-slate-600; }
   .node { @apply border-t border-slate-200; }
   .node:last-child { @apply rounded-b-xl; }
   .node-caption { @apply hidden; }
-  .node-row > span, .node-config, .node-actions { @apply min-w-0; }
-  .node-row .node-link, .node-labels > span:last-child { @apply justify-self-end; }
+  .node-row > span, .node-actions { @apply min-w-0; }
+  .node-links { @apply flex items-center justify-end gap-3 whitespace-nowrap; }
+  .node-labels > span:last-child { @apply text-right; }
+  .node-settings-link { @apply inline-flex items-center gap-1 border-l border-slate-200 pl-3 font-medium text-teal-800; }
+  .node-settings-link:hover { @apply underline underline-offset-4; }
+  .node-settings-link .icon { @apply h-4 w-4; }
+  .node:not([open]) .collapse-node, .node[open] .expand-node { display:none; }
   .node-link, .audit-results summary { @apply font-medium text-teal-800; }
   .node-link::after { content:""; @apply ml-1.5 inline-block h-1.5 w-1.5 -translate-y-0.5 rotate-45 border-b border-r border-current; }
   .node[open] .node-link::after, .node-control[open] .node-link::after { @apply translate-y-0 rotate-[225deg]; }
@@ -28,25 +33,77 @@
   .node > summary:focus-visible { @apply -outline-offset-2; }
   .node .help:empty { display:none; }
   .node-seen { @apply tabular-nums text-slate-600; }
-  .node-info { @apply grid gap-3 border-t border-slate-100 bg-slate-50 p-3 md:grid-cols-2; }
-  .node-info h2 { @apply text-sm font-semibold; }
-  .node-config { @apply grid content-start gap-3; }
-  .node-config h2:not(:first-child) { @apply mt-2; }
-  .node-config a { @apply min-w-0; }
-  .node-config form { @apply relative; }
-  .node-report { @apply grid gap-x-3 gap-y-1; grid-template-columns:auto minmax(0,1fr); }
-  .node-report dt { @apply text-slate-600; }
+  .node-info {
+    @apply grid gap-x-6 gap-y-3 border-t border-slate-200 bg-slate-50/70 px-4 pt-3 pb-2.5;
+    grid-template-columns: minmax(21rem, 34%) minmax(0,1fr);
+  }
+  .node-info h2 { @apply flex items-center gap-1.5 text-sm font-semibold; }
+  .node-info h2 .icon { @apply h-[17px] w-[17px] text-teal-700; }
+  .node-report { @apply mt-2 grid gap-x-3 gap-y-1 text-[13px] tabular-nums; grid-template-columns:auto minmax(0,1fr); }
+  .node-report dt { @apply text-slate-500; }
+  .node-report dd { @apply min-w-0; }
+  .node-assigned { @apply border-l border-slate-200 pl-6; }
+  .node-assigned h2 span { @apply text-[13px] font-normal text-slate-500; }
+  .node-site-links { @apply mt-2 flex max-h-48 flex-wrap gap-1.5 overflow-y-auto; }
+  .node-site-links a:not(.row-link) {
+    @apply inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[13px] text-slate-700;
+  }
+  .node-site-links a span { @apply truncate; }
+  .node-site-links small { @apply whitespace-nowrap text-xs text-slate-500; }
+  .node-site-links a:not(.row-link):hover { @apply border-teal-500 text-teal-800; }
+  .node-site-links a:focus-visible { @apply -outline-offset-2; }
+  .node-maintenance, .node-maintenance-info, [data-maintenance] { @apply flex flex-wrap items-center gap-2; }
+  .node-maintenance { @apply col-span-full justify-between border-t border-slate-200 pt-2.5; }
+  .node-maintenance-info { @apply gap-x-3 gap-y-1 text-[13px] text-slate-600; flex:1 1 15rem; }
+  .node-maintenance h2 { @apply text-sm text-slate-800; }
+  .node-maintenance .help { @apply mt-0; }
+  .node-maintenance [data-reason] { @apply w-full; }
+  .node-maintenance .node-tools { @apply flex-row-reverse; }
+  .node-maintenance summary, .node-risk summary { @apply cursor-pointer list-none; }
+  .node-maintenance summary::-webkit-details-marker, .node-risk summary::-webkit-details-marker { display:none; }
+  .node-maintenance [data-maintenance]:has([open]), .node-maintenance details[open], .node-risk details[open] { @apply w-full; }
+  .node-maintenance details[open] summary, .node-risk details[open] summary { @apply border-teal-600; }
+  .node-maintenance details form, .node-risk form { @apply mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 p-3 text-sm text-rose-900; }
+  .node-maintenance details p, .node-risk form p { flex:1 1 16rem; }
   .node-actions { @apply text-sm; }
   .node-actions summary { @apply w-fit py-2.5 font-medium text-teal-800; }
   .node-actions details[open] { @apply mb-2 rounded-lg border border-slate-200 bg-white px-3 pb-3; }
   .node-actions form { @apply grid justify-items-start gap-3; }
-  .node-actions [data-maintenance] .node-tools { @apply mt-2; }
-  .node-actions > a { @apply mt-2; }
   .node-actions p { @apply leading-relaxed; }
   .node-create { @apply mt-3 flex scroll-mt-24 flex-wrap items-end gap-3 p-3; }
   .node-create label { @apply min-w-0 max-w-lg flex-auto; }
   #install-result, #export-result > section { grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere; }
   #export-result pre { @apply overflow-x-auto; }
+
+  .node-settings { max-width:1130px; }
+  .node-settings .settings-nav { @apply sticky top-5; }
+  .node-settings :is(.notice,.error) { @apply mb-0 px-3 py-2; }
+  .node-settings .editor { @apply gap-2.5; scroll-margin-top:16px; }
+  .node-settings .editor:target { @apply border-teal-500; }
+  .node-settings .help { @apply mt-1; }
+  .node-settings .settings-nav a[href="#danger"], .node-risk h2 { @apply text-rose-700; }
+  .node-rename { @apply flex flex-wrap items-end gap-2; }
+  .node-rename label { flex:1 1 12rem; }
+  #node-fallback { @apply grid gap-3; grid-template-columns:minmax(0,1fr); }
+  .node-routing { @apply border-t border-slate-200 pt-2; }
+  .node-routing legend { @apply pr-3 text-sm font-semibold text-teal-800; }
+  .node-tls-fields { @apply grid gap-2.5; grid-template-columns:minmax(0,1fr) minmax(11rem,28%); }
+  .node-tls-fields select:disabled { @apply cursor-not-allowed bg-slate-50 text-slate-500; }
+  #node-fallback .actions .help { @apply mt-0; flex:1 1 18rem; }
+  .node-credential { @apply flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-200 pt-2 text-sm; }
+  .node-settings [data-password-status]:empty { display:none; }
+  .node-settings .node-risk { @apply flex flex-wrap items-center gap-2 border-rose-200; }
+  .node-risk h2 { @apply mr-auto text-base; }
+  @media (max-width:899px) {
+    .node-settings .settings-nav { @apply static flex flex-wrap items-center gap-1 p-1.5; }
+    .node-settings .settings-nav a { @apply flex-auto px-1 text-center text-[13px]; }
+  }
+  @media (max-width:560px) {
+    .node-tls-fields { @apply grid-cols-1; }
+    .node-rename .button, #node-fallback .primary { @apply min-h-[44px]; }
+    .node-settings .heading > div { @apply min-w-0; flex:1 1 8rem; }
+    .node-settings .node-risk h2 { @apply w-full; }
+  }
 
   .audit-filters { @apply grid gap-2.5 p-3; }
   .audit-primary, .audit-dates, .audit-conditions { @apply grid grid-cols-2 items-end gap-2.5; }
@@ -91,7 +148,15 @@
     .node-caption { @apply inline text-slate-500; }
     .node-version .node-caption, .node-seen .node-caption { @apply mr-1; }
     .node-row .node-state, .node-sites { @apply text-right; }
-    .node-info { @apply rounded-b-xl p-4; }
+    .node-info { @apply grid-cols-1 rounded-b-xl p-3; }
+    .node[open] > summary { @apply rounded-b-none; }
+    .node-links { @apply gap-2 text-[13px]; }
+    .node-settings-link { @apply min-h-9 pl-2; }
+    .node-settings-link .icon { display:none; }
+    .node-assigned { @apply border-l-0 border-t pl-0 pt-2; }
+    .node-site-links a:not(.row-link) { @apply py-1.5; }
+    .node-report { @apply gap-x-2; }
+    .node-maintenance .node-tools { @apply flex-row; }
     .node-sync { @apply ml-0 text-left; }
     .audit-primary label:last-child { @apply col-span-full; }
     .audit-results tbody tr { @apply grid-cols-2 gap-x-2 gap-y-2 p-4; }

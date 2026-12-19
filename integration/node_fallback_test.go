@@ -78,14 +78,18 @@ func TestNodeFallback(t *testing.T) {
 	rpc := strings.Replace(control, "localhost", "127.0.0.1", 1)
 	runNodeTestProcess(t, exe, fmt.Sprintf("[gateway]\nlisten='127.0.0.1:%d'\nhttps_listen='127.0.0.1:%d'\ncontrol_url=%q\ncontrol_token=%q\n", httpPort, tlsPort, rpc, string(token[1])), true)
 	waitNodeStatus(t, browser(t), fmt.Sprintf("http://missing.test:%d/", httpPort), 404)
-	settings := node + "/fallback"
+	settings := node + "/settings"
+	legacy := request(t, admin, "GET", node+"/fallback", nil, 200)
+	if legacy.url.Path != "/nodes/"+string(id[1])+"/settings" || !bytes.Contains(legacy.body, []byte(`id="fallback"`)) {
+		t.Fatal("old fallback link did not lead to node settings")
+	}
 	save := func(httpURL, tlsAddr, proto string) {
 		t.Helper()
 		form := request(t, admin, "GET", settings, nil, 200)
-		result := submitForm(t, admin, form, settings, url.Values{
+		result := submitForm(t, admin, form, node+"/fallback", url.Values{
 			"http_url": {httpURL}, "https_addr": {tlsAddr}, "proxy_protocol": {proto},
 		})
-		if result.url.String() != settings+"?saved=1" {
+		if result.url.Path != legacy.url.Path || result.url.Query().Get("saved") != "fallback" || !bytes.Contains(result.body, []byte("节点回退设置已保存")) {
 			t.Fatalf("unexpected save redirect: %s", result.url)
 		}
 	}

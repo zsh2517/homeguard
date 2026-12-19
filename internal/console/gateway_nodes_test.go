@@ -3,6 +3,7 @@ package console
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,14 +24,47 @@ func TestReservedNodeControlsFollowID(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := out.Body.String()
-	for _, path := range []string{"/nodes/1/fallback", "/nodes/9/fallback", "/nodes/1/rename", "/nodes/9/delete", "/nodes/9/rename", "/nodes/9/token", "/nodes/9/rotate", "/nodes/9/install"} {
+	for _, path := range []string{"/nodes/1/settings", "/nodes/9/settings", "运行信息", "已分配站点", "节点维护"} {
 		if !strings.Contains(page, path) {
 			t.Errorf("missing %s", path)
 		}
 	}
-	for _, path := range []string{"/nodes/1/token", "/nodes/1/rotate", "/nodes/1/delete", "/nodes/1/install", "id=\"node-token\""} {
+	for _, path := range []string{"/nodes/9/token", "/nodes/9/rotate", "/nodes/9/rename", "/nodes/9/delete", "id=\"node-token\""} {
 		if strings.Contains(page, path) {
 			t.Errorf("unexpected credential/action %s", path)
+		}
+	}
+}
+
+func TestNodeSettingsReservedAndRemote(t *testing.T) {
+	render, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{1, 9} {
+		out := httptest.NewRecorder()
+		path := "/nodes/" + strconv.FormatInt(id, 10)
+		err := render.Render(out, 400, "node-settings.html", map[string]any{
+			"user": store.User{Username: "admin", Role: "admin"}, "csrf_token": "test-token",
+			"node": store.GatewayNode{ID: id, Name: "test-node"}, "node_name": "<draft>",
+			"failed": "name", "settings_error": "名称重复", "fallback": store.NodeFallback{HTTPURL: "http://edge.test"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := out.Body.String()
+		for _, part := range []string{path + "/rename", path + "/fallback", path + "/proxy-config", "名称重复", "&lt;draft&gt;", "http://edge.test", "节点设置分区"} {
+			if !strings.Contains(page, part) {
+				t.Errorf("missing %q on %s", part, path)
+			}
+		}
+		for _, op := range []string{"/delete", "/token", "/rotate", "/install"} {
+			if strings.Contains(page, path+op) != (id != store.SelfNodeID) {
+				t.Errorf("unexpected visibility of %s%s", path, op)
+			}
+		}
+		if strings.Count(page, "data-unsaved") != 1 || strings.Contains(page, "<draft>") {
+			t.Error("failed form must retain only its own escaped draft")
 		}
 	}
 }

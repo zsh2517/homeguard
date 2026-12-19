@@ -19,9 +19,9 @@ func TestNodeFallbackPage(t *testing.T) {
 		w := httptest.NewRecorder()
 		node := store.GatewayNode{ID: 1, Name: "<edge>"}
 		value := store.NodeFallback{HTTPURL: "http://web.test:8080", HTTPSAddr: "[::1]:8443", ProxyProtocol: protocol}
-		err = render.Render(w, 200, "node-fallback.html", map[string]any{
+		err = render.Render(w, 200, "node-settings.html", map[string]any{
 			"user": store.User{Username: "admin", Role: "admin"}, "csrf_token": "fixture",
-			"node": node, "fallback": value, "section": "nodes", "notice": "节点回退设置已保存。",
+			"node": node, "fallback": value, "section": "nodes", "saved": "fallback",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -65,9 +65,11 @@ func TestNodeFallbackRequiresLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/nodes/1/fallback", nil))
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login?continue=%2Fnodes%2F1%2Ffallback" {
-		t.Errorf("unexpected redirect %d %q", w.Code, w.Header().Get("Location"))
+	for _, page := range []string{"settings", "fallback"} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/nodes/1/"+page, nil))
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login?continue=%2Fnodes%2F1%2F"+page {
+			t.Errorf("unexpected redirect %d %q", w.Code, w.Header().Get("Location"))
+		}
 	}
 }

@@ -56,7 +56,7 @@ func NewRenderer() (*Renderer, error) {
 	for _, name := range []string{
 		"groups.html", "user-group.html", "site-group.html",
 		"cert-disabled.html", "cert-dns.html", "certificates.html", "cert-new.html", "certificate.html", "cert-issuances.html", "site-https.html",
-		"nodes.html", "node-delete.html", "node-proxy-export.html", "node-restart.html", "node-install.html", "node-fallback.html",
+		"nodes.html", "node-delete.html", "node-proxy-export.html", "node-restart.html", "node-install.html", "node-settings.html",
 		"external-apps.html", "external-app.html", "external-app-delete.html",
 		"oidc-interaction.html",
 		"login.html", "external-error.html", "sites.html", "site.html", "users.html", "user.html", "profile.html", "password.html", "access-logs.html", "audit.html", "audit-cleanup.html", "user-delete.html",

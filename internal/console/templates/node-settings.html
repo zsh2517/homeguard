@@ -1,0 +1,61 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="node-settings">
+  <div class="heading">
+    <div>
+      <h1>节点设置</h1>
+      <p class="page-subtitle">{{ node.Name }} · #{{ node.ID }}{% if node.ID == 1 %} · 保留节点{% endif %}</p>
+    </div>
+    <a class="button" href="/nodes">返回节点管理</a>
+  </div>
+  <div class="settings-layout">
+    <nav class="card settings-nav" aria-label="节点设置分区">
+      <a href="#general">基本信息</a>
+      <a href="#fallback">流量回退</a>
+      <a href="#deployment">部署与凭据</a>
+      {% if node.ID != 1 %}<a href="#danger">危险操作</a>{% endif %}
+    </nav>
+    <div class="account-sections">
+      <section id="general" class="editor" tabindex="-1">
+        <h2>基本信息</h2>
+        {% if saved == 'name' %}<p role="status" class="notice">节点名称已保存。</p>{% endif %}
+        {% if failed == 'name' %}<p role="alert" class="error">{{ settings_error }}</p>{% endif %}
+        <form class="node-rename" method="post" action="/nodes/{{ node.ID }}/rename" data-dirty-guard{% if failed == 'name' %} data-unsaved{% endif %}>
+          {% include "/csrf.html" %}
+          <label>节点名称<input name="name" value="{{ node_name }}" required maxlength="120"{% if failed == 'name' %} aria-invalid="true"{% endif %}></label>
+          <button class="button">保存名称</button>
+        </form>
+      </section>
+      {% include "/node-fallback.html" %}
+      <section id="deployment" class="editor" tabindex="-1">
+        <h2>部署与凭据</h2>
+        <div class="node-tools">
+          {% if node.ID != 1 %}<a class="button" href="/nodes/{{ node.ID }}/install">安装脚本</a>{% endif %}
+          <a class="button" href="/nodes/{{ node.ID }}/proxy-config">导出前置网关配置</a>
+        </div>
+        {% if node.ID != 1 %}
+        <form class="node-credential" method="post" action="/nodes/{{ node.ID }}/token" data-password-actions data-credential-label="Token">
+          <span>节点 Token</span>
+          {% with credential_label="Token" %}{% include "/password-actions.html" %}{% endwith %}
+        </form>
+        {% else %}<p class="help">保留节点的凭据由控制面配置管理。</p>{% endif %}
+      </section>
+      {% if node.ID != 1 %}
+      <section id="danger" class="editor node-risk" tabindex="-1">
+        <h2>危险操作</h2>
+        <details>
+          <summary class="button danger">轮换 Token</summary>
+          <form method="post" action="/nodes/{{ node.ID }}/rotate">{% include "/csrf.html" %}
+            <p>「{{ node.Name }}」的旧 Token 会立即失效。请使用新 Token 更新网关配置并重新连接。</p>
+            <button class="button danger">确认轮换 Token</button>
+          </form>
+        </details>
+        <a class="button danger" href="/nodes/{{ node.ID }}/delete">删除节点</a>
+      </section>
+      {% endif %}
+    </div>
+  </div>
+</div>
+<script src="/assets/password-actions.js" defer></script>
+<script src="/assets/nodes.js" defer></script>
+{% endblock %}
