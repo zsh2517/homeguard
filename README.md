@@ -94,6 +94,8 @@ control_token = "${HOMEGUARD_SELF_TOKEN}"
 
 原生 gRPC 与管理页面复用控制监听端口。跨网络连接宜用 HTTPS；在 Nginx / Caddy 终止 TLS 时，将路径前缀 `/homeguard.node.v1.Control/` 以 HTTP/2 转发到控制监听器（明文回源使用 h2c）。Cloudflare 公共橙云代理需要按其文档开启 gRPC，Cloudflare Tunnel 公共主机名目前不支持原生 gRPC。[Cloudflare gRPC 要求](https://developers.cloudflare.com/network/grpc-connections/)
 
+从 0.6.0 开始，可在「证书管理」配置 DNS 账号、托管域名及 Let’s Encrypt 证书，在「站点管理」设置证书和强制 HTTPS。固定解析证书支持 DNS-01 和 HTTP-01，泛解析证书仅使用 DNS-01，并额外限制使用节点。控制面配置 `certificate_aes_key` 后启用，网关配置独立的 `https_listen` 后主动接收证书。详见[证书管理、节点下发和升级](docs/certificates.md)。
+
 - 两个 `listen` 不同，控制端口接受任意 Host；数据端口仅按已启用站点的域名路由，未知域名返回 404。
 - 两个 `listen` 相同，进程共用一个监听器；只有 `public_url` 的主机名进入控制平面，其余流量进入数据平面。
 - 控制平面域名为保留名称。`control.public_url` 是固定的 OIDC issuer，浏览器和外部应用均须能访问。开发可使用 HTTP 回环地址。对外接入时可在前置代理终止 TLS，并填写对应的 HTTPS 公共地址；网关自身继续监听 HTTP。
@@ -249,7 +251,7 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 
 版本 26 为公开站点保留上次非公开时的用户范围和登录方式。只有当前访问模式参与鉴权。切换至所有已登录用户、关闭账户登录或公开时保留原指定名单，切回指定用户后可直接使用。主动取消的授权和已删除账户不会恢复。外部应用切换至所有用户也保留原名单。
 
-版本 27 新增网站组、用户组及授权关系，版本 28 增加登录有效期和新邀请码密文，版本 29 新增访问日志与站点会话关联。版本 30 保存每个节点最近一次上报的能力和时间。请按[0.5.0 升级与回退指南](docs/node-permissions.md)停服、备份、迁移，确认 `version=30 dirty=false` 后再启动控制面。
+版本 27 新增网站组、用户组及授权关系，版本 28 增加登录有效期和新邀请码密文，版本 29 新增访问日志与站点会话关联。版本 30 保存每个节点最近一次上报的能力和时间。版本 31 增加证书管理、节点授权及站点 HTTPS 设置。请按[0.6.0 升级与回退指南](docs/certificates.md)停服、备份、迁移，确认 `version=31 dirty=false` 后再启动控制面。旧版本另请参阅[0.5.0 节点权限说明](docs/node-permissions.md)。
 
 在仓库根目录执行以下命令，检查代码、运行单元测试并构建网关。构建产物包含管理页面和样式。
 

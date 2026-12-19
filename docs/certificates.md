@@ -1,0 +1,83 @@
+# HomeGuard 0.6.0 证书管理与升级
+
+控制面负责申请和续签 Let’s Encrypt 证书。网关只在本机启用 HTTPS 监听后接收分配给自己的证书，在内存中按 SNI 选用。原有由前置代理终止 TLS 的站点可继续运行。控制面自身的 HTTPS 和 gRPC 入口仍需独立配置，避免节点启动时依赖尚未下发的证书。
+
+## 从 0.5.0 升级
+
+1. 记录原程序版本、站点入口、节点分配和代理配置。停止所有连接该库的控制面，按[部署指南](deployment.md)备份 PostgreSQL、原二进制和配置。分离部署的网关无数据库迁移。控制面离线超过 15 秒，节点的业务快照租约会过期，请安排维护窗口。
+2. 在管理机安装 0.6.0 程序，沿用原迁移账号和运行角色。确认旧库为 `version=30 dirty=false`，再执行下列升级命令。更早的库另请核对[节点权限与上报](node-permissions.md)及其引用的历史迁移说明。遇到 `dirty=true` 时停下并检查数据库和迁移日志。
+
+```bash
+(
+  set -ea
+  . /opt/homeguard/migration.env
+  /opt/homeguard/homeguard migrate status
+  /opt/homeguard/homeguard migrate up
+  /opt/homeguard/homeguard migrate status
+)
+```
+
+3. 确认 `version=31 dirty=false` 后用原配置启动新版控制面。第 31 版只增加证书相关表与授权。原站点不绑定证书，不新增跳转，也不会发起签发。无需重新初始化管理员。
+4. 确认节点重新连接。逐个升级入口网关，再添加新配置并在本机重启。旧程序不能识别新字段。旧节点不能处理 HTTP-01 或接收私钥，启用强制 HTTPS 的站点会从旧节点的路由中移除。
+5. 先用独立测试域名验证下发、登录回调、附加入口、授权和撤权，再开启 301。浏览器可能缓存永久重定向。
+
+**回退到 0.5.0** 之前先恢复站点原有 TLS 入口，停控制面并备份当前库。确认当前为 31 且接受删除全部 DNS 账号、域名映射、证书、ACME 账户和 HTTPS 配置时，使用 **0.6.0** 程序加载相同迁移环境，执行 `/opt/homeguard/homeguard migrate down 1`。再次检查 `migrate status` 为 `version=30 dirty=false`。恢复旧配置，去掉下文的三个新字段，再启动旧程序。若需保留证书数据，保管好回退前的数据库备份和配套 AES 密钥。
+
+## 配置控制面和网关
+
+在受保护的本机环境用 `openssl rand -base64 32` 生成一次随机密钥，写入控制面的 `/opt/homeguard/homeguard.env`，变量名为 `HOMEGUARD_CERTIFICATE_KEY`。建议文件权限为 `root:root 0600`，密钥与数据库分开备份。将下列字段合并到现有 TOML 的相应段，保留原有地址和 Token。
+
+```toml
+[control]
+certificate_aes_key = "${HOMEGUARD_CERTIFICATE_KEY}"
+acme_staging = true
+
+[gateway]
+https_listen = "0.0.0.0:18449"
+```
+
+- **控制面**支持直接填写 32 字节密钥的 Base64 值或整字段引用环境变量。省略 `certificate_aes_key` 时关闭证书功能。首次启用会保存加密校验值。更换为不匹配的密钥，或仍有站点绑定、待切换或跳转时移除密钥，控制面会拒绝启动。请恢复原密钥。当前没有在线换钥功能。
+- **签发环境**固定使用 Let’s Encrypt。`acme_staging = true` 使用[测试目录](https://letsencrypt.org/docs/staging-environment/)，仍需真实的域名控制权并会写入真实 DNS 或查询公网入口。测试证书不受正常浏览器信任。省略或设为 `false` 使用正式目录。两个环境分别保存 ACME 账户、证书、站点绑定与跳转，只处理当前环境的签发和下发。DNS 账号与域名映射共用。切换环境会改变整台控制面的生效配置，请勿在生产库上随意切换。上线需在正式环境重新申请和绑定。
+- **网关**保留原 `gateway.listen` 作为 HTTP 入口。新增的 `https_listen` 必须使用独立端口。例如将公网 TCP 80 转至原 HTTP 端口、443 转至 18449，保留原始 Host 和 TLS SNI。请结合实际网卡和防火墙限制监听范围。只运行控制面时无需添加网关段。
+- **传输**启用本机 TLS 后，`gateway.control_url` 必须为 HTTPS，合并部署可用 `http://127.0.0.1:18447` 等回环 IP 地址。跨主机要保护控制面 gRPC 入口，限制明文 h2c 回源只对可信代理开放。节点 Token 持有者可作为该节点连接并获得分配的私钥，请妥善保管并在泄露后及时轮换。
+
+## 选择验证方式
+
+在「证书管理」下可分别管理 DNS 提供商、域名和证书。申请时确认 Let’s Encrypt 服务条款。固定解析证书可含一个或多个具体域名，可选 DNS-01 或 HTTP-01。泛解析证书可以混合具体域名和通配符，仅支持 DNS-01。`*.example.com` 可覆盖 `nas.example.com`，不覆盖 `example.com` 或 `a.b.example.com`。需要根域名时请单独添加。
+
+### DNS-01
+
+先在「DNS 提供商管理」保存账号，每个账号单独命名。尽可能只授权所需 DNS 区域的查询及 TXT 记录的查询、添加、删除操作，并限制来源地址。账号密钥不会发送到网关。
+
+| 提供商 | 所需凭据 | 备注 |
+| --- | --- | --- |
+| 阿里云 DNS | AccessKey ID 和 AccessKey Secret | 使用 libdns/alidns |
+| 腾讯云 DNSPod 国内版 | SecretId 和 SecretKey | 使用 libdns/tencentcloud |
+| Cloudflare | API Token | 需要读取对应区域及编辑 DNS 的权限 |
+| Dynadot | API Key 和 Secret Key | 使用兼容 libdns 的 [REST v2 适配器](https://www.dynadot.com/domain/api-document)，该接口仍为 Beta |
+
+阿里云和腾讯云的账号标识可明文保存。控制面用 AES-256-GCM 加密 SK、Cloudflare Token、[可用于旧接口的 Dynadot API Key](https://www.dynadot.com/help/question/find-API-settings) 及配套 Secret、ACME 账户密钥、证书链和私钥。编辑时留空保留原密钥。
+
+在「域名管理」登记实际托管的 DNS 区域。例如将 `example.com` 交给账号 A，`lab.example.com` 交给账号 B。为 `nas.lab.example.com` 验证时，控制面按 DNS 标签边界为 `_acme-challenge.nas.lab.example.com` 选择最长匹配，使用 B。可显式登记通过 NS 委派的挑战区域，不会跟随 CNAME 改用其他账号。Dynadot 仅支持其托管域名下的挑战子记录，不支持把挑战名本身当成该服务商的区域根。
+
+控制面追加 TXT 并通过本机解析器检查传播，验证结束后按本次记录清理。分区 DNS、负缓存或公网传播延迟都可能导致验证失败。若签发期间异常停机，请核对残留 TXT，避免误删其他并行申请的记录。
+
+### HTTP-01
+
+所有申请域名都要对应已启用的站点入口，指向相应网关并能通过公网 **80 端口** 访问。无需 DNS API 凭据。控制面向各域名对应站点分配的所有节点主动发送短期挑战，等待节点确认后再通知 CA。多节点须全部在线且支持该功能。请同时检查公网 IPv4 和 IPv6 路由。
+
+将 `/.well-known/acme-challenge/` 保留原 Host、路径和参数转到 HomeGuard HTTP 监听，放在代理层登录、重定向和其他 ACME 客户端规则之前。HomeGuard 在站点权限和强制跳转前只响应有效域名与令牌匹配的 GET 请求。验证后清理挑战。参见 [Let’s Encrypt 验证方式](https://letsencrypt.org/docs/challenge-types/)。
+
+## 绑定、下发和续签
+
+在站点列表或编辑页打开「HTTPS 与证书」。优先选择覆盖全部入口的证书。只覆盖主域名的证书也可选，未覆盖的附加入口无法使用它完成 TLS 握手。仅覆盖附加入口的证书列在不可用分组。可在「新申请」下按单域名或多域名申请，手动调整域名和验证方式。
+
+- **快捷申请**在签发成功后一起切换证书和强制跳转。在此之前保留当前服务，失败后可重试。重新保存已有选择可取消待切换，已提交的申请仍独立存在。
+- **固定解析**按已启用站点的绑定、入口域名和分配自动授权。**泛解析**还需要在证书详情中勾选节点。红色未授权项允许绑定，未获授权的节点不会收到这把私钥。替换前应先核对所有目标节点。多域名证书共享同一私钥，信任范围不同的站点建议拆分证书。
+- **强制 HTTPS** 要求主入口和所有附加入口都登记 `https://`，以保证 Cookie 和 OIDC 回调正确。所有入口都应先具备可用的 HTTPS 服务。也能由前置代理终止 TLS，独立启用 301。此时需在系统设置中配置可信代理范围和转发模式，并让代理覆盖写入 `X-Forwarded-Proto`，防止出现跳转循环。
+- **节点同步**在启动、重连、分配变化、授权变化和签发成功时推送完整业务快照。网关不写证书文件，使用内存里的密钥完成握手。撤权更新后停止使用相应证书，断线超过租约也会失效。Linux 发布构建使用 [Go runtime/secret](https://pkg.go.dev/runtime/secret) 处理密钥解析并清理临时私钥字节。堆对象释放依赖垃圾回收，不能保证所有内存立即擦除。撤权不能追回已被复制的私钥。
+- **续签**在剩余有效期为证书寿命的三分之一或 30 天时启动，取较短者。失败后保留尚未到期的旧证书，6 小时后自动重试，也可以从证书详情手动重试。删除管理记录不会在 CA 吊销证书。
+
+## 本地验证
+
+`go test ./internal/certissuer ./internal/nodelink ./internal/console` 使用本地 ACME 模拟服务、DNS 请求替身、gRPC 流和临时 TLS 证书，无需真实域名或 DNS 凭据。数据库迁移、受限角色、加密和签发切换由 CI 的临时 PostgreSQL 库覆盖。请勿将测试库连接指向线上环境。
