@@ -1,41 +1,75 @@
 {% if not group_editor %}
-      <label>所属网站组<select name="site_group_id" form="site-settings">
-        <option value="0" {% if not site.SiteGroupID %}selected{% endif %}>不加入网站组</option>
-        {% for g in site_groups %}<option value="{{ g.ID }}" data-name="{{ g.Name }}" data-mode="{{ g.Grant.Mode }}" data-direct="{{ g.Grant.Direct }}" data-groups="{{ g.Grant.Groups }}" data-password="{{ g.ActivePasswordCount }}" {% if g.Grant.Password %}data-password-enabled{% endif %} {% if g.ID == site.SiteGroupID %}selected{% endif %}>{{ g.Name }}</option>{% endfor %}
-      </select></label>
-      <p class="help">本站和网站组的授权叠加，任一允许即可访问。任一方公开时，访客无需登录。</p>
-      {% for g in site_groups %}{% if g.ID == site.SiteGroupID %}<p class="grant-fallback">继承「{{ g.Name }}」 · {{ g.Grant.Detail }}</p>{% endif %}{% endfor %}
+<div class="grant-inheritance">
+  <label>所属网站组
+    <select name="site_group_id" form="site-settings" aria-describedby="grant-inheritance-help">
+      <option value="0" {% if not site.SiteGroupID %}selected{% endif %}>不加入网站组</option>
+      {% for g in site_groups %}<option value="{{ g.ID }}" data-name="{{ g.Name }}" data-mode="{{ g.Grant.Mode }}" data-direct="{{ g.Grant.Direct }}" data-groups="{{ g.Grant.Groups }}" data-password="{{ g.ActivePasswordCount }}" {% if g.Grant.Password %}data-password-enabled{% endif %} {% if g.ID == site.SiteGroupID %}selected{% endif %}>{{ g.Name }}</option>{% endfor %}
+    </select>
+  </label>
+  <p class="help" id="grant-inheritance-help">本站与网站组的授权叠加，任一方允许即可访问。</p>
+</div>
+{% for g in site_groups %}{% if g.ID == site.SiteGroupID %}<p class="grant-fallback">继承「{{ g.Name }}」 · {{ g.Grant.Detail }}</p>{% endif %}{% endfor %}
 {% endif %}
-        <fieldset class="settings-group permissions">
-          <legend>{% if group_editor %}网站组授权{% else %}本站授权{% endif %}</legend>
-          <div class="flex flex-wrap gap-5">
-            <label class="toggle"><input form="site-settings" type="radio" name="visibility" value="public" {% if site.Policy == "public" %}checked{% endif %}>公开</label>
-            <label class="toggle"><input form="site-settings" type="radio" name="visibility" value="private" {% if site.Policy != "public" %}checked{% endif %}>非公开</label>
-          </div>
-          <div class="private-settings">
-            <label class="toggle"><input form="site-settings" type="checkbox" name="user_auth" {% if site.UserAuth %}checked{% endif %}>启用账户登录</label>
-            <label class="toggle"><input form="site-settings" type="checkbox" name="password_auth" {% if site.PasswordAuth %}checked{% endif %}>启用独立密码</label>
-          </div>
-          <p class="help">公开后，任何人都能访问本站。关闭登录方式或改为公开时，已保存的设置和名单会保留，重新启用后生效。</p>
-        </fieldset>
-      <div class="mode-settings grid gap-4">
-        <label>允许的用户<select form="site-settings" name="policy">
-          <option value="allowlist" {% if private_policy != "authenticated" and site.Policy != "authenticated" %}selected{% endif %}>指定用户</option>
-          <option value="authenticated" {% if private_policy == "authenticated" or site.Policy == "authenticated" %}selected{% endif %}>所有已登录用户</option>
-        </select></label>
-        <p class="help">切换为所有已登录用户后，指定名单会保留，切回指定用户时重新生效。</p>
-        <fieldset class="user-list"><legend>授权名单</legend>
-          <input type="search" hidden data-member-filter="members" aria-label="搜索授权用户" placeholder="搜索用户名或用户组">
-          <input form="site-settings" type="hidden" name="allowed_user_groups_present" value="1">
-          <div class="member-grid" id="members">
-          {% for g in user_groups %}<label class="toggle" data-name="{{ g.Name }}" data-users="{{ g.MemberIDs }}" title="{{ g.Members }}"><input type="checkbox" form="site-settings" name="allowed_user_group_ids" value="{{ g.ID }}" {% if g.ID in site.AllowedUserGroupIDs %}checked{% endif %}><span><span class="badge badge-ok">组</span> {{ g.Name }}（{{ g.UserIDs|length }}）</span></label>{% endfor %}
-          {% for member in users %}<label class="toggle" data-name="{{ member.Username }}" {% if not member.Enabled %}data-disabled{% endif %}><input type="checkbox" form="site-settings" name="allowed_user_ids" value="{{ member.ID }}" {% if member.ID in site.AllowedUserIDs %}checked{% endif %}>
-            {{ member.Username }}{% if not member.Enabled %}（已停用）{% endif %}</label>
-          {% else %}<p>暂无可选用户。</p>{% endfor %}
-          </div>
-        </fieldset>
+<div class="permissions">
+  <fieldset>
+    <legend>{% if group_editor %}网站组授权{% else %}本站授权{% endif %}</legend>
+    <div class="grant-visibility">
+      <label><input form="site-settings" class="sr-only" type="radio" name="visibility" value="public" {% if site.Policy == "public" %}checked{% endif %}>公开</label>
+      <label><input form="site-settings" class="sr-only" type="radio" name="visibility" value="private" {% if site.Policy != "public" %}checked{% endif %}>非公开</label>
+    </div>
+  </fieldset>
+  <fieldset class="grant-methods">
+    <legend>登录方式 <span>任选其一即可访问</span></legend>
+    <div>
+      <label class="toggle"><input form="site-settings" type="checkbox" name="user_auth" {% if site.UserAuth %}checked{% endif %}>账户登录</label>
+      <label class="toggle"><input form="site-settings" type="checkbox" name="password_auth" {% if site.PasswordAuth %}checked{% endif %}>独立密码</label>
+    </div>
+  </fieldset>
+  <label class="mode-settings">账户范围
+    <select form="site-settings" name="policy">
+      <option value="allowlist" {% if private_policy != "authenticated" and site.Policy != "authenticated" %}selected{% endif %}>指定用户或用户组</option>
+      <option value="authenticated" {% if private_policy == "authenticated" or site.Policy == "authenticated" %}selected{% endif %}>所有已登录用户</option>
+    </select>
+  </label>
+</div>
+<p class="help grant-retained">改为公开、切换账户范围或关闭登录方式后，原设置和名单会保留，重新启用后生效。</p>
+<div class="mode-settings user-list grant-roster" role="group" aria-labelledby="grant-roster-title">
+  <div class="grant-toolbar">
+    <h3 id="grant-roster-title">授权名单</h3>
+    <span id="grant-count"></span>
+    <input type="search" hidden data-member-filter="members" aria-label="搜索授权用户或用户组" placeholder="搜索用户名或用户组" aria-controls="members">
+  </div>
+  <input form="site-settings" type="hidden" name="allowed_user_groups_present" value="1">
+  <div id="members">
+    {% if user_groups %}
+    <div class="grant-bucket" role="group" aria-labelledby="grant-groups">
+      <h4 id="grant-groups">用户组</h4>
+      <div class="member-grid">
+        {% for g in user_groups %}
+        <label class="toggle" data-name="{{ g.Name }}" data-users="{{ g.MemberIDs }}" title="{{ g.Members }}">
+          <input type="checkbox" form="site-settings" name="allowed_user_group_ids" value="{{ g.ID }}" {% if g.ID in site.AllowedUserGroupIDs %}checked{% endif %}>
+          <span>{{ g.Name }}</span><small>{{ g.UserIDs|length }} 人</small>
+        </label>
+        {% endfor %}
       </div>
-
-      <div id="permission-preview" class="permission-preview" aria-live="polite" data-password-count="{{ site.ActivePasswordCount }}" hidden></div>
-      <p role="status" class="grant-caution" id="grant-caution" hidden></p>
-      <script defer src="/assets/permissions.js"></script>
+    </div>
+    {% endif %}
+    {% if users %}
+    <div class="grant-bucket" role="group" aria-labelledby="grant-users">
+      <h4 id="grant-users">用户</h4>
+      <div class="member-grid">
+        {% for member in users %}
+        <label class="toggle" data-name="{{ member.Username }}" {% if not member.Enabled %}data-disabled{% endif %}>
+          <input type="checkbox" form="site-settings" name="allowed_user_ids" value="{{ member.ID }}" {% if member.ID in site.AllowedUserIDs %}checked{% endif %}>
+          <span>{{ member.Username }}</span>{% if not member.Enabled %}<small>已停用</small>{% endif %}
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+    <p class="help" role="status">{% if users or user_groups %}未找到匹配的用户或用户组{% else %}暂无可选用户或用户组{% endif %}</p>
+  </div>
+</div>
+<dl id="permission-preview" class="permission-preview" aria-live="polite" data-password-count="{{ site.ActivePasswordCount }}" hidden></dl>
+<p role="status" class="grant-caution" id="grant-caution" hidden></p>
+<script defer src="/assets/permissions.js"></script>

@@ -3,6 +3,7 @@
   const fields = settings.elements
   const groupEditor = settings.hasAttribute('data-group-editor')
   const preview = document.getElementById('permission-preview')
+  const count = document.getElementById('grant-count')
   const caution = document.getElementById('grant-caution')
   const groupPicker = fields.site_group_id
   const split = values => values?.split(' ').filter(Boolean) || []
@@ -59,20 +60,23 @@
     const parts = []
     if (rule.mode === 'public') return '公开，任何人无需登录即可访问'
     if (rule.mode === 'authenticated') parts.push('所有已登录用户')
-    if (rule.direct.length) parts.push('直接指定：' + rule.direct.map(userName).join('、'))
+    if (rule.direct.length) parts.push('直接授权给 ' + rule.direct.map(userName).join('、'))
     for (const id of rule.groups) {
       const group = groupChoices.get(id)
       if (group) parts.push('用户组「' + group.name + '」：' + (group.members.map(userName).join('、') || '暂无成员'))
     }
     if (rule.password) parts.push((rule.name === '本站' ? '本站' : '共享') + '独立密码（有效 ' + rule.count + ' 条）')
-    return parts.join('；') || '未授予访问权限'
+    return parts.join(' · ') || '未授予访问权限'
   }
-  function line(label, text) {
-    const dt = document.createElement('strong')
-    const dd = document.createElement('span')
+  function line(label, text, result = false) {
+    const row = document.createElement('div')
+    const dt = document.createElement('dt')
+    const dd = document.createElement('dd')
+    if (result) row.className = 'grant-result'
     dt.textContent = label
     dd.textContent = text
-    preview.append(dt, dd)
+    row.append(dt, dd)
+    preview.append(row)
   }
   function warnings() {
     const local = own(false)
@@ -89,9 +93,11 @@
       else if (effective.length) methods.push(effective.map(userName).join('、'))
       for (const rule of rules) if (rule.password && Number(rule.count)) methods.push(rule.name + '的有效独立密码')
     }
+    count.textContent = '已选 ' + (groupChoices.size ? local.groups.length + ' 个用户组、' : '') + local.direct.length + ' 名用户'
     preview.replaceChildren()
-    for (const rule of rules) line(rule.name, describe(rule))
-    line(groupEditor ? '组授予的范围' : '最终范围', methods.join(' 或 ') || '暂无可用的访问方式')
+    line(groupEditor ? '组内授权' : '本站授权', describe(local))
+    if (inherited) line('继承授权', inherited.name + ' · ' + describe(inherited))
+    line(groupEditor ? '组授予的范围' : '最终范围', methods.join(' 或 ') || '暂无可用的访问方式', true)
     preview.hidden = false
     document.querySelector('.grant-fallback')?.setAttribute('hidden', '')
     const messages = []
