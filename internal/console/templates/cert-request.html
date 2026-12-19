@@ -1,0 +1,29 @@
+<div class="cert-request" data-cert-request>
+  {% if quick %}
+    <p class="help">签发成功后自动切换证书，并应用下方的强制 HTTPS 设置。等待期间或签发失败时，本站继续使用原有设置。</p>
+  {% endif %}
+  <p class="{% if staging %}grant-caution{% else %}help{% endif %}">Let’s Encrypt · {% if staging %}测试环境，签发的证书不受浏览器信任。{% else %}生产环境，域名会出现在公开的证书透明度日志中。{% endif %}</p>
+  <label>证书名称<input name="name" maxlength="120" value="{{ cert.Name }}" {% if not quick %}required{% endif %} placeholder="例如 内网站点"></label>
+  <label data-domain-list>申请域名
+    <textarea name="domains" rows="3" {% if not quick %}required{% endif %} placeholder="example.com&#10;*.example.com" spellcheck="false" autocapitalize="none">{{ domains }}</textarea>
+    <span class="help">每行一个域名，最多 100 个。通配符如 *.example.com 只覆盖一级子域名，不含根域名。{% if quick %}需覆盖本站主域名。{% endif %}</span>
+  </label>
+  {% if quick %}<label class="toggle" data-restrict><input type="checkbox" name="restrict_nodes" value="1" {% if cert.Kind=='wildcard' %}checked{% endif %}>按泛解析证书管理，限制使用节点</label>{% endif %}
+  <fieldset>
+    <legend class="mb-1 text-sm font-semibold">验证方式</legend>
+    <div class="private-settings">
+      <label class="toggle"><input type="radio" name="challenge" value="dns-01" {% if cert.Method!='http-01' %}checked{% endif %}>DNS-01</label>
+      <label class="toggle"><input type="radio" name="challenge" value="http-01" {% if cert.Method=='http-01' %}checked{% endif %}>HTTP-01</label>
+    </div>
+    <p class="help" data-http-help>HTTP-01 要求所有申请域名均已绑定启用的站点，并分配至网关节点。公网 80 端口的验证请求需转发至这些节点。</p>
+    <p class="help" data-wildcard-help>泛解析证书仅支持 DNS-01。</p>
+  </fieldset>
+  <div data-dns-help>
+    <p class="help">DNS-01 将按最具体的<a class="row-link" href="/certificates/domains" target="_blank" rel="noopener noreferrer">托管域名</a>自动选择提供商。</p>
+    <div hidden>{% for zone in zones %}<span data-zone="{{ zone.Domain }}">{{ zone.Provider }}</span>{% endfor %}</div>
+    <div class="cert-preview" data-zone-preview aria-live="polite" hidden></div>
+    {% if not zones %}<p class="grant-caution">尚未配置 DNS 区域。请先<a class="underline" href="/certificates/domains" target="_blank" rel="noopener noreferrer">绑定域名</a>，刷新本页后再申请。</p>{% endif %}
+  </div>
+  {% include "/cert-node-grants.html" %}
+  <label class="toggle"><input type="checkbox" name="accept_terms" value="1" {% if not quick %}required{% endif %}><span>我接受 <a class="row-link" href="https://letsencrypt.org/repository/" target="_blank" rel="noopener noreferrer">Let’s Encrypt 服务条款</a></span></label>
+</div>

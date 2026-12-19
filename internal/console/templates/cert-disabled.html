@@ -1,0 +1,13 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading"><h1>{{ title }}</h1></div>
+<section class="editor">
+  <p>请在控制面主机的 <code>homeguard.toml</code> 中配置密钥并重启控制面。</p>
+  <pre class="cert-config"><code>[control]
+certificate_aes_key = "${HOMEGUARD_CERTIFICATE_KEY}"
+acme_staging = true</code></pre>
+  <p class="help">将 <code>HOMEGUARD_CERTIFICATE_KEY</code> 设为 32 个随机字节的 Base64 编码。密钥用于加密证书、私钥和 DNS 密钥，需与数据库分开备份。切勿在已有证书数据时直接替换。</p>
+  <p class="help">建议首次使用 Let’s Encrypt 测试环境。测试证书不受浏览器信任。使用网关提供 HTTPS 时，还需在节点本机配置 <code>[gateway]</code> 下的 <code>https_listen</code>。</p>
+  <div class="actions"><a href="/sites" class="button">返回站点管理</a></div>
+</section>
+{% endblock %}

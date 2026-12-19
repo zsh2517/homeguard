@@ -118,11 +118,20 @@ func writeNginxSite(out *strings.Builder, backend string, hosts []string, cert, 
     listen 80;
     listen [::]:80;
     server_name %s;
-    if ($http_host ~* "%s") { return 301 https://$1$request_uri; }
-    return 404;
+    if ($http_host !~* "%s") { return 404; }
+    location ^~ /.well-known/acme-challenge/ {
+        proxy_pass http://%s;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    location / {
+        if ($http_host ~* "%s") { return 301 https://$1$request_uri; }
+        return 404;
+    }
 }
 
-`, names, hostPattern)
+`, names, hostPattern, backend, hostPattern)
 	}
 
 	out.WriteString("server {\n")
@@ -156,7 +165,13 @@ func writeCaddySite(out *strings.Builder, backend string, hosts []string, cert, 
 	var addresses []string
 	for _, host := range hosts {
 		if redirect {
-			fmt.Fprintf(out, "http://%s {\n\tredir https://%s{uri} 301\n}\n\n", host, host)
+			fmt.Fprintf(out, "http://%s {\n", host)
+			if cert != "" {
+				fmt.Fprintf(out, "\thandle /.well-known/acme-challenge/* {\n\t\treverse_proxy http://%s\n\t}\n\thandle {\n\t\tredir https://%s{uri} 301\n\t}\n", backend, host)
+			} else {
+				fmt.Fprintf(out, "\tredir https://%s{uri} 301\n", host)
+			}
+			out.WriteString("}\n\n")
 		} else {
 			addresses = append(addresses, "http://"+host)
 		}

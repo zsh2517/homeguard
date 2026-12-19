@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"errors"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"homelab-gateway/internal/appupgrade"
+	"homelab-gateway/internal/certissuer"
 	"homelab-gateway/internal/console"
 	"homelab-gateway/internal/control"
 	"homelab-gateway/internal/identity"
@@ -29,7 +31,7 @@ func currentBuild() nodelink.Build {
 	return nodelink.Build{Version: version, OS: runtime.GOOS, Arch: runtime.GOARCH}
 }
 
-func newController(db *sql.DB, cfg gatewayConfig, restart func()) (http.Handler, *nodelink.Server, error) {
+func newController(stop context.Context, db *sql.DB, cfg gatewayConfig, restart func()) (http.Handler, *nodelink.Server, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := checkRuntimeRole(ctx, db); err != nil {
@@ -39,6 +41,25 @@ func newController(db *sql.DB, cfg gatewayConfig, restart func()) (http.Handler,
 		return nil, nil, err
 	}
 	s := &store.Store{DB: db}
+	if cfg.Control.CertificateAESKey != "" {
+		key, err := cfg.Control.certificateKey()
+		if err != nil {
+			return nil, nil, err
+		}
+		s.Certificates, err = store.NewCertificateStore(ctx, db, key, cfg.Control.ACMEStaging)
+		clear(key)
+		if err != nil {
+			return nil, nil, err
+		}
+	} else {
+		var inUse bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM site_https h JOIN sites s ON s.id=h.site_id WHERE s.deleted_at IS NULL)`).Scan(&inUse); err != nil {
+			return nil, nil, err
+		}
+		if inUse {
+			return nil, nil, errors.New("HTTPS bindings exist: restore control.certificate_aes_key or remove the bindings before disabling certificate management")
+		}
+	}
 	if err := s.EnsureSelfNode(ctx, cfg.Control.SelfToken); err != nil {
 		return nil, nil, err
 	}
@@ -109,6 +130,10 @@ func newController(db *sql.DB, cfg gatewayConfig, restart func()) (http.Handler,
 		return nil, nil, err
 	}
 	manager.Handle("/", ui)
+	if s.Certificates != nil {
+		hub.ConfigureCertificates(s.Certificates)
+		go certissuer.Run(stop, s.Certificates, hub)
+	}
 	controlHTTP := s.ClientIPHandler(manager)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, nodelink.ServicePrefix) {
@@ -167,8 +192,9 @@ func serve(db *sql.DB, cfg gatewayConfig) error {
 	restart := func() { finish(errRestart) }
 	var addresses []string
 	var handlers []http.Handler
+	var gatewayTLS *tls.Config
 	if cfg.Control != nil {
-		handler, hub, err := newController(db, cfg, restart)
+		handler, hub, err := newController(stop, db, cfg, restart)
 		if err != nil {
 			return err
 		}
@@ -200,10 +226,14 @@ func serve(db *sql.DB, cfg gatewayConfig) error {
 		}, install, restart)
 		admission := identity.NewNodeAdmission(client)
 		data := newDataPlane(client.SiteByDomain, admission.Admit, client.IdentityKey)
+		data.handleHTTPS = client.HandleHTTPS
 		data.requestLog = admission.RequestLogger(stop)
 		defer data.verified.CloseIdleConnections()
 		defer data.unverified.CloseIdleConnections()
 		handler := client.ClientIPHandler(data)
+		if g.HTTPSListen != "" {
+			gatewayTLS = client.EnableTLS()
+		}
 		go client.Run(stop)
 		if c := cfg.Control; c != nil && c.Listen == g.Listen {
 			public, _ := url.Parse(c.PublicURL)
@@ -221,8 +251,12 @@ func serve(db *sql.DB, cfg gatewayConfig) error {
 			handlers = append(handlers, handler)
 			addresses = append(addresses, g.Listen)
 		}
+		if gatewayTLS != nil {
+			handlers = append(handlers, handler)
+			addresses = append(addresses, g.HTTPSListen)
+		}
 	}
-	err := listenAndServe(stop, addresses, handlers, cfg.Control != nil)
+	err := listenAndServe(stop, addresses, handlers, cfg.Control != nil, gatewayTLS)
 	if errors.Is(context.Cause(stop), errRestart) {
 		return errRestart
 	}
@@ -245,7 +279,7 @@ func directRPC(r *http.Request, listen string) bool {
 	return host == bound || (host == "localhost" && net.ParseIP(bound).IsLoopback())
 }
 
-func listenAndServe(stop context.Context, addresses []string, handlers []http.Handler, hasControl bool) error {
+func listenAndServe(stop context.Context, addresses []string, handlers []http.Handler, hasControl bool, gatewayTLS *tls.Config) error {
 	var listeners []net.Listener
 	for _, addr := range addresses {
 		listener, err := net.Listen("tcp", addr)
@@ -267,6 +301,12 @@ func listenAndServe(stop context.Context, addresses []string, handlers []http.Ha
 			server.Protocols.SetUnencryptedHTTP2(true)
 		}
 		servers = append(servers, server)
+		if gatewayTLS != nil && i == len(listeners)-1 {
+			server.TLSConfig = gatewayTLS
+			log.Printf("HTTPS listening on %s", l.Addr())
+			go func() { done <- server.ServeTLS(l, "", "") }()
+			continue
+		}
 		log.Printf("HTTP listening on %s", l.Addr())
 		go func() { done <- server.Serve(l) }()
 	}

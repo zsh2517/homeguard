@@ -1,0 +1,36 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading">
+  <div><h1>证书管理</h1><p class="page-subtitle">Let’s Encrypt · {% if staging %}测试环境，签发的证书不受浏览器信任{% else %}生产环境{% endif %}</p></div>
+  <a class="primary" href="/certificates/new">＋ 申请证书</a>
+</div>
+{% if deleted %}<p role="status" class="notice">已从控制面删除证书。</p>{% endif %}
+{% if certs %}
+<div class="filter-bar" data-filter-bar="cert-list" hidden>
+  <input type="search" data-filter="search" aria-label="搜索证书名称或域名" placeholder="搜索证书名称或域名">
+  <select data-filter="kind" aria-label="证书类型"><option value="">全部类型</option><option value="fixed">固定解析</option><option value="wildcard">泛解析</option></select>
+  <select data-filter="method" aria-label="验证方式"><option value="">所有验证方式</option><option value="dns-01">DNS-01</option><option value="http-01">HTTP-01</option></select>
+  <select data-filter="state" aria-label="证书状态"><option value="">全部状态</option><option value="ready">有效</option><option value="expired">已过期</option><option value="pending">等待申请</option><option value="issuing">申请中</option><option value="failed">申请失败</option></select>
+  <select data-filter="env" aria-label="签发环境"><option value="">全部环境</option><option value="production">生产环境</option><option value="staging">测试环境</option></select>
+  <button type="button" class="button" data-reset>重置</button><output></output>
+</div>
+<p data-no-results class="card empty-state" hidden>没有匹配的证书，请调整筛选条件。</p>
+<div class="sheet responsive-table" id="cert-list">
+<table>
+  <thead><tr><th>证书名称</th><th>域名</th><th>类型 / 验证</th><th>可用节点</th><th>状态 / 到期时间</th><th>操作</th></tr></thead>
+  <tbody>
+  {% for cert in certs %}
+  <tr data-record data-search="{{ cert.Name }} {{ cert.Domains|join(' ') }}" data-kind="{{ cert.Kind }}" data-method="{{ cert.Method }}" data-state="{% if cert.Status=='ready' and not cert.Usable %}expired{% else %}{{ cert.Status }}{% endif %}" data-env="{% if cert.Staging %}staging{% else %}production{% endif %}">
+    <td><a class="row-link" href="/certificates/{{ cert.ID }}">{{ cert.Name }}</a> {% if cert.Staging %}<span class="badge badge-warn">测试</span>{% endif %}</td>
+    <td data-label="域名"><span class="cert-domains" title="{{ cert.Domains|join('、') }}">{{ cert.Domains|join('、') }}</span></td>
+    <td data-label="类型 / 验证"><div>{{ cert.TypeLabel }}<span class="help">{{ cert.Method|upper }}</span></div></td>
+    <td data-label="可用节点"><div>{% if cert.Kind=='fixed' %}随站点分配{% elif cert.NodeIDs %}授权 {{ cert.NodeIDs|length }} 个{% else %}<span class="badge badge-danger">未授权</span>{% endif %}</div></td>
+    <td data-label="状态 / 到期"><div><span class="badge {{ cert.Badge }}">{{ cert.StateLabel }}</span><span class="help">{{ cert.Expiry }}</span></div></td>
+    <td><div class="row-actions"><a href="/certificates/{{ cert.ID }}" class="button">查看详情</a></div></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}<div class="card empty-state"><h2>暂无证书</h2><p class="my-4">固定解析证书随站点分配，泛解析证书需额外授权节点。</p><a class="row-link" href="/certificates/providers">配置 DNS 提供商</a></div>{% endif %}
+{% endblock %}

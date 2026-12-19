@@ -1,0 +1,18 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading"><h1>申请证书</h1><a href="/certificates" class="button">返回证书列表</a></div>
+<form action="/certificates" method="post" class="editor" data-dirty-guard{% if error %} data-unsaved{% endif %}>
+  {% include "/csrf.html" %}
+  <fieldset>
+    <legend class="mb-1 text-sm font-semibold">证书类型</legend>
+    <div class="private-settings">
+      <label class="toggle"><input type="radio" name="kind" value="fixed" {% if cert.Kind!='wildcard' %}checked{% endif %}>固定解析</label>
+      <label class="toggle"><input type="radio" name="kind" value="wildcard" {% if cert.Kind=='wildcard' %}checked{% endif %}>泛解析</label>
+    </div>
+    <p class="help">固定解析可添加多个完整域名，随站点分配。泛解析支持通配符，需另外授权节点。</p>
+  </fieldset>
+  {% include "/cert-request.html" %}
+  <div class="actions"><a class="button" href="/certificates">取消</a><button class="primary">提交申请</button></div>
+</form>
+<script defer src="/assets/certificates.js"></script>
+{% endblock %}

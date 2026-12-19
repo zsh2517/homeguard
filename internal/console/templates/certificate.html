@@ -1,0 +1,60 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading">
+  <div><h1>{{ cert.Name }}</h1><p class="page-subtitle">证书 #{{ cert.ID }} · Let’s Encrypt · {% if cert.Staging %}测试环境{% else %}生产环境{% endif %}</p></div>
+  <a class="button" href="/certificates">返回证书列表</a>
+</div>
+<div class="cert-detail">
+  <section class="form-section">
+    <h2>证书信息</h2>
+    <dl class="cert-meta">
+      <dt>状态</dt><dd><span class="badge {{ cert.Badge }}">{{ cert.StateLabel }}</span></dd>
+      <dt>到期时间</dt><dd>{{ cert.Expiry }}</dd>
+      <dt>类型</dt><dd>{{ cert.TypeLabel }} · {{ cert.Method|upper }}</dd>
+      <dt>域名</dt><dd>{% for host in cert.Domains %}<div>{{ host }}</div>{% endfor %}</dd>
+    </dl>
+    {% if cert.LastError %}<p class="error" role="alert">{{ cert.LastError }}</p>{% endif %}
+    {% if cert.Staging != staging %}<p class="grant-caution">签发环境与当前控制面不同。请切换回对应的环境后再管理此证书。</p>
+    {% else %}
+      {% if cert.Staging %}<p class="grant-caution">测试证书不受浏览器信任。</p>{% endif %}
+      <div class="actions">
+        {% if cert.Status=='pending' or cert.Status=='issuing' %}
+          <a class="button" href="/certificates/{{ cert.ID }}">刷新状态</a>
+        {% else %}
+          <form action="/certificates/{{ cert.ID }}/retry" method="post" data-confirm="将使用原来的域名与验证方式向 Let’s Encrypt 重新提交申请。">
+            {% include "/csrf.html" %}<button class="button">{% if cert.Usable %}立即续期{% else %}重新申请{% endif %}</button>
+          </form>
+        {% endif %}
+        {% if not bound and not pending %}<form action="/certificates/{{ cert.ID }}/delete" method="post" data-confirm="将从控制面删除此证书及私钥，此操作不会吊销证书。">
+          {% include "/csrf.html" %}<button class="button danger">删除证书</button>
+        </form>{% endif %}
+      </div>
+    {% endif %}
+  </section>
+  {% if cert.Staging == staging %}
+  <div class="site-sections">
+    <section class="form-section">
+      <h2>绑定站点</h2>
+      {% if pending %}
+      <p class="help">待切换的站点在签发成功后自动绑定此证书。签发失败时可重试，或进入站点 HTTPS 设置取消待切换。</p>
+      {% for item in pending %}<a class="row-link" href="/sites/{{ item.ID }}/https"><span class="badge badge-warn">待切换</span> {{ item.Name }} · {{ item.Domain }}</a>{% endfor %}
+      {% endif %}
+      {% for item in bound %}<a class="row-link" href="/sites/{{ item.ID }}/https">{{ item.Name }} · {{ item.Domain }}{% if not item.Enabled %}（已停用）{% endif %}</a>
+      {% else %}{% if not pending %}<p class="help">暂无绑定。可在<a class="row-link" href="/sites">站点管理</a>中选择 HTTPS，为站点指定此证书。</p>{% endif %}{% endfor %}
+    </section>
+    {% if cert.Kind=='wildcard' %}
+    <form class="form-section" data-dirty-guard method="post" action="/certificates/{{ cert.ID }}/nodes">
+      {% include "/csrf.html" %}
+      {% include "/cert-node-grants.html" %}
+      <div class="actions"><button class="primary">保存节点授权</button></div>
+    </form>
+    {% else %}
+    <section class="form-section">
+      <h2>节点授权</h2>
+      <p class="help">固定解析证书自动发给承载绑定站点的节点。站点停用或移出节点后，授权随之更新。同一证书的私钥适用于证书内所有域名。</p>
+    </section>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

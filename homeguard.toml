@@ -3,11 +3,14 @@ allowUpgrade = false
 allowRestart = false
 
 [control]
+# certificate_aes_key = "${HOMEGUARD_CERTIFICATE_KEY}"
+# acme_staging = true
 listen = "127.0.0.1:18447"
 public_url = "http://localhost:18447"
 self_token = "${HOMEGUARD_SELF_TOKEN}"
 
 [gateway]
+# https_listen = "127.0.0.1:18449"
 enabled = true
 listen = "127.0.0.1:18448"
 control_url = "http://127.0.0.1:18447"

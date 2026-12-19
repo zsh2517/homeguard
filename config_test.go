@@ -9,6 +9,7 @@ import (
 func TestIndependentControlAndGatewayConfig(t *testing.T) {
 	t.Setenv("LISTEN_ADDR", "")
 	t.Setenv("NODE_TEST_TOKEN", "configured-value")
+	t.Setenv("CERT_TEST_KEY", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
 	const control = "[control]\nlisten='127.0.0.1:18447'\npublic_url='https://control.example'\n"
 	const gateway = "[gateway]\nlisten='127.0.0.1:18448'\ncontrol_url='127.0.0.1:18447'\ncontrol_token='${NODE_TEST_TOKEN}'\n"
 	for _, tc := range []struct {
@@ -17,6 +18,11 @@ func TestIndependentControlAndGatewayConfig(t *testing.T) {
 		upgrades                  bool
 	}{
 		{"control only", control, true, false, false, false},
+		{"certificate key", control + "certificate_aes_key='${CERT_TEST_KEY}'\nacme_staging=true\n", true, false, false, false},
+		{"invalid certificate key", control + "certificate_aes_key='invalid'\n", true, false, true, false},
+		{"gateway HTTPS", gateway + "https_listen=':443'\n", false, true, false, false},
+		{"insecure TLS delivery", "[gateway]\nlisten=':80'\nhttps_listen=':443'\ncontrol_url='http://remote.test'\ncontrol_token='test'\n", false, true, true, false},
+		{"overlapping listeners", gateway + "https_listen='127.0.0.1:18448'\n", false, true, true, false},
 		{"gateway only", gateway, false, true, false, false},
 		{"both", control + gateway, true, true, false, false},
 		{"disabled gateway on control", control + "[gateway]\nenabled=false\n", true, false, false, false},

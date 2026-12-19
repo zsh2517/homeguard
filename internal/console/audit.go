@@ -27,6 +27,10 @@ var auditKinds = []auditOption{{"account_login", "账户登录"}, {"oidc_login",
 var auditResults = []auditOption{{"success", "成功"}, {"failure", "失败"}}
 var auditMethods = []auditOption{{"account", "账户密码"}, {"passkey", "Passkey"}, {"external_oidc", "第三方 OIDC 登录网关"}, {"oidc_provider", "网关 OIDC 授权"}, {"password", "独立密码"}, {"session", "站点会话"}, {"public", "公开访问或注册"}, {"invitation", "邀请注册"}, {"console", "管理页面"}, {"api", "管理 API"}, {"cli", "命令行"}}
 var auditOperations = []auditOption{
+	{"dns_provider.create", "添加 DNS 提供商"}, {"dns_provider.update", "修改 DNS 提供商"}, {"dns_provider.delete", "删除 DNS 提供商"},
+	{"dns_zone.create", "添加托管域名"}, {"dns_zone.update", "修改托管域名"}, {"dns_zone.delete", "删除托管域名"},
+	{"certificate.create", "申请证书"}, {"certificate.retry", "重试申请或续期证书"}, {"certificate.delete", "删除证书"},
+	{"certificate.nodes", "修改泛解析证书授权"}, {"site.https", "修改站点 HTTPS 或快捷申请证书"},
 	{"node.create", "添加网关节点"}, {"node.rename", "更改网关节点名称"}, {"node.delete", "删除网关节点"},
 	{"node.rotate", "轮换网关节点 Token"}, {"node.reveal", "查看网关节点 Token"}, {"node.copy", "复制网关节点 Token"},
 	{"node.upgrade", "请求更新网关节点"},

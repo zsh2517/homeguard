@@ -1,0 +1,7 @@
+<div class="row-actions">
+  <a class="button" href="{{ base }}/{{ row.ID }}">编辑</a>
+  <form action="{{ base }}/{{ row.ID }}/delete" method="post" data-confirm="{% if domains %}删除「{{ row.Domain }}」的绑定可能影响后续申请和续期。{% else %}将删除提供商「{{ row.Name }}」的凭据。{% endif %}">
+    {% include "/csrf.html" %}
+    <button class="button danger">删除</button>
+  </form>
+</div>

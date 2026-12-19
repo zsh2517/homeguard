@@ -125,6 +125,16 @@ func (p Policy) resolve(peer netip.Addr, header http.Header) netip.Addr {
 
 type clientKey struct{}
 
+// Only a configured trusted proxy may assert that it terminated TLS.
+func (p Policy) IsHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	values := r.Header.Values("X-Forwarded-Proto")
+	return p.Mode != "direct" && p.trusted(peerAddress(r.RemoteAddr)) &&
+		len(values) == 1 && strings.EqualFold(values[0], "https")
+}
+
 // Request attaches the address once at the listener, before authentication,
 // auditing and forwarding. Each request uses one consistent policy snapshot.
 func (p Policy) Request(r *http.Request) *http.Request {

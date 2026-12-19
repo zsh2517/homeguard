@@ -18,8 +18,9 @@ import (
 )
 
 type Store struct {
-	DB    *sql.DB
-	proxy proxyCache
+	DB           *sql.DB
+	Certificates *CertificateStore
+	proxy        proxyCache
 }
 
 type User struct {

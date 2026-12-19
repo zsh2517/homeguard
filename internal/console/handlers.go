@@ -82,6 +82,7 @@ func New(s *store.Store, publicURL string, providers []ExternalProvider, nodes .
 	c.registerAudit(mux)
 	c.registerAccessLogs(mux)
 	c.registerGroups(mux)
+	c.registerCertificates(mux)
 	mux.HandleFunc("GET /audit/cleanup", c.authorized(true, c.auditCleanup))
 	mux.HandleFunc("GET /assets/console.css", renderer.Styles)
 	mux.HandleFunc("GET /assets/console.js", renderer.ConsoleScript)
@@ -218,7 +219,7 @@ func (c console) render(w http.ResponseWriter, r *http.Request, status int, page
 
 // Keep return targets to known read-only pages. In particular, do not accept
 // launch/redirect endpoints, escaped paths, network-path references or POSTs.
-var consoleReturn = regexp.MustCompile(`^/(sites(/new|/[0-9]+/(edit|copy))?|(site-groups|user-groups)(/new|/[0-9]+/edit)?|access-logs(/cleanup)?|users(/new|/[0-9]+/edit)?|nodes(/[0-9]+/(install|proxy-config))?|audit(/cleanup)?|profile|apps(/[A-Za-z0-9_-]+)?|system(/(registration|sessions|invitations|filing|proxy|captcha|mail|misc))?)$`)
+var consoleReturn = regexp.MustCompile(`^/(sites(/new|/[0-9]+/(edit|copy|https))?|certificates(/(providers|domains))?(/(new|[0-9]+))?|(site-groups|user-groups)(/new|/[0-9]+/edit)?|access-logs(/cleanup)?|users(/new|/[0-9]+/edit)?|nodes(/[0-9]+/(install|proxy-config))?|audit(/cleanup)?|profile|apps(/[A-Za-z0-9_-]+)?|system(/(registration|sessions|invitations|filing|proxy|captcha|mail|misc))?)$`)
 
 func continuation(raw string) (string, bool) {
 	if raw == "" {
@@ -414,6 +415,17 @@ func (c console) sites(w http.ResponseWriter, r *http.Request, u store.User) {
 		return
 	}
 	rows := siteRows(sites)
+	if c.store.Certificates != nil {
+		bindings, err := c.store.Certificates.SiteBindings(r.Context())
+		if err != nil {
+			dbFailure(w, err)
+			return
+		}
+		bySite := siteHTTPSMap(bindings)
+		for i := range rows {
+			rows[i].HTTPS = bySite[rows[i].ID]
+		}
+	}
 	for i := range rows {
 		d.describe(&rows[i])
 		for _, id := range rows[i].NodeIDs {
@@ -433,6 +445,7 @@ func optionalGroupFilter(r *http.Request) int64 {
 
 type siteRow struct {
 	store.Site
+	HTTPS                                 store.SiteHTTPS
 	HostLabel                             string
 	NodeNames                             []string
 	AuditURL                              string

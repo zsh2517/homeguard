@@ -33,16 +33,20 @@ type directory interface {
 }
 
 type session struct {
-	proof   string
-	applied uint64
-	seen    time.Time
-	build   nodeBuild
-	revoked bool
-	upgrade *upgradeJob
-	restart *restartJob
+	http01, wantsTLS bool
+	proof            string
+	applied          uint64
+	challenges       []httpChallenge // from the last acknowledged full snapshot
+	seen             time.Time
+	build            nodeBuild
+	revoked          bool
+	upgrade          *upgradeJob
+	restart          *restartJob
 }
 
 type Server struct {
+	certificates   certificateSource
+	challenges     map[challengeKey]httpChallenge
 	nodes          directory
 	authorization  func(context.Context) (json.RawMessage, error)
 	bridge         func(context.Context, int64, []byte) ([]byte, error)
@@ -178,6 +182,8 @@ func (s *Server) connect(stream grpc.ServerStream) error {
 	}
 	digest := sha256.Sum256([]byte(strings.TrimPrefix(headers[0], "Bearer ")))
 	p := &session{proof: rand.Text(), build: connectedBuild(ctx)}
+	p.http01 = declares(ctx, "homeguard-http01")
+	p.wantsTLS = declares(ctx, "homeguard-tls")
 	s.mu.Lock()
 	if s.active[id] != nil {
 		s.mu.Unlock()
@@ -247,8 +253,30 @@ func (s *Server) connect(stream grpc.ServerStream) error {
 		}
 		if seq == 1 || gen != applied || !bytes.Equal(auth, previous) || proxy.Mode != previousProxy.Mode || proxy.Ranges() != previousProxy.Ranges() {
 			frame.State, err = s.load(ctx, id, auth, proxy)
+			if err == nil && s.certificates != nil {
+				err = s.loadCertificates(ctx, id, p, frame.State)
+			}
 			if err != nil {
 				return status.Error(codes.Unavailable, "node snapshot unavailable")
+			}
+			// Credentials or assignments may have changed while loading keys.
+			// Discard stale material before exposing it to the transport.
+			if len(frame.State.Certificates) != 0 {
+				current, err = s.identify(ctx)
+				if err != nil || current != id {
+					clearPEM(frame.State)
+					if err != nil {
+						return err
+					}
+					return status.Error(codes.Unauthenticated, "node identity changed")
+				}
+				select {
+				case <-wake:
+					clearPEM(frame.State)
+					seq-- // retry the same unsent frame
+					continue
+				default:
+				}
 			}
 			previous = auth
 			previousProxy = proxy
@@ -280,6 +308,9 @@ func (s *Server) connect(stream grpc.ServerStream) error {
 			job.sent = true
 		}
 		p.applied = gen
+		if frame.State != nil {
+			p.challenges = frame.State.Challenges
+		}
 		p.seen = now
 		s.last[id] = now
 		s.signalProgress()
@@ -298,6 +329,9 @@ func (s *Server) connect(stream grpc.ServerStream) error {
 
 func sendUpdate(stream grpc.ServerStream, frame update, acks <-chan *wrapperspb.UInt64Value, readErr <-chan error) error {
 	raw, err := json.Marshal(frame)
+	if frame.State != nil {
+		clearPEM(frame.State)
+	}
 	if err != nil {
 		return status.Error(codes.Internal, "cannot encode node snapshot")
 	}

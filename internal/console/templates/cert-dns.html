@@ -1,0 +1,86 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading">
+  <div><h1>{{ title }}</h1>
+  {% if not edit %}<p class="page-subtitle">{% if domains %}域名和子域名可以分别托管。验证时使用匹配最具体的域名配置。{% else %}为每个账号单独保存一份凭据，仅由控制面用来验证域名。{% endif %}</p>{% endif %}
+  </div>
+  {% if edit %}<a href="{{ base }}" class="button">返回列表</a>
+  {% elif domains and not providers %}<a class="primary" href="/certificates/providers/new">＋ 添加 DNS 提供商</a>
+  {% else %}<a class="primary" href="{{ base }}/new">＋ 添加{% if domains %}域名{% else %} DNS 提供商{% endif %}</a>{% endif %}
+</div>
+{% if edit %}
+  {% if domains and not providers %}
+  <p class="notice">请先<a href="/certificates/providers/new" class="underline">添加 DNS 提供商</a>，再绑定托管域名。</p>
+  {% else %}
+  <form class="editor" action="{{ action }}" method="post" data-dirty-guard{% if error %} data-unsaved{% endif %}>
+    {% include "/csrf.html" %}
+    {% if domains %}
+      <label>托管域名
+        <input required name="domain" value="{{ zone.Domain }}" placeholder="example.com" spellcheck="false" autocapitalize="none">
+        <span class="help">填写实际由该提供商托管的 DNS 区域，如 example.com 或独立托管的 dev.example.com。无需填写 *、协议或端口。</span>
+      </label>
+      <label>DNS 提供商
+        <select required name="provider_id">
+          <option value="">请选择账号</option>{% for p in providers %}<option value="{{ p.ID }}" {% if p.ID == zone.ProviderID %}selected{% endif %}>{{ p.Name }} · {{ p.Label }}</option>{% endfor %}
+        </select>
+      </label>
+      <p class="help">这里的绑定只决定 DNS-01 验证使用哪份凭据。若子域名独立托管，请先在上级 DNS 完成委派。</p>
+    {% else %}
+      <label>配置名称<input required name="name" autocomplete="off" value="{{ provider.Name }}" placeholder="例如 阿里云 · 生产"></label>
+      <label>提供商
+        <select name="kind" data-provider-kind {% if provider.ID %}disabled{% endif %}>
+          {% for kind in kinds %}<option value="{{ kind.Kind }}" data-access="{{ kind.AccessLabel }}" data-secret="{{ kind.SecretLabel }}" {% if provider.Kind==kind.Kind %}selected{% endif %}>{{ kind.Label }}</option>{% endfor %}
+        </select>
+      </label>
+      <label data-ak-label><span>AccessKey ID / SecretId / API Key</span>
+        <input type="{% if not provider.ID or provider.Kind=='dynadot' %}password{% else %}text{% endif %}" name="access_key" {% if provider.Kind=='alidns' or provider.Kind=='tencentcloud' %}value="{{ provider.AccessKey }}"{% endif %} spellcheck="false" autocomplete="{% if not provider.ID or provider.Kind=='dynadot' %}new-password{% else %}off{% endif %}" autocapitalize="none">
+        <span class="help" data-ak-help>阿里云和腾讯云的账号标识以明文保存。Dynadot 的 API Key 和 API Secret 均加密保存。Cloudflare 无需填写。</span>
+      </label>
+      <label><span data-secret-label>密钥 / API Token</span>
+        <input type="password" name="secret" autocomplete="new-password" {% if not provider.ID %}required{% endif %} placeholder="{% if not provider.ID %}输入密钥{% elif provider.Kind=='dynadot' %}两项均留空保留原凭据，更换时请同时填写{% elif provider.Kind=='cloudflare' %}留空保留原 Token{% else %}留空保留原密钥，修改账号标识时请重新填写{% endif %}">
+        <span class="help">加密保存，不会显示原值。请仅授予查询 DNS 区域、查询和增删验证记录所需的权限。</span>
+      </label>
+      {% if error %}<p class="grant-caution">为保护密钥，本页不会回填刚才提交的密钥。</p>{% endif %}
+    {% endif %}
+    <div class="actions"><a class="button" href="{{ base }}">取消</a><button class="primary">保存{% if domains %}域名{% else %}提供商{% endif %}</button></div>
+  </form>
+  {% endif %}
+{% elif (domains and zones) or (not domains and providers) %}
+  <div class="filter-bar" data-filter-bar="cert-dns" hidden>
+    <input type="search" data-filter="search" aria-label="搜索提供商或域名" placeholder="搜索提供商或域名">
+    <button type="button" class="button" data-reset>重置</button><output></output>
+  </div>
+  <p class="card empty-state" data-no-results hidden>没有匹配项，请调整搜索条件。</p>
+  <div class="sheet responsive-table" id="cert-dns">
+  <table>
+    <thead><tr>{% if domains %}<th>托管域名</th><th>提供商账号</th>{% else %}<th>配置名称</th><th>提供商</th><th>托管域名</th>{% endif %}<th>操作</th></tr></thead>
+    <tbody>
+    {% if domains %}
+      {% for row in zones %}
+      <tr data-record data-search="{{ row.Domain }} {{ row.Provider }}">
+        <td><a class="row-link" href="{{ base }}/{{ row.ID }}">{{ row.Domain }}</a></td>
+        <td data-label="提供商账号"><a class="row-link" href="/certificates/providers/{{ row.ProviderID }}">{{ row.Provider }}</a></td>
+        <td>{% include "/cert-dns-actions.html" %}</td>
+      </tr>
+      {% endfor %}
+    {% else %}
+      {% for row in providers %}
+      <tr data-record data-search="{{ row.Name }} {{ row.Label }} {{ row.Domains|join(' ') }}">
+        <td><a class="row-link" href="{{ base }}/{{ row.ID }}">{{ row.Name }}</a></td>
+        <td data-label="提供商">{{ row.Label }}</td>
+        <td data-label="托管域名"><a class="row-link cert-domains" href="/certificates/domains{% if not row.Domains %}/new{% endif %}">{% if row.Domains %}{{ row.Domains|join('、') }}{% else %}＋ 添加域名{% endif %}</a></td>
+        <td>{% include "/cert-dns-actions.html" %}</td>
+      </tr>
+      {% endfor %}
+    {% endif %}
+    </tbody>
+  </table>
+  </div>
+{% else %}
+  <section class="card empty-state">
+    {% if domains %}<h2>还没有托管域名</h2><p class="page-subtitle">{% if providers %}绑定域名与提供商后即可使用 DNS-01 申请证书。{% else %}请先添加提供商账号，再绑定托管域名。{% endif %}</p>
+    {% else %}<h2>还没有 DNS 提供商</h2><p class="page-subtitle">支持阿里云 DNS、腾讯云 DNSPod（国内版）、Cloudflare 和 Dynadot。</p>{% endif %}
+  </section>
+{% endif %}
+<script defer src="/assets/certificates.js"></script>
+{% endblock %}

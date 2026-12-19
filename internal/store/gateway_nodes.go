@@ -198,6 +198,9 @@ func (s *Store) DeleteNode(ctx context.Context, id int64) error {
 	if _, err = tx.ExecContext(ctx, "UPDATE site_gateway_nodes SET deleted_at=now() WHERE node_id=$1 AND deleted_at IS NULL", id); err != nil {
 		return err
 	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM certificate_nodes WHERE node_id=$1", id); err != nil {
+		return err
+	}
 	return audit.CommitManagement(ctx, tx, id, 0, name)
 }
 

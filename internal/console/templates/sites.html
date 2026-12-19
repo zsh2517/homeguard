@@ -42,7 +42,10 @@
         {% if site.Aliases %}<details><summary>附加入口（{{ site.Aliases|length }}）</summary>
           <ul>{% for alias in site.Aliases %}<li>{{ alias }}</li>{% endfor %}</ul>
         </details>{% endif %}
-        <button type="button" class="copy-url" data-copy-target="entry-{{ site.ID }}" hidden>复制入口</button>
+        <div class="site-https-links">
+          <button type="button" class="copy-url" data-copy-target="entry-{{ site.ID }}" hidden>复制入口</button>
+          <a class="row-link" href="/sites/{{ site.ID }}/https" title="配置 HTTPS 与证书">{% if site.HTTPS.ForceHTTPS %}强制 {% endif %}HTTPS{% if site.HTTPS.CertificateID %} · #{{ site.HTTPS.CertificateID }}{% endif %}{% if site.HTTPS.PendingCertificateID %} · 待切换 #{{ site.HTTPS.PendingCertificateID }}{% endif %}</a>
+        </div>
       </td>
       <td data-label="上游地址"><div>{{ site.UpstreamURL }}<span class="help">Host: {{ site.HostLabel }}</span></div></td>
       <td data-label="访问权限"><div class="grant-lines">

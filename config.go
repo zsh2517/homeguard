@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -15,13 +16,16 @@ import (
 )
 
 type controlConfig struct {
-	Listen    string
-	PublicURL string `toml:"public_url"`
-	SelfToken string `toml:"self_token"`
+	CertificateAESKey string `toml:"certificate_aes_key"`
+	ACMEStaging       bool   `toml:"acme_staging"`
+	Listen            string
+	PublicURL         string `toml:"public_url"`
+	SelfToken         string `toml:"self_token"`
 }
 
 type nodeConfig struct {
-	Enabled      *bool `toml:"enabled"`
+	HTTPSListen  string `toml:"https_listen"`
+	Enabled      *bool  `toml:"enabled"`
 	Listen       string
 	ControlURL   string `toml:"control_url"`
 	ControlToken string `toml:"control_token"`
@@ -72,6 +76,16 @@ func loadConfig() (gatewayConfig, error) {
 		}
 	}
 	if c := cfg.Control; c != nil {
+		if c.CertificateAESKey, err = configToken("control.certificate_aes_key", c.CertificateAESKey); err != nil {
+			return cfg, err
+		}
+		if c.CertificateAESKey != "" {
+			key, err := c.certificateKey()
+			if err != nil {
+				return cfg, err
+			}
+			clear(key)
+		}
 		if err := validateListener(c.Listen); err != nil {
 			return cfg, err
 		}
@@ -85,11 +99,25 @@ func loadConfig() (gatewayConfig, error) {
 		return cfg, errors.New("external_oidc requires [control]")
 	}
 	if g := cfg.Gateway; g != nil {
+		if g.HTTPSListen != "" {
+			if err := validateListener(g.HTTPSListen); err != nil {
+				return cfg, err
+			}
+			if g.HTTPSListen == g.Listen || (cfg.Control != nil && g.HTTPSListen == cfg.Control.Listen) {
+				return cfg, errors.New("gateway.https_listen requires a separate TLS listener")
+			}
+		}
 		if err := validateListener(g.Listen); err != nil {
 			return cfg, err
 		}
 		if g.ControlURL, err = nodeOrigin(g.ControlURL); err != nil {
 			return cfg, err
+		}
+		if g.HTTPSListen != "" {
+			u, _ := url.Parse(g.ControlURL)
+			if u.Scheme != "https" && !net.ParseIP(u.Hostname()).IsLoopback() {
+				return cfg, errors.New("certificate delivery requires an HTTPS control_url or a loopback IP")
+			}
 		}
 		if g.ControlToken, err = configToken("gateway.control_token", g.ControlToken); err != nil {
 			return cfg, err
@@ -106,6 +134,17 @@ func loadConfig() (gatewayConfig, error) {
 		}
 	}
 	return cfg, nil
+}
+
+func (c *controlConfig) certificateKey() ([]byte, error) {
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		key, err := enc.Strict().DecodeString(c.CertificateAESKey)
+		if err == nil && len(key) == 32 {
+			return key, nil
+		}
+		clear(key)
+	}
+	return nil, errors.New("control.certificate_aes_key must be a base64-encoded 32-byte key")
 }
 
 // Only explicit whole-field references are expanded, so credentials in errors

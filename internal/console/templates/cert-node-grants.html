@@ -1,0 +1,10 @@
+<fieldset class="user-list settings-group" data-cert-grants>
+  <legend>授权使用的节点</legend>
+  <p class="help">仅向已勾选且承载使用此证书的启用站点的节点发送证书与私钥。取消授权会同步移除该节点上的证书。</p>
+  <input type="search" data-member-filter="cert-nodes" placeholder="查找节点" aria-label="查找节点" hidden>
+  <div class="member-grid" id="cert-nodes">
+    {% for node in nodes %}
+    <label class="toggle"><input type="checkbox" name="node_ids" value="{{ node.ID }}" {% if node.ID in cert.NodeIDs %}checked{% endif %}>{{ node.Name }}{% if quick and node.ID in site.NodeIDs %} · 本站{% endif %}</label>
+    {% else %}<p class="help">尚未添加节点。</p>{% endfor %}
+  </div>
+</fieldset>

@@ -412,6 +412,9 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 				return Site{}, err
 			}
 		}
+		if err = validateSiteHTTPSChanges(ctx, tx, v); err != nil {
+			return Site{}, err
+		}
 	}
 	v.resolveAccess(old, userAuth, passwordAuth)
 	if !v.SiteGroupSet && v.SiteGroupID == 0 {
@@ -595,6 +598,7 @@ func (s *Store) DeleteSite(ctx context.Context, id int64) error {
 		return err
 	}
 	for _, query := range []string{
+		"DELETE FROM site_https WHERE site_id=$1",
 		"UPDATE site_gateway_nodes SET deleted_at=now() WHERE site_id=$1 AND deleted_at IS NULL",
 		"UPDATE site_origins SET deleted_at=now() WHERE site_id=$1 AND deleted_at IS NULL",
 		"UPDATE site_grants SET deleted_at=now() WHERE site_id=$1 AND deleted_at IS NULL",

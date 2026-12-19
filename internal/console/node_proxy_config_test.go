@@ -30,6 +30,9 @@ func TestRenderNodeProxyConfigPresets(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if tc.redirect && tc.manual && !strings.Contains(cfg, "/.well-known/acme-challenge/") {
+				t.Fatal("HTTP-01 would be redirected before reaching the gateway")
+			}
 			for _, want := range []string{"a.example.net", "extra.example.net", "b.example.net", backend} {
 				if !strings.Contains(cfg, want) {
 					t.Errorf("missing %s", want)

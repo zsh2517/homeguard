@@ -1,0 +1,67 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading">
+  <div><h1>HTTPS 与证书</h1><p class="page-subtitle">{{ site.Name }} · {{ site.Domain }}{% if not site.Enabled %}（已停用）{% endif %}</p></div>
+  <a class="button" href="/sites">返回站点列表</a>
+</div>
+<form class="editor site-https" method="post" action="/sites/{{ site.ID }}/https" data-dirty-guard{% if error %} data-unsaved{% endif %}{% if https.PendingCertificateID %} data-confirm="将取消证书 #{{ https.PendingCertificateID }} 的自动切换。原申请仍可在证书管理中查看。"{% endif %}>
+  {% include "/csrf.html" %}
+  <input type="hidden" name="pending_id" value="{{ https.PendingCertificateID }}">
+  <dl class="cert-meta">
+    <dt>主入口</dt><dd>{{ site.PublicURL }}</dd>
+    {% if site.Aliases %}<dt>附加入口</dt><dd>{{ site.Aliases|join('、') }}</dd>{% endif %}
+    <dt>已分配节点</dt><dd>{% for node in nodes %}{% if node.ID in site.NodeIDs %}<span class="badge">{{ node.Name }}</span> {% endif %}{% endfor %}{% if not site.NodeIDs %}暂无节点{% endif %}</dd>
+  </dl>
+  {% if https.PendingCertificateID %}
+  <p class="grant-caution">
+    待切换 <a class="underline" href="/certificates/{{ https.PendingCertificateID }}">#{{ https.PendingCertificateID }}{% if pending %} {{ pending.Name }} · {{ pending.StateLabel }}{% endif %}</a>，签发成功后自动绑定并{% if https.PendingForceHTTPS %}开启{% else %}关闭{% endif %}强制 HTTPS。
+    手动保存下方设置或重新申请会取消本次自动切换，原申请仍保留。
+  </p>
+  {% endif %}
+  <fieldset>
+    <legend class="mb-1 text-sm font-semibold">站点证书</legend>
+    <details class="cert-select" data-cert-select>
+      <summary><span data-selection>{{ menu.Label }}</span><span aria-hidden="true">⌄</span></summary>
+      <div class="cert-picker">
+        <label class="cert-clear"><input type="radio" name="certificate_id" value="0" {% if selected=='0' %}checked{% endif %} data-label="不绑定证书">不绑定证书</label>
+        {% for group in menu.Groups %}
+        <details class="cert-group" name="cert-group" {% if menu.Active==group.Key %}open{% endif %}>
+          <summary>{{ group.Label }}{% if group.Key!='new' %} · {{ group.Options|length }}{% endif %}<span aria-hidden="true">›</span></summary>
+          <div class="cert-submenu">
+          {% if group.Key=='new' %}
+            <label class="cert-option"><input type="radio" name="certificate_id" value="new-single" data-label="新申请 · 单域名" {% if selected=='new-single' %}checked{% endif %}><span>单域名<small>{{ site.Domain }}</small></span></label>
+            <label class="cert-option"><input type="radio" name="certificate_id" value="new-multi" data-label="新申请 · 多域名 / 泛解析" {% if selected=='new-multi' %}checked{% endif %}><span>多域名 / 泛解析<small>指定一个或多个域名，可使用 *. 通配符</small></span></label>
+          {% else %}
+            {% for option in group.Options %}
+            <label class="cert-option{% if option.GrantWarning %} cert-unapproved{% endif %}">
+              <input type="radio" name="certificate_id" value="{{ option.Value }}" {% if option.Value==selected %}checked{% elif option.Reason %}disabled{% endif %} data-label="{{ option.Summary }}" data-details="/certificates/{{ option.ID }}">
+              <span>{{ option.Name }} · #{{ option.ID }}
+                <small>{{ option.Domains|join('、') }}</small>
+                {% if option.Reason %}<small class="cert-warning">{{ option.Reason }}</small>{% else %}<small>{% if not option.Uncovered %}覆盖全部域名{% else %}匹配主域名{% endif %} · {{ option.Expiry }}</small>{% endif %}
+                {% if option.Uncovered and not option.Reason %}<small class="cert-warning">未覆盖 {{ option.Uncovered|join('、') }}</small>{% endif %}
+                {% if option.GrantWarning %}<small class="cert-warning">{{ option.GrantWarning }}</small>{% endif %}
+              </span>
+            </label>
+            {% else %}<p class="help">暂无此类证书</p>{% endfor %}
+          {% endif %}
+          </div>
+        </details>
+        {% endfor %}
+      </div>
+    </details>
+    <div class="cert-summary"><span class="cert-warning" role="status" data-selection-warning>{{ menu.Warning }}</span>
+      <a class="row-link" data-details-link {% if https.CertificateID %}href="/certificates/{{ https.CertificateID }}"{% else %}hidden{% endif %}>证书详情与授权</a>
+    </div>
+    <p class="help">仅匹配附加入口的证书不可选。泛解析证书可先绑定，再在证书详情中授权节点。未授权节点不会收到私钥。</p>
+    {% if staging %}<p class="grant-caution">当前为 Let’s Encrypt 测试环境，证书不受浏览器信任。</p>{% endif %}
+  </fieldset>
+  {% include "/cert-request.html" %}
+  <div>
+    <label class="toggle"><input type="checkbox" name="force_https" {% if http_origin %}disabled{% elif https.ForceHTTPS %}checked{% endif %}>强制 HTTPS（301 跳转）</label>
+    {% if http_origin %}<p class="grant-caution">请先在<a class="underline" href="/sites/{{ site.ID }}/edit">站点设置</a>中将主入口和所有附加入口改为 https://，再开启强制跳转。</p>{% endif %}
+    <p class="help">启用前请确认 HTTPS 已可用。由网关提供 HTTPS 时，需在节点上设置 <code>https_listen</code>。若由前置代理提供 HTTPS，可不绑定证书。</p>
+  </div>
+  <div class="actions"><a class="button" href="/sites">取消</a><button class="primary" data-save-https>保存设置{% if https.PendingCertificateID %}并取消待切换{% endif %}</button></div>
+</form>
+<script defer src="/assets/certificates.js"></script>
+{% endblock %}

@@ -27,10 +27,13 @@ type route struct {
 }
 
 type snapshot struct {
-	Routes        []route         `json:"routes"`
-	Authorization json.RawMessage `json:"authorization"`
-	ProxyMode     string          `json:"proxy_mode"`
-	ProxyRanges   string          `json:"proxy_ranges,omitempty"`
+	Certificates  []store.NodeCertificate `json:"certificates,omitempty"`
+	ForcedSites   []int64                 `json:"forced_sites,omitempty"`
+	Challenges    []httpChallenge         `json:"http_challenges,omitempty"`
+	Routes        []route                 `json:"routes"`
+	Authorization json.RawMessage         `json:"authorization"`
+	ProxyMode     string                  `json:"proxy_mode"`
+	ProxyRanges   string                  `json:"proxy_ranges,omitempty"`
 }
 
 type update struct {

@@ -19,6 +19,7 @@ import (
 )
 
 type dataPlane struct {
+	handleHTTPS          func(http.ResponseWriter, *http.Request, store.Site) (handled, upstreamHTTPS bool)
 	requestLog           func(int64, string, accesslog.Entry)
 	lookup               func(context.Context, string) (store.Site, error)
 	admit                func(http.ResponseWriter, *http.Request, store.Site) *store.SitePrincipal
@@ -51,6 +52,14 @@ func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		visitor.Error(w, store.Site{}, http.StatusServiceUnavailable, "站点服务暂时不可用", "请稍后重试。")
 		return
+	}
+	var upstreamHTTPS bool
+	if d.handleHTTPS != nil {
+		var handled bool
+		handled, upstreamHTTPS = d.handleHTTPS(w, r, site)
+		if handled {
+			return
+		}
 	}
 	var recorder *accesslog.Recorder
 	if d.requestLog != nil && (site.RequestLogMode == "basic" || site.RequestLogMode == "detailed") && !identity.IsGatewayEndpoint(r.URL.Path) {
@@ -107,6 +116,9 @@ func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				p.Out.Host = site.UpstreamHost
 			}
 			p.SetXForwarded()
+			if upstreamHTTPS {
+				p.Out.Header.Set("X-Forwarded-Proto", "https")
+			}
 			if addr := clientip.FromRequest(p.In); addr.IsValid() {
 				p.Out.Header.Set("X-Forwarded-For", addr.String())
 			} else {

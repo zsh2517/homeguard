@@ -30,13 +30,17 @@ import (
 var errLease = errors.New("node configuration is not available")
 
 type localState struct {
-	routes map[string]store.Site
-	keys   map[int64]string
-	auth   json.RawMessage
-	proxy  clientip.Policy
+	certs      map[string]*tls.Certificate
+	forced     map[int64]bool
+	challenges map[challengeKey]httpChallenge
+	routes     map[string]store.Site
+	keys       map[int64]string
+	auth       json.RawMessage
+	proxy      clientip.Policy
 }
 
 type Client struct {
+	tlsEnabled       bool
 	conn             *grpc.ClientConn
 	token            string
 	mu               sync.RWMutex
@@ -121,6 +125,10 @@ func (c *Client) Run(ctx context.Context) {
 		case codes.PermissionDenied, codes.Unauthenticated, codes.AlreadyExists:
 			c.state = nil
 			c.until = time.Time{}
+		default:
+			if c.state != nil {
+				time.AfterFunc(time.Until(c.until), c.releaseExpiredState)
+			}
 		}
 		c.session = ""
 		close(c.changed)
@@ -147,7 +155,21 @@ func (c *Client) Run(ctx context.Context) {
 	c.mu.Unlock()
 }
 
+// A disconnected gateway should not retain an expired snapshot (including
+// keys) indefinitely. A reconnect may already have renewed the lease.
+func (c *Client) releaseExpiredState() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !time.Now().Before(c.until) {
+		c.state = nil
+	}
+}
+
 func (c *Client) runStream(ctx context.Context) error {
+	ctx = metadata.AppendToOutgoingContext(ctx, "homeguard-http01", "true")
+	if c.tlsEnabled && c.upgradeTransport {
+		ctx = metadata.AppendToOutgoingContext(ctx, "homeguard-tls", "true")
+	}
 	ctx, cancel := context.WithCancel(metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+c.token))
 	defer cancel()
 	stream, err := c.conn.NewStream(c.upgradeMetadata(ctx), &serviceDescription.Streams[0], ServicePrefix+"Connect")
@@ -166,7 +188,9 @@ func (c *Client) runStream(ctx context.Context) error {
 			return err
 		}
 		var frame update
-		if err = json.Unmarshal(wire.Value, &frame); err != nil {
+		err = json.Unmarshal(wire.Value, &frame)
+		clear(wire.Value)
+		if err != nil {
 			return err
 		}
 		if frame.Seq != seq {
@@ -266,6 +290,9 @@ func compileSnapshot(w *snapshot) (*localState, error) {
 		if row.Key != "" {
 			s.keys[site.ID] = row.Key
 		}
+	}
+	if err := s.installCertificates(w); err != nil {
+		return nil, err
 	}
 	return s, nil
 }
