@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -18,10 +19,17 @@ import (
 )
 
 type testNodes struct {
-	mu    sync.Mutex
-	token string
-	sites []store.Site
-	auth  json.RawMessage
+	mu       sync.Mutex
+	token    string
+	sites    []store.Site
+	auth     json.RawMessage
+	fallback store.NodeFallback
+}
+
+func (d *testNodes) NodeFallback(_ context.Context, id int64) (store.NodeFallback, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.fallback, nil
 }
 
 func (d *testNodes) NodeByToken(_ context.Context, token string) (store.GatewayNode, error) {
@@ -110,6 +118,36 @@ func TestNodeStreamAndAssignment(t *testing.T) {
 	if _, err = stream.SiteByDomain(ctx, "other.test"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("unexpected unassigned route: %v", err)
 	}
+	r := httptest.NewRequest("GET", "http://other.test/", nil)
+	checkFallback := func(wantHTTP, wantTLS, wantProto string) {
+		t.Helper()
+		if stream.HTTPSFallbackEnabled() != (wantTLS != "") || stream.HTTPFallback(r, "other.test") != wantHTTP {
+			t.Fatal("stale or incorrect fallback on active stream")
+		}
+		if addr, proto := stream.HTTPSFallback("OTHER.test"); addr != wantTLS || proto != wantProto {
+			t.Fatalf("unexpected passthrough target %q %q", addr, proto)
+		}
+		for _, host := range []string{"alpha.test", "ALIAS.test.", ""} {
+			if addr, _ := stream.HTTPSFallback(host); addr != "" || stream.HTTPFallback(r, host) != "" {
+				t.Fatalf("matched or empty name %q went to fallback", host)
+			}
+		}
+	}
+	checkFallback("", "", "")
+	for _, f := range []store.NodeFallback{
+		{HTTPURL: "http://other-server:8080"},
+		{HTTPURL: "http://other-server:8080", HTTPSAddr: "edge:443", ProxyProtocol: "v2"},
+		{HTTPSAddr: "edge:443"},
+		{},
+	} {
+		d.mu.Lock()
+		d.fallback = f
+		d.mu.Unlock()
+		if err := node.NotifyAndWait(ctx); err != nil {
+			t.Fatal(err)
+		}
+		checkFallback(f.HTTPURL, f.HTTPSAddr, f.ProxyProtocol)
+	}
 	response, err := stream.Call(ctx, []byte("example"))
 	if err != nil || string(response) != "example" {
 		t.Fatalf("node admission: %s %v", response, err)
@@ -180,8 +218,30 @@ func TestNodeStreamAndAssignment(t *testing.T) {
 	}
 }
 
+func TestFallbackRespectsTrustedTLSProxy(t *testing.T) {
+	state, err := compileSnapshot(&snapshot{Authorization: json.RawMessage("1"), ProxyMode: "xff", ProxyRanges: "127.0.0.1",
+		Fallback: &store.NodeFallback{HTTPURL: "http://other.test", HTTPSAddr: "other.test:443"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{state: state, until: time.Now().Add(time.Minute)}
+	r := httptest.NewRequest("GET", "http://unknown.test/", nil)
+	r.Header.Set("X-Forwarded-Proto", "https")
+	r.RemoteAddr = "127.0.0.1:5555"
+	if c.HTTPFallback(r, "unknown.test") != "" {
+		t.Fatal("decrypted HTTPS used the HTTP fallback")
+	}
+	r.RemoteAddr = "192.0.2.5:5555"
+	if c.HTTPFallback(r, "unknown.test") == "" {
+		t.Fatal("untrusted header suppressed HTTP fallback")
+	}
+}
+
 func TestExpiredSnapshotCannotServe(t *testing.T) {
-	c := &Client{state: &localState{auth: json.RawMessage("1")}, until: time.Now().Add(-time.Second)}
+	c := &Client{state: &localState{auth: json.RawMessage("1"), fallback: store.NodeFallback{HTTPURL: "http://edge.test", HTTPSAddr: "edge.test:443"}}, until: time.Now().Add(-time.Second)}
+	if addr, _ := c.HTTPSFallback("other.test"); addr != "" || c.HTTPSFallbackEnabled() || c.HTTPFallback(httptest.NewRequest("GET", "/", nil), "other.test") != "" {
+		t.Fatal("expired snapshot could still forward unmatched traffic")
+	}
 	if c.Valid() {
 		t.Fatal("expired lease is valid")
 	}

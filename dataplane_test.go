@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"homelab-gateway/internal/accesslog"
+	"homelab-gateway/internal/clientip"
 	"homelab-gateway/internal/store"
 )
 
@@ -94,6 +95,83 @@ func TestLookupFailureDoesNotForward(t *testing.T) {
 		if w.Code != tc.want {
 			t.Errorf("got %d, want %d", w.Code, tc.want)
 		}
+	}
+}
+
+func TestHTTPFallbackOnlyForPlaintextMiss(t *testing.T) {
+	got := make(chan string, 3)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil || string(body) != "payload" || r.Method != "POST" || r.Host != "Original.Test:8123" || r.URL.RequestURI() != "/doc%2Fa?q=1&q=2" {
+			t.Errorf("request changed: %s %s %q %q", r.Method, r.Host, r.URL.RequestURI(), body)
+		}
+		if r.Header.Get("Forwarded") != "" || r.Header.Get("X-Real-IP") != "" || r.Header.Get("Cookie") != "app=ok" || r.Header.Get("X-Forwarded-Proto") != "http" {
+			t.Error("unexpected forwarded headers")
+		}
+		got <- r.Header.Get("X-Forwarded-For")
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer up.Close()
+	d := newDataPlane(func(context.Context, string) (store.Site, error) { return store.Site{}, sql.ErrNoRows }, func(http.ResponseWriter, *http.Request, store.Site) *store.SitePrincipal {
+		t.Fatal("unexpected fallback admission")
+		return nil
+	}, nil)
+	defer d.verified.CloseIdleConnections()
+	d.httpFallback = func(r *http.Request, domain string) string {
+		if domain != "original.test" {
+			t.Fatalf("unexpected host %q", domain)
+		}
+		return up.URL
+	}
+	d.handleHTTPS = func(http.ResponseWriter, *http.Request, store.Site) (bool, bool) {
+		t.Fatal("redirect logic ran for unmatched site")
+		return true, false
+	}
+	policy, err := clientip.ParsePolicy("xff", "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(scheme, peer string) int {
+		r := httptest.NewRequest("POST", scheme+"://Original.Test:8123/doc%2Fa?q=1&q=2", strings.NewReader("payload"))
+		r.RemoteAddr = peer
+		r.Header.Set("X-Forwarded-For", "192.0.2.3, 198.51.100.77")
+		r.Header.Set("X-Real-IP", "192.0.2.3")
+		r.Header.Set("Forwarded", "for=192.0.2.3")
+		r.Header.Set("Cookie", "app=ok; hg_session=hidden; gw_control=hidden")
+		w := httptest.NewRecorder()
+		d.ServeHTTP(w, policy.Request(r))
+		return w.Code
+	}
+	for peer, want := range map[string]string{"127.0.0.1:1234": "198.51.100.77", "192.0.2.4:5555": "192.0.2.4"} {
+		if code := request("http", peer); code != 202 || <-got != want {
+			t.Fatalf("unexpected XFF or status for %s: %d", peer, code)
+		}
+	}
+	if code := request("https", "127.0.0.1:5555"); code != 404 {
+		t.Fatalf("decrypted request crossed to HTTP fallback: %d", code)
+	}
+	d.lookup = func(context.Context, string) (store.Site, error) { return store.Site{}, errors.New("lease expired") }
+	if code := request("http", "127.0.0.1:5555"); code != 503 {
+		t.Fatalf("fallback bypassed expired lease: %d", code)
+	}
+}
+
+func TestHTTPFallbackDoesNotLoop(t *testing.T) {
+	d := newDataPlane(func(context.Context, string) (store.Site, error) { return store.Site{}, sql.ErrNoRows }, nil, nil)
+	defer d.verified.CloseIdleConnections()
+	l := httptest.NewUnstartedServer(d)
+	d.httpFallback = func(*http.Request, string) string { return "http://" + l.Listener.Addr().String() }
+	l.Start()
+	defer l.Close()
+	client := l.Client()
+	client.Timeout = 3 * time.Second
+	resp, err := client.Get(l.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("loop response %d", resp.StatusCode)
 	}
 }
 

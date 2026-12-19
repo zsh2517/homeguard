@@ -26,6 +26,7 @@ import (
 type directory interface {
 	NodeByToken(context.Context, string) (store.GatewayNode, error)
 	NodeSites(context.Context, int64) ([]store.Site, error)
+	NodeFallback(context.Context, int64) (store.NodeFallback, error)
 	TouchNode(context.Context, int64) error
 	ReportNodeConfig(context.Context, int64, store.NodeReport, [32]byte) error
 	DataPlaneIdentityHeaderKey(context.Context, store.Site) (string, error)
@@ -160,6 +161,13 @@ func (s *Server) load(ctx context.Context, id int64, auth json.RawMessage, p cli
 		return nil, err
 	}
 	state := &snapshot{Authorization: auth, ProxyMode: p.Mode, ProxyRanges: p.Ranges()}
+	fallback, err := s.nodes.NodeFallback(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if fallback != (store.NodeFallback{}) {
+		state.Fallback = &fallback
+	}
 	for _, site := range sites {
 		var key string
 		if h := site.IdentityHeaders; h != nil && h.Enabled && h.HasKey {

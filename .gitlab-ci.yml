@@ -93,7 +93,10 @@ postgres:
     - env -u MIGRATION_RUNTIME_ROLE ./gateway migrate up
     - env -u DATABASE_URL ./gateway migrate up
     - test "$(psql -XAtqc "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname = 'ci-owner'")" = 0
+    - test "$(./gateway migrate status)" = 'version=33 dirty=false'
+    - ./gateway migrate down 1
     - test "$(./gateway migrate status)" = 'version=32 dirty=false'
+    - test "$(psql "$DATABASE_URL" -XAtqc "SELECT NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name='gateway_nodes' AND column_name LIKE 'fallback_%')")" = t
     - ./gateway migrate down 1
     - test "$(./gateway migrate status)" = 'version=31 dirty=false'
     - test "$(psql "$DATABASE_URL" -XAtqc "SELECT to_regclass('public.certificate_issuances') IS NULL AND to_regclass('public.certificates') IS NOT NULL")" = t
@@ -108,7 +111,7 @@ postgres:
         VALUES ('legacy-node',decode(repeat('ab',32),'hex'),'fixture','2026-01-01 00:00:00+00');
       SQL
     - ./gateway migrate up
-    - test "$(./gateway migrate status)" = 'version=32 dirty=false'
+    - test "$(./gateway migrate status)" = 'version=33 dirty=false'
     - |
       psql "$DATABASE_URL" -Xv ON_ERROR_STOP=1 <<'SQL'
       DO $$
@@ -116,6 +119,9 @@ postgres:
         IF (SELECT count(*) FROM gateway_nodes WHERE reported_config IS NULL
             AND config_reported_at IS NULL) <> 2 THEN
           RAISE EXCEPTION 'migration must not infer unreported node settings';
+        END IF;
+        IF EXISTS (SELECT FROM gateway_nodes WHERE fallback_http_url<>'' OR fallback_https_addr<>'' OR fallback_proxy_protocol<>'') THEN
+          RAISE EXCEPTION 'migration must leave all existing fallbacks disabled';
         END IF;
         IF has_column_privilege(current_user, 'public.gateway_nodes', 'id', 'UPDATE')
            OR has_table_privilege(current_user, 'public.gateway_nodes', 'UPDATE,DELETE,TRUNCATE') THEN
@@ -125,6 +131,9 @@ postgres:
       UPDATE gateway_nodes SET reported_config='{"version":"0.2.0","legacy":true}',
         config_reported_at=now() WHERE name='legacy-node';
       SQL
+    - ./gateway migrate down 1
+    - test "$(./gateway migrate status)" = 'version=32 dirty=false'
+    - test "$(psql "$DATABASE_URL" -XAtqc "SELECT NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name='gateway_nodes' AND column_name LIKE 'fallback_%')")" = t
     - ./gateway migrate down 1
     - test "$(./gateway migrate status)" = 'version=31 dirty=false'
     - test "$(psql "$DATABASE_URL" -XAtqc "SELECT to_regclass('public.certificate_issuances') IS NULL AND to_regclass('public.certificates') IS NOT NULL")" = t
@@ -150,8 +159,8 @@ postgres:
         ('rollback-request','rollback-request.test','http://rollback-request.test','http://localhost:8000','public',false,'request_no_port');
       SQL
     - ./gateway migrate up
-    - test "$(./gateway migrate status)" = 'version=32 dirty=false'
-    - ./gateway migrate down 6
+    - test "$(./gateway migrate status)" = 'version=33 dirty=false'
+    - ./gateway migrate down 7
     - test "$(./gateway migrate status)" = 'version=26 dirty=false'
     - test "$(psql -XAtqc "SELECT count(*) FROM sites WHERE domain IN ('rollback-request.test','rollback-upstream.test') AND policy='public' AND NOT enabled AND user_auth AND NOT password_auth AND private_policy IS NULL AND private_user_auth IS NULL AND private_password_auth IS NULL")" = 2
     - |
@@ -168,7 +177,7 @@ postgres:
         SELECT 'legacy-session',site_id,id,'2099-01-01 00:00:00+00' FROM site_passwords WHERE name='legacy';
       SQL
     - ./gateway migrate up
-    - test "$(./gateway migrate status)" = 'version=32 dirty=false'
+    - test "$(./gateway migrate status)" = 'version=33 dirty=false'
     - |
       psql "$DATABASE_URL" -Xv ON_ERROR_STOP=1 <<'SQL'
       DO $$
@@ -197,7 +206,7 @@ postgres:
         SELECT 'shared-session',s.id,p.id,now()+interval '1 hour' FROM sites s
         JOIN site_passwords p ON p.site_group_id=s.site_group_id WHERE p.name='shared';
       SQL
-    - ./gateway migrate down 6
+    - ./gateway migrate down 7
     - test "$(./gateway migrate status)" = 'version=26 dirty=false'
     - test "$(psql -XAtqc "SELECT string_agg(id,',') FROM site_sessions")" = 'legacy-session'
     - test "$(psql -XAtqc "SELECT string_agg(name,',') FROM site_passwords")" = 'legacy'
@@ -206,7 +215,7 @@ postgres:
     - test "$(./gateway migrate status)" = 'version=4 dirty=false'
     - test "$(psql -XAtqc "SELECT string_agg(upstream_host_mode, ',' ORDER BY domain) FROM sites WHERE domain IN ('rollback-request.test','rollback-upstream.test')")" = 'request,upstream'
     - ./gateway migrate up
-    - test "$(./gateway migrate status)" = 'version=32 dirty=false'
+    - test "$(./gateway migrate status)" = 'version=33 dirty=false'
     - test "$(psql "$DATABASE_URL" -XAtqc "SELECT NOT dirty FROM public.schema_migrations")" = t
     - test "$(psql "$DATABASE_URL" -XAtqc "SELECT NOT has_table_privilege(current_user, 'public.schema_migrations', 'INSERT, UPDATE, DELETE, TRUNCATE') AND NOT has_any_column_privilege(current_user, 'public.schema_migrations', 'INSERT, UPDATE')")" = t
     - test "$(psql "$DATABASE_URL" -XAtqc "SELECT NOT has_table_privilege(current_user, 'public.audit_events', 'DELETE,UPDATE,TRUNCATE')")" = t
@@ -215,11 +224,11 @@ postgres:
       GATEWAY_BOOTSTRAP_PASSWORD=ci-only-password ./gateway bootstrap-admin admin
       env -u MIGRATION_DATABASE_URL -u MIGRATION_RUNTIME_ROLE -u PGPASSWORD -u PGUSER -u POSTGRES_PASSWORD \
         GATEWAY_TEST_SINGLE_ADMIN=1 GATEWAY_STORE_TEST_DATABASE_URL="$DATABASE_URL" ./gateway-store-tests -test.v -test.timeout 120s
-    # Recreate only the test certificate tables so the fixture's encryption
+    # Reset the test fallback and certificate tables so the fixture's encryption
     # key cannot be mistaken for the configuration of the following tests.
-    - ./gateway migrate down 2
+    - ./gateway migrate down 3
     - ./gateway migrate up
-    - test "$(./gateway migrate status)" = 'version=32 dirty=false'
+    - test "$(./gateway migrate status)" = 'version=33 dirty=false'
     - |
       unset MIGRATION_DATABASE_URL MIGRATION_RUNTIME_ROLE PGPASSWORD PGUSER POSTGRES_PASSWORD
       export GATEWAY_TEST_ADMIN_PASSWORD=ci-only-password

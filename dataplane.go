@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"database/sql"
 	"errors"
@@ -19,6 +20,8 @@ import (
 )
 
 type dataPlane struct {
+	fallbackVia          string
+	httpFallback         func(*http.Request, string) string
 	handleHTTPS          func(http.ResponseWriter, *http.Request, store.Site) (handled, upstreamHTTPS bool)
 	requestLog           func(int64, string, accesslog.Entry)
 	lookup               func(context.Context, string) (store.Site, error)
@@ -33,7 +36,10 @@ func newDataPlane(lookup func(context.Context, string) (store.Site, error), admi
 	transport.ResponseHeaderTimeout = 30 * time.Second
 	insecure := transport.Clone()
 	insecure.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // Used only for a site explicitly configured for unverified HTTPS.
-	return &dataPlane{lookup: lookup, admit: admit, identityKey: identityKey, verified: transport, unverified: insecure}
+	return &dataPlane{
+		lookup: lookup, admit: admit, identityKey: identityKey, verified: transport, unverified: insecure,
+		fallbackVia: "1.1 hg-" + rand.Text(),
+	}
 }
 
 func gatewayCookie(name string) bool {
@@ -43,9 +49,30 @@ func gatewayCookie(name string) bool {
 func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	site, err := d.lookup(ctx, hostname(r.Host))
+	domain := hostname(r.Host)
+	site, err := d.lookup(ctx, domain)
 	cancel()
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !site.Enabled) {
+		// Only a genuine route miss on a plaintext request is eligible.
+		// Never forward a decrypted request with mismatched Host and SNI.
+		if errors.Is(err, sql.ErrNoRows) && r.TLS == nil && r.Method != http.MethodConnect &&
+			d.httpFallback != nil && domain != "" && store.ValidHTTPAuthority(r.Host) {
+			if origin := d.httpFallback(r, domain); origin != "" {
+				// Detect a route back to this process, even through another
+				// proxy or a DNS alias. A different gateway has its own Via ID.
+				for _, via := range r.Header.Values("Via") {
+					if strings.Contains(via, d.fallbackVia) {
+						visitor.Error(w, store.Site{}, http.StatusBadGateway, "回退地址形成循环", "请检查节点的 HTTP 回退地址。")
+						return
+					}
+				}
+				r = r.Clone(r.Context())
+				r.Header.Add("Via", d.fallbackVia)
+				target := store.Site{UpstreamURL: origin, UpstreamHostMode: "request"}
+				d.forward(w, r, target, store.SitePrincipal{}, "", nil, false)
+				return
+			}
+		}
 		visitor.Error(w, store.Site{}, http.StatusNotFound, "站点不存在", "这个域名没有对应的已启用站点，请确认访问地址。")
 		return
 	}
@@ -88,7 +115,10 @@ func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	finishAuth()
+	d.forward(w, r, site, *principal, sharedKey, recorder, upstreamHTTPS)
+}
 
+func (d *dataPlane) forward(w http.ResponseWriter, r *http.Request, site store.Site, principal store.SitePrincipal, sharedKey string, recorder *accesslog.Recorder, upstreamHTTPS bool) {
 	upstream, err := url.Parse(site.UpstreamURL)
 	if err != nil || upstream.Host == "" || (upstream.Scheme != "http" && upstream.Scheme != "https") {
 		visitor.Error(w, site, http.StatusBadGateway, "上游地址无效", "请联系站点管理员检查回源设置。")
@@ -102,7 +132,7 @@ func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		transport = d.unverified
 	}
 	proxy := httputil.ReverseProxy{
-		Transport: identityTransport{next: transport, site: site, principal: *principal, key: sharedKey},
+		Transport: identityTransport{next: transport, site: site, principal: principal, key: sharedKey},
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.SetURL(upstream)
 			switch site.UpstreamHostMode {

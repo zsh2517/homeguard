@@ -24,6 +24,8 @@ var nodesScript []byte
 func (c console) registerNodes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /nodes", c.authorized(true, c.listNodes))
 	mux.HandleFunc("GET /nodes/status", c.authorized(true, c.nodeStatus))
+	mux.HandleFunc("GET /nodes/{id}/fallback", c.authorized(true, c.nodeFallback))
+	mux.HandleFunc("POST /nodes/{id}/fallback", c.managed("node.fallback", c.nodeFallback))
 	mux.HandleFunc("GET /assets/nodes.js", func(w http.ResponseWriter, r *http.Request) { serveScript(w, r, nodesScript) })
 	mux.HandleFunc("GET /nodes/{id}/proxy-config", c.authorized(true, c.exportNodeProxy))
 	mux.HandleFunc("POST /nodes/{id}/proxy-config", c.managed("node.export_proxy", c.exportNodeProxy))

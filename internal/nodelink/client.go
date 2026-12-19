@@ -30,6 +30,7 @@ import (
 var errLease = errors.New("node configuration is not available")
 
 type localState struct {
+	fallback   store.NodeFallback
 	certs      map[string]*tls.Certificate
 	forced     map[int64]bool
 	challenges map[challengeKey]httpChallenge
@@ -267,6 +268,12 @@ func compileSnapshot(w *snapshot) (*localState, error) {
 		return nil, err
 	}
 	s := &localState{routes: map[string]store.Site{}, keys: map[int64]string{}, auth: w.Authorization, proxy: proxy}
+	if w.Fallback != nil {
+		s.fallback = *w.Fallback
+		if err := s.fallback.Normalize(); err != nil {
+			return nil, err
+		}
+	}
 	for _, row := range w.Routes {
 		site := row.Site
 		if !site.Enabled {
@@ -316,6 +323,38 @@ func (c *Client) SiteByDomain(_ context.Context, domain string) (store.Site, err
 		return store.Site{}, sql.ErrNoRows
 	}
 	return site, nil
+}
+
+// HTTPFallback rechecks the host against the same leased snapshot as the
+// target. A newly assigned site must never go to an unrelated upstream.
+func (c *Client) HTTPFallback(r *http.Request, domain string) string {
+	s, err := c.current()
+	if err != nil || domain == "" || s.proxy.IsHTTPS(r) {
+		return ""
+	}
+	if _, ok := s.routes[cleanHost(domain)]; ok {
+		return ""
+	}
+	return s.fallback.HTTPURL
+}
+
+func (c *Client) HTTPSFallbackEnabled() bool {
+	s, err := c.current()
+	return err == nil && s.fallback.HTTPSAddr != ""
+}
+
+// HTTPSFallback classifies by site assignment, not certificate availability.
+// A missing key (including a revoked wildcard grant) must fail closed.
+func (c *Client) HTTPSFallback(sni string) (address, protocol string) {
+	s, err := c.current()
+	name := cleanHost(sni)
+	if err != nil || name == "" || net.ParseIP(name) != nil || !store.ValidHTTPAuthority(name) || strings.Contains(name, ":") {
+		return "", ""
+	}
+	if _, ok := s.routes[name]; ok {
+		return "", ""
+	}
+	return s.fallback.HTTPSAddr, s.fallback.ProxyProtocol
 }
 
 func (c *Client) IdentityKey(_ context.Context, site store.Site) (string, error) {

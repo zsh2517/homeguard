@@ -25,6 +25,7 @@ import (
 	"homelab-gateway/internal/nodeinstall"
 	"homelab-gateway/internal/nodelink"
 	"homelab-gateway/internal/store"
+	"homelab-gateway/internal/tlsfallback"
 )
 
 func currentBuild() nodelink.Build {
@@ -193,6 +194,7 @@ func serve(db *sql.DB, cfg gatewayConfig) error {
 	var addresses []string
 	var handlers []http.Handler
 	var gatewayTLS *tls.Config
+	var fallback tlsfallback.Router
 	if cfg.Control != nil {
 		handler, hub, err := newController(stop, db, cfg, restart)
 		if err != nil {
@@ -226,6 +228,7 @@ func serve(db *sql.DB, cfg gatewayConfig) error {
 		}, install, restart)
 		admission := identity.NewNodeAdmission(client)
 		data := newDataPlane(client.SiteByDomain, admission.Admit, client.IdentityKey)
+		data.httpFallback = client.HTTPFallback
 		data.handleHTTPS = client.HandleHTTPS
 		data.requestLog = admission.RequestLogger(stop)
 		defer data.verified.CloseIdleConnections()
@@ -233,6 +236,7 @@ func serve(db *sql.DB, cfg gatewayConfig) error {
 		handler := client.ClientIPHandler(data)
 		if g.HTTPSListen != "" {
 			gatewayTLS = client.EnableTLS()
+			fallback = client
 		}
 		go client.Run(stop)
 		if c := cfg.Control; c != nil && c.Listen == g.Listen {
@@ -256,7 +260,7 @@ func serve(db *sql.DB, cfg gatewayConfig) error {
 			addresses = append(addresses, g.HTTPSListen)
 		}
 	}
-	err := listenAndServe(stop, addresses, handlers, cfg.Control != nil, gatewayTLS)
+	err := listenAndServe(stop, addresses, handlers, cfg.Control != nil, gatewayTLS, fallback)
 	if errors.Is(context.Cause(stop), errRestart) {
 		return errRestart
 	}
@@ -279,7 +283,7 @@ func directRPC(r *http.Request, listen string) bool {
 	return host == bound || (host == "localhost" && net.ParseIP(bound).IsLoopback())
 }
 
-func listenAndServe(stop context.Context, addresses []string, handlers []http.Handler, hasControl bool, gatewayTLS *tls.Config) error {
+func listenAndServe(stop context.Context, addresses []string, handlers []http.Handler, hasControl bool, gatewayTLS *tls.Config, fallback tlsfallback.Router) error {
 	var listeners []net.Listener
 	for _, addr := range addresses {
 		listener, err := net.Listen("tcp", addr)
@@ -304,7 +308,7 @@ func listenAndServe(stop context.Context, addresses []string, handlers []http.Ha
 		if gatewayTLS != nil && i == len(listeners)-1 {
 			server.TLSConfig = gatewayTLS
 			log.Printf("HTTPS listening on %s", l.Addr())
-			go func() { done <- server.ServeTLS(l, "", "") }()
+			go func() { done <- server.ServeTLS(tlsfallback.Wrap(l, fallback), "", "") }()
 			continue
 		}
 		log.Printf("HTTP listening on %s", l.Addr())

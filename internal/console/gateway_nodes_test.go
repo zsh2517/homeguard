@@ -23,7 +23,7 @@ func TestReservedNodeControlsFollowID(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := out.Body.String()
-	for _, path := range []string{"/nodes/1/rename", "/nodes/9/delete", "/nodes/9/rename", "/nodes/9/token", "/nodes/9/rotate", "/nodes/9/install"} {
+	for _, path := range []string{"/nodes/1/fallback", "/nodes/9/fallback", "/nodes/1/rename", "/nodes/9/delete", "/nodes/9/rename", "/nodes/9/token", "/nodes/9/rotate", "/nodes/9/install"} {
 		if !strings.Contains(page, path) {
 			t.Errorf("missing %s", path)
 		}
@@ -191,7 +191,7 @@ func TestNodeActionsRejectUnverifiedForms(t *testing.T) {
 	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/login" {
 		t.Fatalf("anonymous status request returned %d, expected a login redirect", response.Code)
 	}
-	for _, path := range []string{"/nodes/upgrade", "/nodes/restart", "/nodes/2/upgrade", "/nodes/2/restart", "/nodes/2/install"} {
+	for _, path := range []string{"/nodes/upgrade", "/nodes/restart", "/nodes/2/upgrade", "/nodes/2/restart", "/nodes/2/install", "/nodes/2/fallback"} {
 		t.Run(path, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("checksum=fake"))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")

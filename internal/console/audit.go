@@ -38,6 +38,7 @@ var auditOperations = []auditOption{
 	{"node.upgrade_control", "请求更新并重启控制面"},
 	{"node.install", "导出节点安装脚本"},
 	{"node.export_proxy", "导出前置网关配置"},
+	{"node.fallback", "修改节点回退设置"},
 	{"external_app.create", "创建外部应用"}, {"external_app.update", "修改外部应用或授权"}, {"external_app.rotate", "轮换外部应用密钥"}, {"external_app.delete", "删除外部应用"},
 	{"system.registration", "修改注册策略"}, {"invitation.create", "创建邀请码"}, {"invitation.expiry", "修改邀请到期时间"}, {"invitation.disable", "停用邀请码"},
 	{"system.sessions", "修改登录有效期"}, {"invitation.reveal", "查看邀请码"}, {"invitation.copy", "复制邀请码"}, {"invitation.copy_link", "复制邀请链接"},

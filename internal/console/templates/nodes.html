@@ -96,6 +96,7 @@
         </div>
         <h2>部署与凭据</h2>
         <div class="node-tools">
+          <a class="button" href="/nodes/{{ node.ID }}/fallback">回退设置</a>
           {% if node.ID != 1 %}<a class="button" href="/nodes/{{ node.ID }}/install">安装脚本</a>{% endif %}
           <a class="button" href="/nodes/{{ node.ID }}/proxy-config">导出前置网关配置</a>
         </div>

@@ -1,4 +1,13 @@
 (() => {
+  const fallback = document.getElementById('node-fallback')
+  if (fallback) {
+    const { https_addr: address, proxy_protocol: protocol } = fallback.elements
+    const sync = () => { protocol.disabled = !address.value.trim() }
+    address.addEventListener('input', sync)
+    sync()
+    return
+  }
+
   const rows = [...document.querySelectorAll('.node-list [data-id]')]
   const refresh = document.getElementById('refresh-nodes')
   const timestamp = document.getElementById('refresh-time')

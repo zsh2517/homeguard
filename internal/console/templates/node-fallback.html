@@ -1,0 +1,44 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading">
+  <div>
+    <h1>节点回退设置</h1>
+    <p class="page-subtitle">{{ node.Name }} · #{{ node.ID }}</p>
+  </div>
+  <a class="button" href="/nodes">返回节点管理</a>
+</div>
+<form class="editor" id="node-fallback" method="post" action="/nodes/{{ node.ID }}/fallback" data-dirty-guard{% if error %} data-unsaved{% endif %}>
+  {% include "/csrf.html" %}
+  <p class="text-sm">域名未匹配本节点上的任何站点时，按访问协议转发。两种协议独立设置，地址留空即可关闭对应回退。请勿指向本节点的监听地址，以免形成转发循环。</p>
+  <fieldset class="settings-group">
+    <legend>HTTP 转发</legend>
+    <label>HTTP 回退地址
+      <input name="http_url" value="{{ fallback.HTTPURL }}" placeholder="http://10.0.0.8:8080" autocomplete="off" spellcheck="false" aria-describedby="http-help">
+    </label>
+    <p class="help" id="http-help">填写 HTTP 或 HTTPS 上游地址，只填主机和端口时默认使用 HTTP。网关保留原始 Host，将按可信代理规则确定的客户端 IP 写入 X-Forwarded-For，不自动跳转到 HTTPS。</p>
+  </fieldset>
+  <fieldset class="settings-group">
+    <legend>HTTPS 透传</legend>
+    <div class="grid gap-4 sm:grid-cols-2">
+      <label>HTTPS 回退地址
+        <input name="https_addr" value="{{ fallback.HTTPSAddr }}" placeholder="10.0.0.8:443" autocomplete="off" spellcheck="false" aria-describedby="https-help">
+      </label>
+      <label>PROXY protocol
+        <select name="proxy_protocol" aria-describedby="protocol-help">
+          <option value=""{% if not fallback.ProxyProtocol %} selected{% endif %}>关闭</option>
+          <option value="v1"{% if fallback.ProxyProtocol == "v1" %} selected{% endif %}>v1（文本）</option>
+          <option value="v2"{% if fallback.ProxyProtocol == "v2" %} selected{% endif %}>v2（二进制）</option>
+        </select>
+      </label>
+    </div>
+    <p class="help" id="https-help">需在网关本机配置 <code>https_listen</code>。仅当客户端携带 SNI 且域名未匹配站点时，网关才将 TLS 连接转发至上游，不解密，也不添加 X-Forwarded-For。</p>
+    <p class="help" id="protocol-help">仅当上游支持对应版本时开启 PROXY protocol，网关会在 TLS 握手前发送客户端地址。版本不匹配会导致握手失败。</p>
+  </fieldset>
+  <p class="help">回退功能需要 0.8.0 或更新版本的网关。上游地址不能包含凭据、路径或查询参数。</p>
+  <div class="actions">
+    <a class="button" href="/nodes">取消</a>
+    <button class="primary">保存设置</button>
+  </div>
+</form>
+<script src="/assets/nodes.js" defer></script>
+{% endblock %}
