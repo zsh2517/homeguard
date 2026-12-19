@@ -1,0 +1,40 @@
+{% if history.Rows %}
+<div class="sheet responsive-table">
+<table>
+  <thead><tr>
+    {% if not history.Inline %}<th>证书 / 域名</th>{% endif %}
+    <th>签发记录</th><th>开始 / 结束</th><th>触发原因 / 验证</th><th>证书到期时间</th><th>结果 / 说明</th>
+  </tr></thead>
+  <tbody>
+  {% for row in history.Rows %}
+  <tr>
+    {% if not history.Inline %}
+    <td>
+      {% if row.Deleted %}{{ row.Name }} <span class="badge">已删除</span>{% else %}<a class="row-link" href="/certificates/{{ row.CertificateID }}">{{ row.Name }}</a>{% endif %}
+      <span class="help"><a class="row-link" href="/certificates/issuances?certificate_id={{ row.CertificateID }}" title="只看这张证书的签发记录">证书 #{{ row.CertificateID }}</a> · {% if row.Kind=='wildcard' %}泛解析{% else %}固定解析{% endif %} · {% if row.Staging %}测试环境{% else %}生产环境{% endif %}</span>
+      <span class="cert-domains clip-line" title="{{ row.Domains|join('、') }}">{{ row.Domains|join('、') }}</span>
+    </td>
+    {% endif %}
+    <td{% if not history.Inline %} data-label="签发记录"{% endif %}><div>#{{ row.ID }}<span class="help">第 {{ row.Attempt }} 次</span></div></td>
+    <td data-label="开始 / 结束"><div>{{ row.Started }}<span class="help">{{ row.Finished }}</span></div></td>
+    <td data-label="原因 / 验证"><div>{{ row.Trigger }}<span class="help">{{ row.Method|upper }}</span></div></td>
+    <td data-label="证书到期">{{ row.Expiry }}</td>
+    <td data-label="结果 / 说明"><div><span class="badge {{ row.Badge }}">{{ row.Result }}</span>{% if row.LastError %}<span class="help cert-warning">{{ row.LastError }}</span>{% endif %}</div></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if history.Prev or history.Next %}
+<nav class="audit-pages" aria-label="签发记录分页">
+  <span>第 {{ history.Page }} / {{ history.Pages }} 页</span>
+  {% if history.Prev %}<a class="button" href="{{ history.Prev }}">上一页</a>{% endif %}
+  {% if history.Next %}<a class="button" href="{{ history.Next }}">下一页</a>{% endif %}
+</nav>
+{% endif %}
+{% else %}
+<div class="card empty-state">
+  {% if history.First %}此页已超出记录范围。<a class="button" href="{{ history.First }}">返回第一页</a>
+  {% else %}暂无签发记录。升级至 0.7.0 前的签发尝试没有历史明细。{% endif %}
+</div>
+{% endif %}

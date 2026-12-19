@@ -19,7 +19,7 @@ import (
 //go:embed sql/*.sql
 var migrations embed.FS
 
-const requiredVersion = 31
+const requiredVersion = 32
 
 func parseMigration(args []string) (action string, steps int, err error) {
 	switch {

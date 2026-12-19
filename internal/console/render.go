@@ -55,7 +55,7 @@ func NewRenderer() (*Renderer, error) {
 	r := &Renderer{pages: make(map[string]*exec.Template)}
 	for _, name := range []string{
 		"groups.html", "user-group.html", "site-group.html",
-		"cert-disabled.html", "cert-dns.html", "certificates.html", "cert-new.html", "certificate.html", "site-https.html",
+		"cert-disabled.html", "cert-dns.html", "certificates.html", "cert-new.html", "certificate.html", "cert-issuances.html", "site-https.html",
 		"nodes.html", "node-delete.html", "node-proxy-export.html", "node-restart.html", "node-install.html",
 		"external-apps.html", "external-app.html", "external-app-delete.html",
 		"oidc-interaction.html",

@@ -25,7 +25,7 @@
             {% include "/csrf.html" %}<button class="button">{% if cert.Usable %}立即续期{% else %}重新申请{% endif %}</button>
           </form>
         {% endif %}
-        {% if not bound and not pending %}<form action="/certificates/{{ cert.ID }}/delete" method="post" data-confirm="将从控制面删除此证书及私钥，此操作不会吊销证书。">
+        {% if not bound and not pending %}<form action="/certificates/{{ cert.ID }}/delete" method="post" data-confirm="将从控制面删除此证书及私钥。签发记录仍会保留，此操作不会吊销证书。">
           {% include "/csrf.html" %}<button class="button danger">删除证书</button>
         </form>{% endif %}
       </div>
@@ -57,4 +57,13 @@
   </div>
   {% endif %}
 </div>
+{% if history %}
+<section class="mt-4" id="issuances">
+  <div class="heading">
+    <div><h2>签发记录</h2><p class="help">共 {{ history.Total }} 条 · 时间均为 UTC+8</p></div>
+    <a class="row-link" href="/certificates/issuances">查看所有证书的签发记录</a>
+  </div>
+  {% include "/cert-history.html" %}
+</section>
+{% endif %}
 {% endblock %}

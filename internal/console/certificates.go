@@ -40,6 +40,7 @@ func (c console) registerCertificates(mux *http.ServeMux) {
 	}
 	get("/certificates", "certificates", c.certificates)
 	get("/certificates/new", "certificates", c.newCertificate)
+	get("/certificates/issuances", "certificates", c.certificateIssuances)
 	get("/certificates/{id}", "certificates", c.certificateDetail)
 	post("/certificates", "certificate.create", c.newCertificate)
 	post("/certificates/{id}/nodes", "certificate.nodes", c.certificateDetail)
@@ -281,7 +282,13 @@ func (c console) certificateDetail(w http.ResponseWriter, r *http.Request, u sto
 	} else if r.URL.Query().Get("saved") == "1" {
 		notice = "节点授权已保存。"
 	}
-	data := map[string]any{"user": u, "section": "certificates", "title": cert.Name, "cert": describeCertificate(cert, time.Now()), "error": msg, "notice": notice}
+	history, err := loadIssuances(r.Context(), repo, r.URL.Query(), id)
+	if err != nil {
+		status, msg := certFormResult(err)
+		http.Error(w, msg, status)
+		return
+	}
+	data := map[string]any{"user": u, "section": "certificates", "title": cert.Name, "cert": describeCertificate(cert, time.Now()), "error": msg, "notice": notice, "history": history}
 	data["staging"] = repo.IsStaging()
 	if cert.Staging != repo.IsStaging() {
 		c.render(w, r, status, "certificate.html", data)

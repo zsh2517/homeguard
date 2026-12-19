@@ -2,7 +2,10 @@
 {% block content %}
 <div class="heading">
   <div><h1>证书管理</h1><p class="page-subtitle">Let’s Encrypt · {% if staging %}测试环境，签发的证书不受浏览器信任{% else %}生产环境{% endif %}</p></div>
-  <a class="primary" href="/certificates/new">＋ 申请证书</a>
+  <div class="row-actions">
+    <a class="button" href="/certificates/issuances">签发记录</a>
+    <a class="primary" href="/certificates/new">＋ 申请证书</a>
+  </div>
 </div>
 {% if deleted %}<p role="status" class="notice">已从控制面删除证书。</p>{% endif %}
 {% if certs %}

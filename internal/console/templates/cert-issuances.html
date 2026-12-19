@@ -1,0 +1,14 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading">
+  <div><h1>证书签发记录</h1><p class="page-subtitle">包含生产和测试环境的每次签发尝试，删除证书后仍保留记录。时间均为 UTC+8。</p></div>
+  <a class="button" href="/certificates">返回证书列表</a>
+</div>
+<form class="filter-bar" method="get" action="/certificates/issuances">
+  <input type="search" name="certificate_id" inputmode="numeric" pattern="[1-9][0-9]*" aria-label="证书编号" placeholder="输入证书编号，如 12" {% if history.CertificateID %}value="{{ history.CertificateID }}"{% endif %}>
+  <button class="button">筛选</button>
+  {% if history.CertificateID %}<a class="row-link" href="/certificates/issuances">清除筛选</a>{% endif %}
+  <output>共 {{ history.Total }} 条</output>
+</form>
+{% include "/cert-history.html" %}
+{% endblock %}
