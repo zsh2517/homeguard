@@ -134,7 +134,7 @@ MIGRATION_RUNTIME_ROLE='hg_service'
 
 已有安装如果只配置了迁移连接串，迁移器可以沿用 `public.users` 上唯一直接持有 SELECT、INSERT 和 UPDATE 权限的非所有者角色。初次安装或有多个候选角色时，须通过上述任一方式指定。若服务登录账号通过成员关系继承已有业务权限，`MIGRATION_RUNTIME_ROLE` 应填写直接持有授权的角色，`DATABASE_URL` 填实际登录账号。
 
-**全新安装**使用二进制内嵌的 SQL 迁移导入表结构。在管理机执行，确认三条命令均成功。空库首次查询显示 `version=none dirty=false`。本版本导入后应显示 `version=32 dirty=false`。已有 HomeGuard 备份时，先按文末的恢复步骤导入备份。已有部署请阅读[0.7.0 升级说明](certificates.md)。
+**全新安装**使用二进制内嵌的 SQL 迁移导入表结构。在管理机执行，确认三条命令均成功。空库首次查询显示 `version=none dirty=false`。本版本导入后应显示 `version=33 dirty=false`。已有 HomeGuard 备份时，先按文末的恢复步骤导入备份。已有部署请阅读[0.8.0 升级说明](node-fallback.md)。
 
 ```bash
 (
@@ -252,7 +252,8 @@ ExecStart=/opt/homeguard/bin/homeguard serve
 ReadWritePaths=/opt/homeguard/bin
 ```
 
-- **控制面更新。** 网页更新仅适用于无需迁移数据库的版本。**从 0.6.x 升级到 0.7.0 时，请按[版本 32 迁移指南](certificates.md)停服、备份并手动升级。** 新旧控制面要求不同的数据库版本，不能同时连接同一业务库。升级后请刷新所有已打开的管理页面。
+- **控制面更新。** 网页更新仅适用于无需迁移数据库的版本。**从 0.7.0 升级到 0.8.0 时，请按[版本 33 迁移指南](node-fallback.md)停服、备份并手动升级。** 新旧控制面要求不同的数据库版本，不能同时连接同一业务库。升级后请刷新所有已打开的管理页面。
+- **节点回退。** 需要处理未匹配的域名时，请先升级所用网关，再打开节点详情中的「回退设置」。HTTP 和 HTTPS 可以分别启用，HTTPS 透传需要网关本机监听原始 TLS 连接。详见[配置和转发规则](node-fallback.md)。
 
 - **证书托管。** 保留现有前置 TLS 或按[证书管理指南](certificates.md)配置 `control.certificate_aes_key`、`control.acme_staging` 和 `gateway.https_listen`。先升级入口网关，再启用强制 HTTPS。使用 HTTP-01 时要让所有域名的公网 80 端口将挑战路径转发至网关。
 - 无需迁移时，通过 SFTP 或 SCP 将新二进制上传至页面显示的路径。本例为 `/opt/homeguard/bin/homeguard.next`。先完成上传，再从同目录重命名到此文件名。刷新「节点管理」，将页面显示的待更新程序 SHA-256 与本地二进制核对，再选择「更新并重启」。正常重启会直接启动当前程序。更新成功后，原二进制保留为 `homeguard.previous`。
@@ -355,7 +356,7 @@ curl -fsS -o /dev/null -w '%{http_code}\n' "$CONTROL_PUBLIC_URL/healthz"
 curl -fsS "$CONTROL_PUBLIC_URL/.well-known/openid-configuration" | jq -r .issuer
 ```
 
-**网关与站点。** 从能够访问网关入口的机器执行。节点在线并取得配置后，未分配的域名应返回 404。已分配的站点应返回上游内容或登录提示。在实际入口用浏览器完成一次登录，核对授权与回源。
+**网关与站点。** 从能够访问网关入口的机器执行。节点在线并取得配置后，未分配的域名默认返回 404。如果已启用 HTTP 回退，请确认请求抵达该节点配置的回退上游。已分配的站点应返回上游内容或登录提示。在实际入口用浏览器完成一次登录，核对授权与回源。
 
 ```bash
 GATEWAY_ADDR=10.30.0.20:18448
