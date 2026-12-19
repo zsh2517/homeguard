@@ -79,7 +79,7 @@
 {% else %}
   <section class="card empty-state">
     {% if domains %}<h2>还没有托管域名</h2><p class="page-subtitle">{% if providers %}绑定域名与提供商后即可使用 DNS-01 申请证书。{% else %}请先添加提供商账号，再绑定托管域名。{% endif %}</p>
-    {% else %}<h2>还没有 DNS 提供商</h2><p class="page-subtitle">支持阿里云 DNS、腾讯云 DNSPod（国内版）、Cloudflare 和 Dynadot。</p>{% endif %}
+    {% else %}<h2>还没有 DNS 提供商</h2><p class="page-subtitle">支持阿里云 DNS、腾讯云 DNSPod、Cloudflare 和 Dynadot。</p>{% endif %}
   </section>
 {% endif %}
 <script defer src="/assets/certificates.js"></script>

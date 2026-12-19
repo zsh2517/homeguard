@@ -159,7 +159,7 @@ func TestCertificatesPages(t *testing.T) {
 		edit, domains bool
 		want          []string
 	}{
-		{"cert-dns.html", true, false, []string{"Cloudflare", "阿里云 DNS", "腾讯云 DNSPod（国内版）", "Dynadot", "API Secret", "type=\"password\" name=\"secret\"", "type=\"password\" name=\"access_key\"", "两项均留空保留原凭据"}},
+		{"cert-dns.html", true, false, []string{"Cloudflare", "阿里云 DNS", "腾讯云 DNSPod", "Dynadot", "API Secret", "type=\"password\" name=\"secret\"", "type=\"password\" name=\"access_key\"", "两项均留空保留原凭据"}},
 		{"cert-dns.html", false, false, []string{"Dynadot", "example.org", "/certificates/providers/12/delete"}},
 		{"cert-dns.html", true, true, []string{"name=\"provider_id\"", "example.org", "value=\"12\" selected"}},
 		{"cert-dns.html", false, true, []string{"example.org", "/certificates/domains/4/delete"}},

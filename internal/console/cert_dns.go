@@ -17,7 +17,7 @@ type providerType struct {
 
 var providerTypes = []providerType{
 	{"alidns", "阿里云 DNS", "AccessKey ID", "AccessKey Secret"},
-	{"tencentcloud", "腾讯云 DNSPod（国内版）", "SecretId", "SecretKey"},
+	{"tencentcloud", "腾讯云 DNSPod", "SecretId", "SecretKey"},
 	{"cloudflare", "Cloudflare", "", "API Token"},
 	{"dynadot", "Dynadot", "API Key", "API Secret"},
 }

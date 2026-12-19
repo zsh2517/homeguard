@@ -51,8 +51,8 @@ https_listen = "0.0.0.0:18449"
 
 | 提供商 | 所需凭据 | 备注 |
 | --- | --- | --- |
-| 阿里云 DNS | AccessKey ID 和 AccessKey Secret | 使用 libdns/alidns |
-| 腾讯云 DNSPod 国内版 | SecretId 和 SecretKey | 使用 libdns/tencentcloud |
+| 阿里云 DNS | AccessKey ID 和 AccessKey Secret | 使用 libdns/alidns 及[阿里云公共解析接口](https://help.aliyun.com/zh/dns/api-alidns-2015-01-09-endpoint) `alidns.aliyuncs.com`，默认地域配置为 `cn-hangzhou` |
+| 腾讯云 DNSPod | SecretId 和 SecretKey | 使用 `dnspod.tencentcloudapi.com` 的 CreateRecord、DeleteRecord 接口 |
 | Cloudflare | API Token | 需要读取对应区域及编辑 DNS 的权限 |
 | Dynadot | API Key 和 Secret Key | 使用兼容 libdns 的 [REST v2 适配器](https://www.dynadot.com/domain/api-document)，该接口仍为 Beta |
 
