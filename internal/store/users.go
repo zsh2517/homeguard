@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 	"homelab-gateway/internal/audit"
@@ -32,6 +34,13 @@ type User struct {
 	Enabled      bool     `json:"enabled"`
 	Emails       []string `json:"emails,omitempty"`
 	UserGroupIDs []int64  `json:"user_group_ids"`
+}
+
+// Only administrator account editors and /api/users receive this projection.
+// Keep private notes out of the profile shared by login and session handlers.
+type ManagedUser struct {
+	User
+	AdminNote string `json:"admin_note"`
 }
 
 const ControlCookie = "gw_control"
@@ -87,10 +96,11 @@ const userGroupIDsSQL = `(SELECT COALESCE(json_agg(user_group_id ORDER BY user_g
  FROM user_group_members WHERE user_id=u.id)`
 const profileColumns = "u.id,u.username,u.nickname,u.role,u.enabled," + primaryEmailSQL + "," + emailListSQL + "," + userGroupIDsSQL
 
-func scanProfile(row interface{ Scan(...any) error }) (User, error) {
+func scanProfile(row rowScanner, extra ...any) (User, error) {
 	var u User
 	var raw, groups []byte
-	err := row.Scan(&u.ID, &u.Username, &u.Nickname, &u.Role, &u.Enabled, &u.PrimaryEmail, &raw, &groups)
+	fields := []any{&u.ID, &u.Username, &u.Nickname, &u.Role, &u.Enabled, &u.PrimaryEmail, &raw, &groups}
+	err := row.Scan(append(fields, extra...)...)
 	if err == nil {
 		err = json.Unmarshal(raw, &u.Emails)
 	}
@@ -104,15 +114,35 @@ func (s *Store) UserByID(ctx context.Context, id int64) (User, error) {
 	return scanProfile(s.DB.QueryRowContext(ctx, "SELECT "+profileColumns+" FROM users u WHERE u.id=$1 AND u.deleted_at IS NULL", id))
 }
 
+const managedUserColumns = profileColumns + ",u.admin_note"
+
+func scanManagedUser(row rowScanner) (ManagedUser, error) {
+	var note string
+	u, err := scanProfile(row, &note)
+	return ManagedUser{User: u, AdminNote: note}, err
+}
+
+func (s *Store) ManagedUserByID(ctx context.Context, id int64) (ManagedUser, error) {
+	return scanManagedUser(s.DB.QueryRowContext(ctx, "SELECT "+managedUserColumns+" FROM users u WHERE u.id=$1 AND u.deleted_at IS NULL", id))
+}
+
+func (s *Store) ManagedUsers(ctx context.Context) ([]ManagedUser, error) {
+	return listUsers(ctx, s.DB, managedUserColumns, scanManagedUser)
+}
+
 func (s *Store) Users(ctx context.Context) ([]User, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT "+profileColumns+" FROM users u WHERE u.deleted_at IS NULL ORDER BY u.id")
+	return listUsers(ctx, s.DB, profileColumns, func(row rowScanner) (User, error) { return scanProfile(row) })
+}
+
+func listUsers[T any](ctx context.Context, db *sql.DB, columns string, scan func(rowScanner) (T, error)) ([]T, error) {
+	rows, err := db.QueryContext(ctx, "SELECT "+columns+" FROM users u WHERE u.deleted_at IS NULL ORDER BY u.id")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	users := []User{}
+	users := []T{}
 	for rows.Next() {
-		u, err := scanProfile(rows)
+		u, err := scan(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -132,48 +162,64 @@ func (s *Store) SaveUser(ctx context.Context, u User, newHash string) (User, err
 	return s.SaveUserProfile(ctx, u, newHash, nickname, primary)
 }
 
-// Omitted fields from existing API clients preserve profile information.
 func (s *Store) SaveUserProfile(ctx context.Context, u User, newHash string, nickname, primary *string) (User, error) {
+	saved, err := s.SaveManagedUser(ctx, u, newHash, nickname, primary, nil)
+	return saved.User, err
+}
+
+// Omitted fields from existing API clients preserve profile information and notes.
+func (s *Store) SaveManagedUser(ctx context.Context, u User, newHash string, nickname, primary, adminNote *string) (ManagedUser, error) {
+	if adminNote != nil {
+		note := strings.TrimSpace(strings.ReplaceAll(*adminNote, "\r\n", "\n"))
+		if !utf8.ValidString(note) || strings.ContainsRune(note, 0) || utf8.RuneCountInString(note) > 500 {
+			return ManagedUser{}, fmt.Errorf("%w: 备注须为有效文本且不超过 500 个字符", ErrBadInput)
+		}
+		adminNote = &note
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return User{}, err
+		return ManagedUser{}, err
 	}
 	defer tx.Rollback()
 	if err = lockMemberships(ctx, tx); err != nil {
-		return User{}, err
+		return ManagedUser{}, err
 	}
+	var savedNote string
 	if u.ID == 0 {
-		err = tx.QueryRowContext(ctx, `INSERT INTO users(username,role,enabled,password_hash,nickname)
-            VALUES($1,$2,$3,$4,COALESCE($5,'')) RETURNING id,nickname`, u.Username, u.Role, u.Enabled, newHash, nickname).Scan(&u.ID, &u.Nickname)
+		err = tx.QueryRowContext(ctx, `INSERT INTO users(username,role,enabled,password_hash,nickname,admin_note)
+            VALUES($1,$2,$3,$4,COALESCE($5,''),COALESCE($6,'')) RETURNING id,nickname,admin_note`,
+			u.Username, u.Role, u.Enabled, newHash, nickname, adminNote).Scan(&u.ID, &u.Nickname, &savedNote)
 	} else {
 		var username string
 		err = tx.QueryRowContext(ctx, `UPDATE users SET role=$2,enabled=$3,nickname=COALESCE($4,nickname),
-            password_hash=COALESCE(NULLIF($5,''),password_hash) WHERE id=$1 AND deleted_at IS NULL RETURNING username,nickname`, u.ID, u.Role, u.Enabled, nickname, newHash).Scan(&username, &u.Nickname)
+            password_hash=COALESCE(NULLIF($5,''),password_hash),admin_note=COALESCE($6,admin_note)
+            WHERE id=$1 AND deleted_at IS NULL RETURNING username,nickname,admin_note`,
+			u.ID, u.Role, u.Enabled, nickname, newHash, adminNote).Scan(&username, &u.Nickname, &savedNote)
 		if err == nil && username != u.Username {
-			return User{}, ErrImmutableUsername
+			return ManagedUser{}, ErrImmutableUsername
 		}
 	}
 	if err != nil {
-		return User{}, err
+		return ManagedUser{}, err
 	}
 	if err := requireEnabledAdmin(ctx, tx); err != nil {
-		return User{}, err
+		return ManagedUser{}, err
 	}
 	if !u.Enabled || newHash != "" {
 		if _, err = tx.ExecContext(ctx, "DELETE FROM control_sessions WHERE user_id=$1", u.ID); err != nil {
-			return User{}, err
+			return ManagedUser{}, err
 		}
 	}
 	if err = membersByUser.replace(ctx, tx, u.ID, u.UserGroupIDs); err != nil {
-		return User{}, err
+		return ManagedUser{}, err
 	}
 	if u.UserGroupIDs == nil {
 		var groups []byte
 		if err = tx.QueryRowContext(ctx, "SELECT "+userGroupIDsSQL+" FROM users u WHERE id=$1", u.ID).Scan(&groups); err != nil {
-			return User{}, err
+			return ManagedUser{}, err
 		}
 		if err = json.Unmarshal(groups, &u.UserGroupIDs); err != nil {
-			return User{}, err
+			return ManagedUser{}, err
 		}
 	}
 	summary := fmt.Sprintf("role=%s enabled=%t password_set=%t user_group_ids=%v", u.Role, u.Enabled, newHash != "", u.UserGroupIDs)
@@ -185,10 +231,10 @@ func (s *Store) SaveUserProfile(ctx context.Context, u User, newHash string, nic
 		u.Emails, u.PrimaryEmail, err = readEmails(ctx, tx, u.ID)
 	}
 	if err != nil {
-		return User{}, err
+		return ManagedUser{}, err
 	}
 	audit.ManagementSettings(ctx, summary)
-	return u, audit.CommitManagement(ctx, tx, u.ID, 0, u.Username)
+	return ManagedUser{User: u, AdminNote: savedNote}, audit.CommitManagement(ctx, tx, u.ID, 0, u.Username)
 }
 
 func requireEnabledAdmin(ctx context.Context, tx *sql.Tx) error {

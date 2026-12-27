@@ -194,7 +194,7 @@ func (a api) me(w http.ResponseWriter, r *http.Request) {
 	}
 }
 func (a api) users(w http.ResponseWriter, r *http.Request) {
-	users, err := a.store.Users(r.Context())
+	users, err := a.store.ManagedUsers(r.Context())
 	if err != nil {
 		storeError(w, err)
 		return
@@ -211,6 +211,7 @@ func (a api) saveUser(w http.ResponseWriter, r *http.Request) {
 		Password     string  `json:"password"`
 		Nickname     *string `json:"nickname"`
 		PrimaryEmail *string `json:"primary_email"`
+		AdminNote    *string `json:"admin_note"`
 	}
 	data.Enabled = true
 	data.Role = "user"
@@ -231,7 +232,7 @@ func (a api) saveUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	u, err := a.store.SaveUserProfile(r.Context(), data.User, hash, data.Nickname, data.PrimaryEmail)
+	u, err := a.store.SaveManagedUser(r.Context(), data.User, hash, data.Nickname, data.PrimaryEmail, data.AdminNote)
 	if err != nil {
 		storeError(w, err)
 		return

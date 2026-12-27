@@ -480,7 +480,7 @@ func siteRows(sites []store.Site) []siteRow {
 }
 
 func (c console) users(w http.ResponseWriter, r *http.Request, u store.User) {
-	users, err := c.store.Users(r.Context())
+	users, err := c.store.ManagedUsers(r.Context())
 	if err != nil {
 		dbFailure(w, err)
 		return
@@ -556,13 +556,14 @@ func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.
 		action = fmt.Sprintf("/users/%d", id)
 		title = "编辑用户"
 	}
-	account := store.User{ID: id, Enabled: true, Role: "user"}
+	account := store.ManagedUser{User: store.User{ID: id, Enabled: true, Role: "user"}}
 	emailLines := ""
 	status := 200
 	msg := ""
 	if r.Method == http.MethodPost {
 		account.Username = r.PostForm.Get("username")
 		account.Nickname = r.PostForm.Get("nickname")
+		account.AdminNote = r.PostForm.Get("admin_note")
 		account.PrimaryEmail = r.PostForm.Get("primary_email")
 		account.Role = r.PostForm.Get("role")
 		account.Enabled = r.PostForm.Has("enabled")
@@ -578,7 +579,7 @@ func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.
 			account.Emails = submittedEmails(emailLines)
 		}
 		hash := ""
-		if !store.ValidUser(account) {
+		if !store.ValidUser(account.User) {
 			status, msg = 400, "用户名或角色无效。"
 		} else if password := r.PostForm.Get("password"); password != "" || id == 0 {
 			var err error
@@ -588,7 +589,7 @@ func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.
 			}
 		}
 		if msg == "" {
-			_, err := c.store.SaveUserProfile(r.Context(), account, hash, optionalField(r, "nickname"), optionalField(r, "primary_email"))
+			_, err := c.store.SaveManagedUser(r.Context(), account.User, hash, optionalField(r, "nickname"), optionalField(r, "primary_email"), optionalField(r, "admin_note"))
 			if err == nil {
 				http.Redirect(w, r, "/users?saved=1", http.StatusSeeOther)
 				return
@@ -597,7 +598,7 @@ func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.
 		}
 	} else if id > 0 {
 		var err error
-		account, err = c.store.UserByID(r.Context(), id)
+		account, err = c.store.ManagedUserByID(r.Context(), id)
 		if errors.Is(err, sql.ErrNoRows) {
 			http.NotFound(w, r)
 			return
@@ -606,7 +607,7 @@ func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.
 			dbFailure(w, err)
 			return
 		}
-		emailLines = secondaryEmailLines(account)
+		emailLines = secondaryEmailLines(account.User)
 	}
 	groups, err := c.store.UserGroups(r.Context())
 	if err != nil {

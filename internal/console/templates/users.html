@@ -2,7 +2,7 @@
 {% block content %}
 <div class="heading"><h1>用户管理</h1><a class="primary" href="/users/new">＋ 新建用户</a></div>
 <div class="filter-bar" data-filter-bar="user-list" hidden>
-  <input type="search" data-filter="search" aria-label="搜索用户" placeholder="搜索用户名、昵称或邮箱">
+  <input type="search" data-filter="search" aria-label="搜索用户" placeholder="搜索用户名、昵称、邮箱或备注">
   <select data-filter="role" aria-label="角色"><option value="">全部角色</option><option value="admin">管理员</option><option value="user">普通用户</option></select>
   <select data-filter="state" aria-label="账户状态"><option value="">全部状态</option><option value="enabled">已启用</option><option value="disabled">已停用</option></select>
   <select data-filter="membership" aria-label="用户组"><option value="">全部用户组</option><option value="none">未分组</option>{% for g in user_groups %}<option value="{{ g.ID }}">{{ g.Name }}</option>{% endfor %}</select>
@@ -11,8 +11,10 @@
 <p class="card empty-state" data-no-results hidden>没有符合条件的用户，请调整筛选或重置。</p>
 <div id="user-list" class="sheet responsive-table"><table><thead><tr><th>用户名</th><th>昵称</th><th>主邮箱</th><th>用户组</th><th>角色</th><th>状态</th><th>操作</th></tr></thead><tbody>
 {% for account in users %}
-  <tr data-record data-membership="{% for id in account.UserGroupIDs %}{{ id }} {% else %}none{% endfor %}" data-search="{{ account.Username }} {{ account.Nickname }} {{ account.PrimaryEmail }} {% for email in account.Emails %}{{ email }} {% endfor %}" data-role="{{ account.Role }}" data-state="{% if account.Enabled %}enabled{% else %}disabled{% endif %}">
-    <td><a class="row-link" href="/users/{{ account.ID }}/edit">{{ account.Username }}</a></td>
+  <tr data-record data-membership="{% for id in account.UserGroupIDs %}{{ id }} {% else %}none{% endfor %}" data-search="{{ account.Username }} {{ account.Nickname }} {{ account.AdminNote }} {{ account.PrimaryEmail }} {% for email in account.Emails %}{{ email }} {% endfor %}" data-role="{{ account.Role }}" data-state="{% if account.Enabled %}enabled{% else %}disabled{% endif %}">
+    <td><a class="row-link" href="/users/{{ account.ID }}/edit">{{ account.Username }}</a>
+      {% if account.AdminNote %}<span class="help max-w-60 line-clamp-2">{{ account.AdminNote }}</span>{% endif %}
+    </td>
     <td data-label="昵称">{% if account.Nickname %}{{ account.Nickname }}{% else %}—{% endif %}</td>
     <td data-label="主邮箱">{% if account.PrimaryEmail %}{{ account.PrimaryEmail }}{% else %}—{% endif %}</td>
     <td data-label="用户组"><div>{% if account.UserGroupIDs %}{% for g in user_groups %}{% if g.ID in account.UserGroupIDs %}<a href="/user-groups/{{ g.ID }}/edit" class="badge">{{ g.Name }}</a> {% endif %}{% endfor %}{% else %}—{% endif %}</div></td>

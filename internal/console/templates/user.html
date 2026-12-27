@@ -5,6 +5,7 @@
   {% include "/csrf.html" %}
   <label>用户名<input required name="username" autocomplete="off" value="{{ account.Username }}" {% if account.ID %}readonly{% else %}autofocus maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._@\-]{0,63}"{% endif %}><span class="help">以英文字母或数字开头，后续可使用 . _ @ -，最多 64 个字符。创建后不可修改。</span></label>
   <label>昵称<input name="nickname" autocomplete="nickname" value="{{ account.Nickname }}"></label>
+  <label>备注（仅管理员可见）<textarea name="admin_note" rows="2" maxlength="500" autocomplete="off">{{ account.AdminNote }}</textarea></label>
   <label>{% if account.ID %}新密码（留空保留现有密码）{% else %}密码{% endif %}
     <input type="password" name="password" autocomplete="new-password" {% if not account.ID %}required{% endif %}><span class="help">密码须为 8 至 72 字节。</span></label>
   {% include "/email-field.html" %}

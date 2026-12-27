@@ -55,6 +55,45 @@ func TestProfileSavesNicknameAndMailTogether(t *testing.T) {
 	}
 }
 
+func TestAdminUserNoteRendering(t *testing.T) {
+	renderer, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := store.ManagedUser{
+		User:      store.User{ID: 8, Username: "reader", Role: "user", Enabled: true},
+		AdminNote: `私密备注</textarea><script>"`,
+	}
+	for _, name := range []string{"user.html", "users.html", "profile.html"} {
+		page := httptest.NewRecorder()
+		data := map[string]any{"user": store.User{Role: "admin"}, "account": account, "users": []store.ManagedUser{account}}
+		if name == "profile.html" {
+			data["user"] = account.User
+		}
+		if err := renderer.Render(page, 200, name, data); err != nil {
+			t.Fatal(err)
+		}
+		body := page.Body.String()
+		if strings.Contains(body, account.AdminNote) {
+			t.Errorf("unescaped note in %s", name)
+		}
+		switch name {
+		case "user.html":
+			if !strings.Contains(body, `name="admin_note"`) || !strings.Contains(body, "私密备注&lt;/textarea&gt;") || !strings.Contains(body, `value="reader"`) {
+				t.Error("missing note or username in user editor")
+			}
+		case "users.html":
+			if !strings.Contains(body, `data-search="reader  私密备注`) || !strings.Contains(body, `href="/users/8/edit"`) || strings.Count(body, "私密备注") != 2 {
+				t.Error("missing note preview or search data")
+			}
+		case "profile.html":
+			if strings.Contains(body, "私密备注") || strings.Contains(body, "admin_note") {
+				t.Error("private note exposed on profile")
+			}
+		}
+	}
+}
+
 func TestMailEditorDistinguishesSavedAndAttemptedSettings(t *testing.T) {
 	renderer, err := NewRenderer()
 	if err != nil {
