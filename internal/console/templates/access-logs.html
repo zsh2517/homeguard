@@ -6,29 +6,31 @@
 </div>
 <form method="get" action="/access-logs" class="card audit-filters" id="audit-filters">
   <div class="audit-primary">
-    <label>入口域名<input name="site" value="{{ filter.Site }}" placeholder="nas.example.net"></label>
+    {% for picker in pickers %}{% include "/log-picker.html" %}{% endfor %}
+    {% include "/log-path.html" %}
     <label>来源 IP 或网段<input name="ip" value="{{ filter.IP }}" placeholder="192.168.1.0/24"></label>
-    <label>路径包含<input name="path" value="{{ filter.Path }}" placeholder="/photos"></label>
-    <label>HTTP 状态<input name="status" value="{{ filter.Status }}" placeholder="200 或 5xx"></label>
+    <label>HTTP 状态<input name="status" list="http-status" value="{{ filter.Status }}" placeholder="200 或 5xx" autocomplete="off"></label>
+    <datalist id="http-status"><option value="1xx"><option value="2xx"><option value="3xx"><option value="4xx"><option value="5xx">
+      <option value="200"><option value="301"><option value="302"><option value="304"><option value="400"><option value="401"><option value="403"><option value="404"><option value="429"><option value="500"><option value="502"><option value="503"><option value="504">
+    </datalist>
     <label>验证方式<select name="method"><option value="">全部方式</option>{% for item in methods %}<option value="{{ item.Value }}"{% if filter.AuthMethod == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
   </div>
   <div class="audit-dates">
     {% include "/log-dates.html" %}
     <div class="node-tools"><button class="primary">查询</button><a class="button" href="/access-logs">重置</a></div>
   </div>
-  <details class="audit-advanced"{% if filter.Method or filter.Query or filter.SessionRef or filter.Username or filter.AuthResult or site_id or node_id %} open{% endif %}>
+  <details class="audit-advanced"{% if filter.Method or filter.Query or filter.SessionRef or filter.AuthResult or (nodes and nodes.Summary) %} open{% endif %}>
     <summary>高级筛选</summary>
     <div class="audit-conditions">
-      <label>站点 ID（含全部入口）<input name="site_id" type="number" min="1" value="{{ site_id }}"></label>
-      <label>网关节点 ID<input name="node_id" type="number" min="1" value="{{ node_id }}"></label>
-      <label>HTTP 方法<input name="request_method" value="{{ filter.Method }}" placeholder="GET"></label>
+      {% if nodes %}{% set picker = nodes %}{% include "/log-picker.html" %}{% endif %}
+      <label>HTTP 方法<input name="request_method" list="http-methods" value="{{ filter.Method }}" placeholder="GET" autocomplete="off"></label>
       <label>查询参数包含<input name="query" value="{{ filter.Query }}" placeholder="view=grid"></label>
-      <label>用户名<input name="username" value="{{ filter.Username }}" autocomplete="off"></label>
       <label>鉴权结果<select name="result"><option value="">全部结果</option>{% for item in results %}<option value="{{ item.Value }}"{% if filter.AuthResult == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
       <label class="sm:col-span-2">站点会话编号<input name="session" value="{{ filter.SessionRef }}" autocomplete="off" spellcheck="false"></label>
     </div>
   </details>
 </form>
+<div id="records">
 {% if entries %}
 <section aria-label="访问记录" class="card request-list">
   <div class="request-row request-head" aria-hidden="true"><span>时间（UTC+8）</span><span>来源 IP</span><span>目标与请求</span><span>身份与验证</span><span>状态</span><span>响应体</span><span>耗时</span></div>
@@ -61,12 +63,8 @@
 {% elif not error %}
 <div class="card empty-state mt-4">{% if prev %}此页已超出记录范围。<a href="{{ first }}" class="button">返回第一页</a>{% else %}没有匹配的访问日志。<a href="/access-logs" class="button">清除筛选条件</a>{% endif %}</div>
 {% endif %}
-{% if prev or next %}
-<nav class="audit-pages" aria-label="访问日志分页"><span>第 {{ filter.Page }} 页</span>
-  {% if prev %}<a class="button" href="{{ prev }}">上一页</a>{% endif %}
-  {% if next %}<a class="button" href="{{ next }}">下一页</a>{% endif %}
-</nav>
-{% endif %}
+{% include "/log-pages.html" %}
+</div>
 <p class="help">显示已启用站点的请求，登录入口和回调请查审计日志。字节数只统计实际读取的请求体和发出的 HTTP 响应体。常见敏感参数已隐藏。</p>
 <script src="/assets/audit.js" defer></script>
 {% endblock %}

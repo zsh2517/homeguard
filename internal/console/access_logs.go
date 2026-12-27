@@ -15,6 +15,7 @@ import (
 
 func (c console) registerAccessLogs(mux *http.ServeMux) {
 	mux.HandleFunc("GET /access-logs", c.authorized(true, c.accessLogs))
+	mux.HandleFunc("GET /access-logs/count", c.authorized(true, c.logCount))
 	mux.HandleFunc("GET /access-logs/cleanup", c.authorized(true, c.accessLogCleanup))
 }
 
@@ -28,6 +29,7 @@ func requestFilters(q url.Values) (accesslog.Filter, error) {
 	a, err := auditFilters(q)
 	f := accesslog.Filter{Site: a.Site, IP: a.IP, Username: a.Username, AuthMethod: a.Method, AuthResult: a.Result,
 		Method: a.RequestMethod, Path: a.RequestPath, Query: a.RequestQuery, SessionRef: a.SessionRef,
+		Selection: a.Selection, PathMode: a.PathMode, PageSize: a.PageSize, BeforeID: a.BeforeID, AfterID: a.AfterID,
 		From: a.From, Until: a.Until, Page: a.Page, ThroughID: a.ThroughID, Status: strings.ToLower(strings.TrimSpace(q.Get("status")))}
 	if err != nil {
 		return f, err
@@ -35,16 +37,11 @@ func requestFilters(q url.Values) (accesslog.Filter, error) {
 	if f.Status != "" && !statusPattern.MatchString(f.Status) {
 		return f, errors.New("请输入 HTTP 状态码或范围，例如 404 或 4xx。")
 	}
-	for _, field := range []struct {
-		name string
-		id   *int64
-	}{{"site_id", &f.SiteID}, {"node_id", &f.NodeID}} {
-		if raw := q.Get(field.name); raw != "" {
-			*field.id, err = strconv.ParseInt(raw, 10, 64)
-			if err != nil || *field.id < 1 {
-				return f, errors.New("站点和节点 ID 须为正整数。")
-			}
-		}
+	if len(f.Selection.SiteIDs) > 0 {
+		f.SiteID = f.Selection.SiteIDs[0]
+	}
+	if len(f.Selection.NodeIDs) > 0 {
+		f.NodeID = f.Selection.NodeIDs[0]
 	}
 	return f, nil
 }
@@ -96,35 +93,48 @@ func (c console) accessLogs(w http.ResponseWriter, r *http.Request, u store.User
 	q := r.URL.Query()
 	f, err := requestFilters(q)
 	data := map[string]any{"user": u, "section": "access-logs", "title": "访问日志", "filter": f,
-		"site_id": q.Get("site_id"), "node_id": q.Get("node_id"), "from": q.Get("from"), "until": q.Get("until"),
+		"path": f.Path, "from": q.Get("from"), "until": q.Get("until"),
 		"methods": requestAuthMethods, "results": requestAuthResults}
+	if optionErr := c.logOptions(r.Context(), q, data, true); optionErr != nil {
+		dbFailure(w, optionErr)
+		return
+	}
 	if err != nil {
 		data["error"] = err.Error()
 		c.render(w, r, http.StatusBadRequest, "access-logs.html", data)
 		return
 	}
+	// A direct link to a later page has no first row to use as a high-water
+	// mark. Pin the whole window before applying its legacy OFFSET.
+	if f.Page > 1 && f.ThroughID == 0 {
+		if err := c.store.DB.QueryRowContext(r.Context(), "SELECT COALESCE(MAX(id),0) FROM access_logs").Scan(&f.ThroughID); err != nil {
+			dbFailure(w, err)
+			return
+		}
+		q.Set("through", strconv.FormatInt(f.ThroughID, 10))
+	}
 	rows, more, err := accesslog.List(r.Context(), c.store.DB, f)
+	if logQueryError(err) {
+		data["error"] = err.Error()
+		c.render(w, r, http.StatusBadRequest, "access-logs.html", data)
+		return
+	}
 	if err != nil {
 		dbFailure(w, err)
 		return
 	}
-	if len(rows) > 0 && f.ThroughID == 0 {
-		q.Set("through", strconv.FormatInt(rows[0].ID, 10))
+	var newest, oldest int64
+	if len(rows) > 0 {
+		newest, oldest = rows[0].ID, rows[len(rows)-1].ID
+		if f.ThroughID == 0 && f.Page == 1 {
+			q.Set("through", strconv.FormatInt(newest, 10))
+		}
 	}
 	entries := make([]requestLogEntry, 0, len(rows))
 	for _, row := range rows {
 		entries = append(entries, presentRequest(row))
 	}
 	data["entries"] = entries
-	if f.Page > 1 {
-		q.Del("page")
-		data["first"] = "/access-logs?" + q.Encode()
-		q.Set("page", strconv.Itoa(f.Page-1))
-		data["prev"] = "/access-logs?" + q.Encode()
-	}
-	if more {
-		q.Set("page", strconv.Itoa(f.Page+1))
-		data["next"] = "/access-logs?" + q.Encode()
-	}
+	logPages(data, "/access-logs", q, f.Page, len(rows), newest, oldest, more)
 	c.render(w, r, http.StatusOK, "access-logs.html", data)
 }

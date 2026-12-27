@@ -108,6 +108,51 @@
   .audit-filters { @apply grid gap-2.5 p-3; }
   .audit-primary, .audit-dates, .audit-conditions { @apply grid grid-cols-2 items-end gap-2.5; }
   .audit-filters label, .audit-filters input, .audit-filters select { @apply min-w-0; }
+  .log-field { @apply text-sm font-medium; }
+  .log-picker { @apply relative mt-[3px]; }
+  .log-picker summary {
+    @apply flex min-h-[34px] list-none items-center gap-1.5 rounded-[7px] border border-[#c8d3df] bg-white px-[9px] py-[5px] font-normal;
+  }
+  .log-picker summary::-webkit-details-marker { display:none; }
+  .log-picker summary::after {
+    content:''; @apply ml-auto mr-1 h-1.5 w-1.5 shrink-0 -translate-y-px rotate-45 border-b-[1.5px] border-r-[1.5px] border-current;
+  }
+  .log-picker summary span { @apply truncate; }
+  .log-picker summary b { @apply shrink-0 rounded bg-teal-100 px-1 text-xs font-semibold; }
+  .log-picker[open] summary, .log-picker:has(:checked) summary { @apply border-teal-600 text-teal-800; }
+  .log-picker[open] summary::after { @apply translate-y-px rotate-[225deg]; }
+  .log-menu {
+    @apply absolute left-0 z-30 mt-1 grid gap-1.5 rounded-lg border border-slate-200 bg-white p-2 shadow-lg;
+    width:max(100%,min(19rem,100vw - 3rem));
+  }
+  .audit-primary > .log-field:nth-child(n+4) .log-menu { @apply left-auto right-0; }
+  .log-search { @apply flex items-center gap-2; }
+  .log-search input[type=search] { @apply mt-0 flex-1; }
+  .log-search button { @apply shrink-0 p-1; }
+  .log-options { @apply overflow-y-auto overscroll-contain; max-height:min(16rem,38vh); }
+  .log-options label {
+    @apply grid cursor-pointer items-center gap-x-2 rounded-md px-2 py-1.5 font-normal;
+    grid-template-columns: auto minmax(0,1fr);
+  }
+  .log-options label:hover, .log-options label:focus-within { @apply bg-slate-100; }
+  .log-options label:has(:checked) { @apply bg-teal-50 text-teal-900; }
+  .log-options small { @apply col-start-2 text-xs text-slate-500; }
+  .log-menu [data-add] { @apply px-2 py-1 text-left; overflow-wrap:anywhere; }
+  .log-menu .help { @apply py-2 text-center; }
+  .log-path { @apply col-span-2; }
+  .log-path > div { @apply flex; }
+  .log-path select { @apply w-auto shrink-0 rounded-r-none border-r-0 bg-slate-50; }
+  .log-path #log-path { @apply flex-1 rounded-l-none; }
+  #records { @apply scroll-mt-2; }
+  .log-pages {
+    @apply sticky bottom-3 z-10 mt-3 flex flex-wrap items-center gap-2 px-3 py-2 text-sm tabular-nums;
+    box-shadow:0 2px 12px #152f4614, 0 1px 3px #152f460d;
+  }
+  .log-count { @apply mr-auto flex flex-wrap items-center gap-x-3 text-slate-600; }
+  .log-count span:first-child { @apply font-medium text-slate-900; }
+  .log-pages select { @apply mt-0 w-auto; }
+  .log-first { @apply px-1; }
+  html:has(.log-pages) { scroll-padding-bottom:6rem; }
   .audit-dates label:not(#quick-range) { @apply col-span-2 sm:col-span-1; }
   .audit-dates .node-tools { @apply justify-start; }
   .audit-advanced { @apply border-t border-slate-200 pt-3 text-sm; }
@@ -158,7 +203,13 @@
     .node-report { @apply gap-x-2; }
     .node-maintenance .node-tools { @apply flex-row; }
     .node-sync { @apply ml-0 text-left; }
-    .audit-primary label:last-child { @apply col-span-full; }
+    .audit-primary > .log-field:nth-child(5), .audit-primary > label:last-child { @apply col-span-full; }
+    .audit-primary > .log-field:nth-child(2) .log-menu { @apply left-auto right-0; }
+    .log-picker summary { @apply min-h-11 text-base; }
+    .log-options label { @apply min-h-10; }
+    .log-pages { @apply bottom-1.5 gap-1.5 px-2; }
+    .log-pages select, .log-pages .button { @apply px-2 text-sm; }
+    .log-count { @apply flex-col items-start text-[13px]; }
     .audit-results tbody tr { @apply grid-cols-2 gap-x-2 gap-y-2 p-4; }
     .audit-results tbody td { @apply p-0; }
     .audit-results td:first-child { @apply col-span-full pr-14 text-xs tabular-nums text-slate-600; }
@@ -172,5 +223,13 @@
     .audit-dates[data-compact] > label:not(#quick-range) { display:none; }
     .audit-dates .node-tools { @apply col-span-full; }
     #quick-range { @apply col-span-full; }
+  }
+  @media (max-width: 459px) {
+    .log-pages { @apply grid; grid-template-columns:1fr auto auto auto; }
+    .log-count { @apply col-span-3 flex-row; }
+    .log-pages .log-first { @apply row-start-1 col-start-4 justify-self-end; }
+    .log-pages select { @apply col-span-2; }
+    .log-pages .button { @apply px-3; }
+    html:has(.log-pages) { scroll-padding-bottom:7rem; }
   }
 }

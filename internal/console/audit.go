@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"homelab-gateway/internal/audit"
+	"homelab-gateway/internal/logquery"
 	"homelab-gateway/internal/store"
 )
 
@@ -68,23 +69,20 @@ func auditLabel(options []auditOption, value string) string {
 
 func auditFilters(q url.Values) (audit.Filter, error) {
 	f := audit.Filter{Kind: q.Get("kind"), Method: q.Get("method"), Result: q.Get("result"), Site: strings.ToLower(strings.TrimSpace(q.Get("site"))),
-		SessionRef: strings.TrimSpace(q.Get("session")),
-		Username:   strings.TrimSpace(q.Get("username")), Reason: strings.TrimSpace(q.Get("reason")), IP: strings.TrimSpace(q.Get("ip")), Page: 1,
+		SessionRef: strings.TrimSpace(q.Get("session")), PageSize: logquery.DefaultPageSize, PathMode: q.Get("path_mode"),
+		Username: strings.TrimSpace(q.Get("username")), Reason: strings.TrimSpace(q.Get("reason")), IP: strings.TrimSpace(q.Get("ip")), Page: 1,
 		RequestMethod: strings.TrimSpace(q.Get("request_method")), RequestPath: q.Get("path"), RequestQuery: q.Get("query"),
 		Operation: q.Get("operation"), Target: strings.TrimSpace(q.Get("target")), App: strings.TrimSpace(q.Get("app"))}
-	if raw := q.Get("page"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > 1000000 {
-			return f, errors.New("页码无效")
-		}
-		f.Page = n
+	var err error
+	f.Selection, err = logSelection(q)
+	if err != nil {
+		return f, err
 	}
-	if q.Has("through") {
-		id, err := strconv.ParseInt(q.Get("through"), 10, 64)
-		if err != nil || id < 0 {
-			return f, errors.New("审计列表游标无效")
-		}
-		f.ThroughID = id
+	if err := parseLogPage(q, &f); err != nil {
+		return f, err
+	}
+	if err := logquery.ValidatePath(f.PathMode, f.RequestPath); err != nil {
+		return f, err
 	}
 	if f.IP != "" {
 		if addr, err := netip.ParseAddr(f.IP); err != nil || addr.Zone() != "" {
@@ -117,6 +115,7 @@ func auditFilters(q url.Values) (audit.Filter, error) {
 func (c console) registerAudit(mux *http.ServeMux) {
 	mux.HandleFunc("GET /assets/audit.js", func(w http.ResponseWriter, r *http.Request) { serveScript(w, r, auditScript) })
 	mux.HandleFunc("GET /audit", c.authorized(true, c.auditPage))
+	mux.HandleFunc("GET /audit/count", c.authorized(true, c.logCount))
 	mux.HandleFunc("POST /audit", c.managed("audit.reveal", c.auditPage))
 }
 
@@ -139,7 +138,7 @@ var auditExplanations = map[string]string{
 
 func advancedFilterCount(f audit.Filter) int {
 	n := 0
-	for _, field := range []string{f.Method, f.Operation, f.Target, f.App, f.Reason, f.RequestMethod, f.RequestPath, f.RequestQuery, f.SessionRef} {
+	for _, field := range []string{f.Method, f.Operation, f.Target, f.App, f.Reason, f.RequestMethod, f.RequestQuery, f.SessionRef} {
 		if field != "" {
 			n++
 		}
@@ -152,7 +151,12 @@ func (c console) auditPage(w http.ResponseWriter, r *http.Request, u store.User)
 	f, err := auditFilters(q)
 	data := map[string]any{"user": u, "section": "audit", "title": "审计", "filter": f,
 		"advanced_count": advancedFilterCount(f),
-		"from":           q.Get("from"), "until": q.Get("until"), "kinds": auditKinds, "methods": auditMethods, "results": auditResults, "operations": auditOperations}
+		"path":           f.RequestPath, "reasons": auditExplanations,
+		"from": q.Get("from"), "until": q.Get("until"), "kinds": auditKinds, "methods": auditMethods, "results": auditResults, "operations": auditOperations}
+	if optionErr := c.logOptions(r.Context(), q, data, false); optionErr != nil {
+		dbFailure(w, optionErr)
+		return
+	}
 	if err != nil {
 		data["error"] = err.Error()
 		c.render(w, r, 400, "audit.html", data)
@@ -170,6 +174,11 @@ func (c console) auditPage(w http.ResponseWriter, r *http.Request, u store.User)
 	// submission starts at the newest entry, including recent management events.
 	data["action"] = "/audit?" + q.Encode()
 	rows, more, err := audit.List(r.Context(), c.store.DB, f)
+	if logQueryError(err) {
+		data["error"] = err.Error()
+		c.render(w, r, http.StatusBadRequest, "audit.html", data)
+		return
+	}
 	if err != nil {
 		dbFailure(w, err)
 		return
@@ -223,15 +232,10 @@ func (c console) auditPage(w http.ResponseWriter, r *http.Request, u store.User)
 		entries = append(entries, entry)
 	}
 	data["entries"] = entries
-	if f.Page > 1 {
-		q.Del("page")
-		data["first"] = "/audit?" + q.Encode()
-		q.Set("page", strconv.Itoa(f.Page-1))
-		data["prev"] = "/audit?" + q.Encode()
+	var newest, oldest int64
+	if len(rows) > 0 {
+		newest, oldest = rows[0].ID, rows[len(rows)-1].ID
 	}
-	if more {
-		q.Set("page", strconv.Itoa(f.Page+1))
-		data["next"] = "/audit?" + q.Encode()
-	}
+	logPages(data, "/audit", q, f.Page, len(rows), newest, oldest, more)
 	c.render(w, r, 200, "audit.html", data)
 }

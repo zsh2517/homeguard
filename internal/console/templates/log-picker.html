@@ -1,0 +1,25 @@
+<div class="log-field">
+  <span id="label-{{ picker.Name }}">{{ picker.Label }}</span>
+  <details class="log-picker" data-field="{{ picker.Name }}">
+    <summary aria-labelledby="label-{{ picker.Name }} selected-{{ picker.Name }}">
+      <span id="selected-{{ picker.Name }}" title="{{ picker.Summary }}">{% if picker.Summary %}{{ picker.Summary }}{% else %}全部{% endif %}</span>
+      <b hidden></b>
+    </summary>
+    <div class="log-menu">
+      <div class="log-search" hidden>
+        <input type="search" aria-label="搜索{{ picker.Label }}" placeholder="搜索{{ picker.Label }}" autocomplete="off" spellcheck="false">
+        <button type="button" class="row-link" data-clear>清空</button>
+      </div>
+      <div class="log-options">
+        {% for opt in picker.Choices %}
+        <label><input type="checkbox" name="{{ picker.Name }}" value="{{ opt.Value }}"{% if opt.Checked %} checked{% endif %}>
+          <span>{{ opt.Label }}</span>{% if opt.Detail %}<small>{{ opt.Detail }}</small>{% endif %}
+        </label>
+        {% endfor %}
+      </div>
+      <p class="help" hidden>没有匹配项</p>
+      <button type="button" class="row-link" data-add hidden></button>
+      <noscript><label>其他{{ picker.Label }}{% if picker.Name != "username" and picker.Name != "site" %} ID{% endif %}<input name="{{ picker.Name }}"></label></noscript>
+    </div>
+  </details>
+</div>

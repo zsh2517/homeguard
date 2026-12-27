@@ -1,0 +1,19 @@
+{% if not error or entries %}
+<nav class="card log-pages" aria-label="{{ title }}分页">
+  <div class="log-count">
+    <span>第 {{ filter.Page }} 页</span>
+    <span aria-live="polite"{% if count_url %} data-count-url="{{ count_url }}" data-count-key="{{ count_key }}"{% if prev %} data-paged{% endif %}{% endif %}>{% if single_page %}共 {{ page_count }} 条{% else %}本页 {{ page_count }} 条{% endif %}</span>
+  </div>
+  <select name="page_size" aria-label="每页条数" form="audit-filters">
+    {% for size in page_sizes %}<option value="{{ size }}"{% if size == filter.PageSize %} selected{% endif %}>{{ size }} 条/页</option>{% endfor %}
+  </select>
+  {% if prev %}<a class="row-link log-first" href="{{ first }}">首页</a>{% endif %}
+  {% if prev %}<a class="button" href="{{ prev }}">上一页</a>{% else %}<button class="button" disabled>上一页</button>{% endif %}
+  {% if next %}<a class="button" href="{{ next }}">下一页</a>{% else %}<button class="button" disabled>下一页</button>{% endif %}
+</nav>
+{% else %}
+<input type="hidden" name="page_size" form="audit-filters" value="{{ filter.PageSize }}">
+{% endif %}
+<datalist id="http-methods">
+  <option value="GET"><option value="POST"><option value="PUT"><option value="PATCH"><option value="DELETE"><option value="HEAD"><option value="OPTIONS"><option value="CONNECT"><option value="TRACE">
+</datalist>

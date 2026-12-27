@@ -3,11 +3,11 @@
 <div class="heading"><h1>审计日志</h1><a class="button" href="/audit/cleanup">手动清理指引</a></div>
 <form method="get" action="/audit" class="card audit-filters" id="audit-filters">
   <div class="audit-primary">
+    {% for picker in pickers %}{% include "/log-picker.html" %}{% endfor %}
+    {% include "/log-path.html" %}
+    <label>来源 IP 或网段<input name="ip" value="{{ filter.IP }}" placeholder="192.168.1.0/24"{% if error == "请输入有效的 IP 或网段" %} aria-invalid="true" autofocus{% endif %}></label>
     <label>事件<select name="kind"><option value="">全部事件</option>{% for item in kinds %}<option value="{{ item.Value }}"{% if filter.Kind == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
     <label>结果<select name="result"><option value="">全部结果</option>{% for item in results %}<option value="{{ item.Value }}"{% if filter.Result == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
-    <label>站点域名<input name="site" value="{{ filter.Site }}" placeholder="nas.example.net"></label>
-    <label>用户名<input name="username" value="{{ filter.Username }}" autocomplete="off"></label>
-    <label>来源 IP 或网段<input name="ip" value="{{ filter.IP }}" placeholder="192.168.1.0/24"{% if error == "请输入有效的 IP 或网段" %} aria-invalid="true" autofocus{% endif %}></label>
   </div>
   <div class="audit-dates">
     {% include "/log-dates.html" %}
@@ -19,15 +19,17 @@
       <label>方式或来源<select name="method"><option value="">全部方式</option>{% for item in methods %}<option value="{{ item.Value }}"{% if filter.Method == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
       <label>管理操作<select name="operation"><option value="">全部操作</option>{% for item in operations %}<option value="{{ item.Value }}"{% if filter.Operation == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
       <label>操作对象<input name="target" placeholder="名称或对象 ID" value="{{ filter.Target }}"></label>
-      <label>外部应用<input name="app" placeholder="应用名称、ID 或 Client ID" value="{{ filter.App }}"></label>
-      <label>原因代码<input name="reason" value="{{ filter.Reason }}"></label>
-      <label>HTTP 方法<input name="request_method" placeholder="GET" value="{{ filter.RequestMethod }}"></label>
-      <label>路径包含<input name="path" placeholder="/photos" value="{{ filter.RequestPath }}"></label>
+      <label>外部应用<input name="app" list="log-apps" autocomplete="off" placeholder="名称、ID 或 Client ID" value="{{ filter.App }}"></label>
+      <datalist id="log-apps">{% for app in apps %}<option value="{{ app.Value }}" label="{{ app.Label }}">{% endfor %}</datalist>
+      <label>原因代码<input name="reason" list="log-reasons" autocomplete="off" value="{{ filter.Reason }}"></label>
+      <datalist id="log-reasons">{% for code, label in reasons %}<option value="{{ code }}" label="{{ label }}">{% endfor %}</datalist>
+      <label>HTTP 方法<input name="request_method" list="http-methods" autocomplete="off" placeholder="GET" value="{{ filter.RequestMethod }}"></label>
       <label>查询参数包含<input name="query" placeholder="view=grid" value="{{ filter.RequestQuery }}"></label>
       <label>站点会话编号<input name="session" value="{{ filter.SessionRef }}" autocomplete="off" spellcheck="false"></label>
     </div>
   </details>
 </form>
+<div id="records">
 {% if entries %}
 <div class="card audit-results">
   <table aria-label="审计记录">
@@ -72,13 +74,8 @@
   {% else %}<p>没有匹配的审计记录。</p><a class="button" href="/audit">清除筛选条件</a>{% endif %}
 </div>
 {% endif %}
-{% if prev or next %}
-<nav class="audit-pages" aria-label="审计分页">
-  <span>第 {{ filter.Page }} 页</span>
-  {% if prev %}<a class="button" href="{{ prev }}">上一页</a>{% endif %}
-  {% if next %}<a class="button" href="{{ next }}">下一页</a>{% endif %}
-</nav>
-{% endif %}
+{% include "/log-pages.html" %}
+</div>
 <script src="/assets/audit.js" defer></script>
 <script src="/assets/password-actions.js" defer></script>
 {% endblock %}

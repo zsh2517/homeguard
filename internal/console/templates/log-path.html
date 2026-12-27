@@ -1,0 +1,13 @@
+<div class="log-field log-path">
+  <label for="log-path">请求路径</label>
+  <div>
+    <select name="path_mode" aria-label="路径匹配方式">
+      <option value="contains">包含</option>
+      <option value="prefix"{% if filter.PathMode == "prefix" %} selected{% endif %}>前缀</option>
+      <option value="suffix"{% if filter.PathMode == "suffix" %} selected{% endif %}>后缀</option>
+      <option value="exact"{% if filter.PathMode == "exact" %} selected{% endif %}>完全匹配</option>
+      <option value="regex"{% if filter.PathMode == "regex" %} selected{% endif %}>正则</option>
+    </select>
+    <input name="path" id="log-path" value="{{ path }}" placeholder="/photos" spellcheck="false" autocomplete="off">
+  </div>
+</div>

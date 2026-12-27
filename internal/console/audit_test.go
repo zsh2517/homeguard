@@ -33,7 +33,7 @@ func TestAuditErrorAndEmptyPage(t *testing.T) {
 	c.auditPage(out, httptest.NewRequest("GET", "/audit?ip=invalid&path=nonempty", nil), store.User{Role: "admin"})
 	body := out.Body.String()
 	if out.Code != 400 || !strings.Contains(body, "请输入有效的 IP 或网段") || strings.Contains(body, "没有匹配的审计记录") ||
-		!strings.Contains(body, `class="audit-advanced" open`) || !strings.Contains(body, `value="nonempty"`) {
+		!strings.Contains(body, `value="nonempty"`) || strings.Index(body, `value="nonempty"`) > strings.Index(body, `class="audit-advanced"`) {
 		t.Fatal("validation errors must keep active filters visible, without reporting an empty query")
 	}
 	out = httptest.NewRecorder()
@@ -66,7 +66,7 @@ func TestAuditSummaryAndDetails(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := out.Body.String()
-	for _, fragment := range []string{"高级筛选（已使用 2 项）", "<td>gallery.test<span", "站点拒绝访问", "<code>access_denied</code>", "<code>GET /media?a=&lt;b&gt;&amp;c=1</code>"} {
+	for _, fragment := range []string{"高级筛选（已使用 1 项）", "<td>gallery.test<span", "站点拒绝访问", "<code>access_denied</code>", "<code>GET /media?a=&lt;b&gt;&amp;c=1</code>"} {
 		if !strings.Contains(body, fragment) {
 			t.Errorf("missing audit detail %q", fragment)
 		}
