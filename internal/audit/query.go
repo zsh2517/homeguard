@@ -3,9 +3,9 @@ package audit
 import (
 	"context"
 	"database/sql"
-	"fmt"
-	"strings"
 	"time"
+
+	"homelab-gateway/internal/logquery"
 )
 
 type Filter struct {
@@ -14,8 +14,10 @@ type Filter struct {
 	Kind, Result, Method, Site, Username, IP, Reason string
 	RequestMethod, RequestPath, RequestQuery         string
 	From, Until                                      time.Time
-	Page                                             int
-	ThroughID                                        int64
+	PathMode                                         string
+	Selection                                        logquery.Selection
+	Page, PageSize                                   int
+	ThroughID, BeforeID, AfterID                     int64
 }
 
 type Row struct {
@@ -29,7 +31,7 @@ type Row struct {
 	CanReveal                                        bool
 }
 
-const PageSize = 50
+const PageSize = logquery.DefaultPageSize
 
 func LatestID(ctx context.Context, db *sql.DB) (int64, error) {
 	var id int64
@@ -37,77 +39,59 @@ func LatestID(ctx context.Context, db *sql.DB) (int64, error) {
 	return id, err
 }
 
-func List(ctx context.Context, db *sql.DB, f Filter) ([]Row, bool, error) {
-	var args []any
-	var predicates []string
-	add := func(expr string, value any) {
-		args = append(args, value)
-		predicates = append(predicates, fmt.Sprintf(expr, len(args)))
-	}
-	add("id <= $%d", f.ThroughID)
+func (f Filter) query() logquery.Query {
+	q := logquery.Audit(f.Selection, f.Site, f.Username)
+	q.Add("id <= $%d", f.ThroughID)
 	if f.SessionRef != "" {
-		add("session_ref = $%d", f.SessionRef)
+		q.Add("session_ref = $%d", f.SessionRef)
 	}
 	for _, item := range []struct{ column, value string }{
-		{"kind", f.Kind}, {"operation", f.Operation}, {"method", f.Method}, {"result", f.Result}, {"site_domain", f.Site}, {"username", f.Username}, {"reason", f.Reason}, {"request_method", f.RequestMethod},
+		{"kind", f.Kind}, {"operation", f.Operation}, {"method", f.Method}, {"result", f.Result}, {"reason", f.Reason}, {"request_method", f.RequestMethod},
 	} {
 		if item.value != "" {
-			add(item.column+"=$%d", item.value)
+			q.Add(item.column+"=$%d", item.value)
 		}
 	}
-	if f.RequestPath != "" {
-		add("strpos(request_path, $%d) > 0", f.RequestPath)
-	}
+	q.Path(f.PathMode, f.RequestPath)
 	if f.Target != "" {
-		args = append(args, f.Target)
-		n := len(args)
-		predicates = append(predicates, fmt.Sprintf("(target_id::text=$%[1]d OR strpos(target_name,$%[1]d)>0)", n))
+		q.Add("(target_id::text=$%[1]d OR strpos(target_name,$%[1]d)>0)", f.Target)
 	}
 	if f.App != "" {
 		// Match the recorded name even after a rename. The stable client ID
 		// still resolves through a soft-deleted application.
-		add(`((kind='external_authorization' OR (kind='management' AND starts_with(operation,'external_app.')))
+		q.Add(`((kind='external_authorization' OR (kind='management' AND starts_with(operation,'external_app.')))
 			AND (target_id::text=$%[1]d OR strpos(lower(target_name),lower($%[1]d))>0 OR
 			target_id=(SELECT id FROM external_apps WHERE client_id=$%[1]d)))`, f.App)
 	}
 	if f.RequestQuery != "" {
-		add("strpos(request_query, $%d) > 0", f.RequestQuery)
+		q.Add("strpos(request_query, $%d) > 0", f.RequestQuery)
 	}
 	if f.IP != "" {
-		add("source_ip <<= $%d::inet", f.IP)
+		q.Add("source_ip <<= $%d::inet", f.IP)
 	}
 	if !f.From.IsZero() {
-		add("occurred_at >= $%d", f.From)
+		q.Add("occurred_at >= $%d", f.From)
 	}
 	if !f.Until.IsZero() {
-		add("occurred_at < $%d", f.Until)
+		q.Add("occurred_at < $%d", f.Until)
 	}
-	query := `SELECT id,occurred_at,kind,result,method,site_domain,username,COALESCE(host(source_ip),''),reason,
+	return q
+}
+
+func Count(ctx context.Context, db *sql.DB, f Filter) (int64, error) {
+	return f.query().Count(ctx, db)
+}
+
+func List(ctx context.Context, db *sql.DB, f Filter) ([]Row, bool, error) {
+	const columns = `id,occurred_at,kind,result,method,site_domain,username,COALESCE(host(source_ip),''),reason,
         password_id IS NOT NULL,request_method,request_path,request_query,operation,
-        COALESCE(actor_id,0),COALESCE(target_id,0),target_name,settings_summary,COALESCE(session_ref,'') FROM audit_events`
-	query += " WHERE " + strings.Join(predicates, " AND ")
-	query += fmt.Sprintf(" ORDER BY id DESC LIMIT %d OFFSET $%d", PageSize+1, len(args)+1)
-	args = append(args, (f.Page-1)*PageSize)
-	rows, err := db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, false, err
-	}
-	defer rows.Close()
-	var entries []Row
-	for rows.Next() {
+        COALESCE(actor_id,0),COALESCE(target_id,0),target_name,settings_summary,COALESCE(session_ref,'')`
+	page := logquery.Page{Number: f.Page, Size: f.PageSize, BeforeID: f.BeforeID, AfterID: f.AfterID}
+	return logquery.List(ctx, db, f.query(), columns, page, func(rows *sql.Rows) (Row, error) {
 		var r Row
-		if err := rows.Scan(&r.ID, &r.Time, &r.Kind, &r.Result, &r.Method, &r.Site, &r.Username, &r.IP, &r.Reason, &r.CanReveal, &r.RequestMethod, &r.RequestPath, &r.RequestQuery, &r.Operation, &r.ActorID, &r.TargetID, &r.TargetName, &r.Settings, &r.SessionRef); err != nil {
-			return nil, false, err
-		}
-		entries = append(entries, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, false, err
-	}
-	if len(entries) > PageSize {
-		return entries[:PageSize], true, nil
-	}
-	return entries, false, nil
+		err := rows.Scan(&r.ID, &r.Time, &r.Kind, &r.Result, &r.Method, &r.Site, &r.Username, &r.IP, &r.Reason, &r.CanReveal, &r.RequestMethod, &r.RequestPath, &r.RequestQuery, &r.Operation, &r.ActorID, &r.TargetID, &r.TargetName, &r.Settings, &r.SessionRef)
+		return r, err
+	})
 }
 
 // A failed attempt has no corresponding credential lookup, even by audit ID.
