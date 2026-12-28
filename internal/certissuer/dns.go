@@ -3,7 +3,6 @@ package certissuer
 import (
 	"context"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -69,7 +68,8 @@ func dnsAction(kind string, appendRecord bool) string {
 // pin the credentials, zone and provider-assigned IDs for each cleanup.
 type dnsSolver struct {
 	*issuer
-	writes map[string]dnsWrite
+	writes     map[string]dnsWrite
+	propagated bool
 }
 
 func challengeID(ch acme.Challenge) string {
@@ -115,6 +115,7 @@ func (s *dnsSolver) Present(ctx context.Context, ch acme.Challenge) error {
 		saved := result[0].RR()
 		if saved.Type == "TXT" && saved.Name == txt.Name && saved.Data == txt.Text {
 			s.writes[challengeID(ch)] = dnsWrite{p, fqdn, result[0], cred.Kind, l}
+			s.propagated = false
 			if err == nil {
 				add.Info("certificate.dns.append_verified")
 				return nil
@@ -127,39 +128,6 @@ func (s *dnsSolver) Present(ctx context.Context, ch acme.Challenge) error {
 	}
 	d.fields(add).Error("certificate.dns.append_failed")
 	return explained{d, "DNS-01 未能添加 TXT 记录，请检查 DNS 凭据、区域和记录写入权限。"}
-}
-
-func (s *dnsSolver) Wait(ctx context.Context, ch acme.Challenge) error {
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
-	defer cancel()
-	// Use the controller's configured resolver, with an absolute name so local
-	// search suffixes can never satisfy the propagation check.
-	name := ch.DNS01TXTRecordName() + "."
-	want := ch.DNS01KeyAuthorization()
-	l := s.writes[challengeID(ch)].log
-	if l == nil {
-		l = logger(ctx).With("record", logName(ch.DNS01TXTRecordName()), "record_type", "TXT")
-	}
-	start := time.Now()
-	l.Info("certificate.dns.wait")
-	for poll := 1; ; poll++ {
-		values, err := s.lookupTXT(ctx, name)
-		if err == nil && slices.Contains(values, want) {
-			l.Info("certificate.dns.propagated", "polls", poll, "elapsed_ms", time.Since(start).Milliseconds())
-			return nil
-		}
-		last := describe(err, "txt_not_visible")
-		if poll == 1 || poll%12 == 0 {
-			last.fields(l).Info("certificate.dns.pending", "polls", poll)
-		}
-		select {
-		case <-ctx.Done():
-			d := describe(ctx.Err(), "propagation_failed")
-			d.fields(l).Error("certificate.dns.wait_failed", "polls", poll, "last_result", last.reason, "elapsed_ms", time.Since(start).Milliseconds())
-			return explained{d, "DNS-01 等待 TXT 记录传播超时，请检查公网解析与授权区域。"}
-		case <-time.After(5 * time.Second):
-		}
-	}
 }
 
 func (s *dnsSolver) CleanUp(ctx context.Context, ch acme.Challenge) error {
@@ -189,6 +157,7 @@ retry:
 		// the delete. Retry instead of silently accepting unconfirmed cleanup.
 		if err == nil && len(removed) == 1 {
 			delete(s.writes, id)
+			s.propagated = false
 			l.Info("certificate.dns.cleaned", "try", i+1)
 			return nil
 		}

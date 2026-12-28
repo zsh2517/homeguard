@@ -227,7 +227,17 @@ func TestMockACMEIssuanceAndRenewal(t *testing.T) {
 				}
 				w.ca = mockACME(t, order)
 				w.provider = func(store.DNSProvider) dnsRecords { return dns }
-				w.lookupTXT = func(_ context.Context, name string) ([]string, error) { return dns.values[name], nil }
+				var lookups atomic.Int32
+				w.dns = txtResolver{
+					servers: func(_ context.Context, zone string) []string { return []string{zone} },
+					query: func(_ context.Context, zone, name string) ([]string, bool) {
+						lookups.Add(1)
+						if name == owner && zone != "example.org." || name != owner && zone != "lab.example.org." {
+							t.Errorf("wrong authority for %s: %s", name, zone)
+						}
+						return dns.values[name], true
+					},
+				}
 				w.process(ctx, order)
 				if repo.failure != "" || hub.notified != attempt {
 					t.Fatalf("order %d failed: %s", attempt, repo.failure)
@@ -245,6 +255,9 @@ func TestMockACMEIssuanceAndRenewal(t *testing.T) {
 				}
 				if order.Method == "dns-01" && (hub.presented != 0 || dns.peak != 3 || len(repo.resolved) != attempt*3) {
 					t.Fatal("expected per-name DNS writes for apex, wildcard and delegated zone")
+				}
+				if order.Method == "dns-01" && lookups.Load() != 2 {
+					t.Fatal("expected one TXT lookup per distinct owner per order")
 				}
 				if order.Method == "http-01" && (hub.presented != attempt*2 || len(repo.resolved) > 0) {
 					t.Fatal("unexpected HTTP or DNS operation")

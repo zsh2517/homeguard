@@ -23,6 +23,10 @@ type transportFunc func(*http.Request) (*http.Response, error)
 
 func (fn transportFunc) RoundTrip(req *http.Request) (*http.Response, error) { return fn(req) }
 
+func systemOnly(lookup func(context.Context, string) ([]string, error)) txtResolver {
+	return txtResolver{servers: func(context.Context, string) []string { return nil }, system: lookup}
+}
+
 type providerStore struct {
 	*testStore
 	kind string
@@ -156,7 +160,7 @@ func TestProviderWireFormats(t *testing.T) {
 			if err := s.Present(ctx, ch); err != nil {
 				t.Fatal(err)
 			}
-			s.lookupTXT = func(context.Context, string) ([]string, error) { return []string{want}, nil }
+			s.dns = systemOnly(func(context.Context, string) ([]string, error) { return []string{want}, nil })
 			if err := s.Wait(ctx, ch); err != nil {
 				t.Fatal(err)
 			}
@@ -218,13 +222,13 @@ func TestDelegatedChallengeApexAndPropagation(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	s.lookupTXT = func(_ context.Context, name string) ([]string, error) {
+	s.dns = systemOnly(func(_ context.Context, name string) ([]string, error) {
 		if name != owner {
-			t.Fatalf("unexpected DNS query %q", name)
+			t.Errorf("unexpected DNS query %q", name)
 		}
 		cancel()
 		return []string{"unrelated"}, nil
-	}
+	})
 	if s.Wait(ctx, ch) == nil {
 		t.Fatal("unrelated TXT value must not satisfy propagation")
 	}

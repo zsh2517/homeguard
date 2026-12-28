@@ -40,7 +40,7 @@ type issuer struct {
 	publisher HTTPPublisher
 	ca        *acme.Client
 	provider  func(store.DNSProvider) dnsRecords
-	lookupTXT func(context.Context, string) ([]string, error)
+	dns       txtResolver
 }
 
 func newIssuer(repo store.CertificateRepository, publisher HTTPPublisher) *issuer {
@@ -51,7 +51,8 @@ func newIssuer(repo store.CertificateRepository, publisher HTTPPublisher) *issue
 	return &issuer{
 		repo: repo, publisher: publisher,
 		ca:       &acme.Client{Directory: directory, HTTPClient: &http.Client{Timeout: 45 * time.Second}},
-		provider: newProvider, lookupTXT: net.DefaultResolver.LookupTXT,
+		provider: newProvider,
+		dns:      txtResolver{servers: authoritativeServers, query: authoritativeTXT, system: net.DefaultResolver.LookupTXT},
 	}
 }
 
