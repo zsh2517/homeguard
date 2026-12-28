@@ -316,6 +316,9 @@ func compileSnapshot(w *snapshot) (*localState, error) {
 		if !site.Enabled && !site.IsControl {
 			continue
 		}
+		if err := site.PreparePathAllowlist(); err != nil {
+			return nil, fmt.Errorf("invalid path allowlist for site %d: %w", site.ID, err)
+		}
 		site.ShowSiteNameOnError = row.ShowName
 		for _, origin := range append([]string{site.PublicURL}, site.Aliases...) {
 			u, err := url.Parse(origin)

@@ -65,6 +65,7 @@ func (d *testNodes) revision(context.Context) (json.RawMessage, error) {
 func TestNodeStreamAndAssignment(t *testing.T) {
 	d := &testNodes{token: "example-test-token", auth: json.RawMessage("1"), sites: []store.Site{{
 		ID: 7, Enabled: true, Domain: "alpha.test", PublicURL: "http://alpha.test", Aliases: []string{"https://alias.test:8443"},
+		PathAllowlist:       "^/public$",
 		ShowSiteNameOnError: true, IdentityHeaders: &store.IdentityHeaders{Enabled: true, HasKey: true},
 	}}}
 	node := NewServer(d, d.revision, func(_ context.Context, id int64, b []byte) ([]byte, error) {
@@ -110,6 +111,22 @@ func TestNodeStreamAndAssignment(t *testing.T) {
 	site, err := stream.SiteByDomain(ctx, "Alias.Test.")
 	if err != nil || site.ID != 7 || site.PublicURL != "https://alias.test:8443" || site.Domain != "alias.test" || !site.ShowSiteNameOnError {
 		t.Fatalf("wrong alias route: %#v, %v", site, err)
+	}
+	public := httptest.NewRequest("GET", "/public?q=1", nil).URL
+	if !site.AllowsPath(public) {
+		t.Fatal("snapshot lost the path allowlist on an alias")
+	}
+	d.mu.Lock()
+	d.sites[0].PathAllowlist = ""
+	d.mu.Unlock()
+	if err := node.NotifyAndWait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []string{"alpha.test", "alias.test"} {
+		updated, err := stream.SiteByDomain(ctx, host)
+		if err != nil || updated.AllowsPath(public) {
+			t.Fatalf("allowlist was not revoked on %s: %v", host, err)
+		}
 	}
 	key, err := stream.IdentityKey(ctx, site)
 	if err != nil || key != "configured" {
@@ -215,6 +232,14 @@ func TestNodeStreamAndAssignment(t *testing.T) {
 	case <-reconnected:
 	case <-reconnectCtx.Done():
 		t.Fatal("stream remained open after gRPC Stop")
+	}
+}
+
+func TestRejectInvalidPathAllowlistSnapshot(t *testing.T) {
+	_, err := compileSnapshot(&snapshot{Authorization: json.RawMessage("1"), ProxyMode: "direct",
+		Routes: []route{{Site: store.Site{Enabled: true, PublicURL: "https://site.test", PathAllowlist: "^/public\n["}}}})
+	if err == nil {
+		t.Fatal("accepted invalid rule in gateway snapshot")
 	}
 }
 

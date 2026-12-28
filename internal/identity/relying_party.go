@@ -74,7 +74,7 @@ func (s *Service) Admit(w http.ResponseWriter, r *http.Request, site store.Site)
 // Both local and remote gateways evaluate the same site policy once the form
 // and OIDC endpoints have been handled. Only credential lookup and audit delivery differ.
 func admitRequest(w http.ResponseWriter, r *http.Request, site store.Site, check func(string) (bool, store.SitePrincipal, error), writeAudit func(*http.Request, store.Site, audit.Event)) *store.SitePrincipal {
-	public := site.Policy == "public"
+	allowlisted := site.Policy != "public" && site.AllowsPath(r.URL)
 	c, err := r.Cookie(sessionCookie)
 	hasSiteCookie := err == nil && len(c.Value) == 43
 	record := func(r *http.Request, site store.Site, event audit.Event) {
@@ -87,9 +87,12 @@ func admitRequest(w http.ResponseWriter, r *http.Request, site store.Site, check
 		}
 		writeAudit(r, site, event)
 	}
-	if public {
+	if site.Policy == "public" || allowlisted {
 		principal := store.SitePrincipal{Method: "anonymous"}
 		event := audit.Event{Result: "success", Method: "public"}
+		if allowlisted {
+			event.Reason = "path_allowlist"
+		}
 		if hasSiteCookie && site.IdentityHeaders != nil && site.IdentityHeaders.Enabled {
 			allowed, verified, err := check(c.Value)
 			switch {
