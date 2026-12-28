@@ -134,7 +134,7 @@ MIGRATION_RUNTIME_ROLE='hg_service'
 
 已有安装如果只配置了迁移连接串，迁移器可以沿用 `public.users` 上唯一直接持有 SELECT、INSERT 和 UPDATE 权限的非所有者角色。初次安装或有多个候选角色时，须通过上述任一方式指定。若服务登录账号通过成员关系继承已有业务权限，`MIGRATION_RUNTIME_ROLE` 应填写直接持有授权的角色，`DATABASE_URL` 填实际登录账号。
 
-**全新安装**使用二进制内嵌的 SQL 迁移导入表结构。在管理机执行，确认三条命令均成功。空库首次查询显示 `version=none dirty=false`。本版本导入后应显示 `version=35 dirty=false`。已有 HomeGuard 备份时，先按文末的恢复步骤导入备份。已有部署请阅读[0.9.0 升级说明](access-logs.md#升级与清理)。
+**全新安装**使用二进制内嵌的 SQL 迁移导入表结构。在管理机执行，确认三条命令均成功。空库首次查询显示 `version=none dirty=false`。本版本导入后应显示 `version=36 dirty=false`。已有 HomeGuard 备份时，先按文末的恢复步骤导入备份。已有部署请阅读[0.10.0 升级说明](control-site.md#升级与回退)。
 
 ```bash
 (
@@ -178,7 +178,7 @@ listen = "10.20.0.10:18447"
 public_url = "https://id.example.net"
 ```
 
-将控制面域名解析到前置代理，由代理提供 HTTPS。以下示例把 Caddy 站点块加入现有 Caddyfile。公网 443 同时承载普通页面和节点 gRPC；后者通过 HTTP/2 明文（h2c）转发到 HomeGuard。代理应能连到示例中的私网监听地址。
+主节点可直接[用 SELF 网关承载控制面](control-site.md)，由 HomeGuard 处理 80 和 443。若使用前置代理，则将控制面域名解析到代理，由代理提供 HTTPS。以下示例把 Caddy 站点块加入现有 Caddyfile。公网 443 同时承载普通页面和节点 gRPC，后者通过 HTTP/2 明文（h2c）转发到 HomeGuard。代理应能连到示例中的私网监听地址。
 
 ```caddyfile
 id.example.net {
@@ -252,7 +252,7 @@ ExecStart=/opt/homeguard/bin/homeguard serve
 ReadWritePaths=/opt/homeguard/bin
 ```
 
-- **控制面更新。** 网页更新仅适用于无需迁移数据库的版本。**从 0.8.x 升级到 0.9.0 时，请按[版本 34 和 35 迁移指南](access-logs.md#升级与清理)停服、备份并手动升级。** 新旧控制面要求不同的数据库版本，不能同时连接同一业务库。升级后请刷新所有已打开的管理页面。
+- **控制面更新。** 网页更新仅适用于无需迁移数据库的版本。升级到 0.10.0 时，请按[版本 36 迁移指南](control-site.md#升级与回退)停服、备份并手动升级。新旧控制面要求不同的数据库版本，不能同时连接同一业务库。升级后请刷新所有已打开的管理页面。
 - **节点回退。** 需要处理未匹配的域名时，请先升级所用网关，再点击该节点的「设置」并找到「流量回退」。HTTP 和 HTTPS 可以分别启用，HTTPS 透传需要网关本机监听原始 TLS 连接。详见[配置和转发规则](node-fallback.md)。
 
 - **证书托管。** 保留现有前置 TLS 或按[证书管理指南](certificates.md)配置 `control.certificate_aes_key`、`control.acme_staging` 和 `gateway.https_listen`。先升级入口网关，再启用强制 HTTPS。使用 HTTP-01 时要让所有域名的公网 80 端口将挑战路径转发至网关。
@@ -344,7 +344,7 @@ control_url = "https://id.example.net"
 control_token = "${HOMEGUARD_SELF_TOKEN}"
 ```
 
-如需共用一个监听器，将两段 `listen` 填为同一个地址和端口。普通请求按 Host 分流，控制域名进入控制面，其余域名按网关的站点分配处理。
+如需共用一个监听器，将两段 `listen` 填为同一个地址和端口。上述默认配置按 Host 分流，控制域名进入控制面，其余域名按网关的站点分配处理。使用 `control.access_in_gateway = true` 时，建议采用[独立管理端口和内置控制面站点](control-site.md)，保留应急入口。
 
 ## 7. 验收
 
