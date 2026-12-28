@@ -206,7 +206,7 @@ func (s *localState) installCertificates(w *snapshot) error {
 		}
 		for _, host := range c.Hosts {
 			host = cleanHost(host)
-			if _, ok := s.routes[host]; !ok {
+			if site, ok := s.routes[host]; !ok || !site.Enabled {
 				continue
 			}
 			if pair.Leaf.VerifyHostname(host) != nil || s.certs[host] != nil {
@@ -246,7 +246,7 @@ const httpChallengePrefix = "/.well-known/acme-challenge/"
 // upstreamHTTPS is asserted only on forced sites behind a trusted TLS proxy.
 func (c *Client) HandleHTTPS(w http.ResponseWriter, r *http.Request, site store.Site) (handled, upstreamHTTPS bool) {
 	s, err := c.current()
-	if err != nil || s.routes[site.Domain].ID != site.ID {
+	if err != nil || s.routes[site.Domain].ID != site.ID || !s.routes[site.Domain].Enabled {
 		http.Error(w, "gateway configuration unavailable", http.StatusServiceUnavailable)
 		return true, false
 	}

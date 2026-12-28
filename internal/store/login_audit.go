@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"homelab-gateway/internal/accesslog"
 	"homelab-gateway/internal/audit"
 )
 
@@ -26,6 +27,9 @@ func (s *Store) LoginRequest(r *http.Request, username, password string) (User, 
 		} else {
 			event.Reason = "unavailable"
 		}
+	}
+	if entry := accesslog.Current(r); err == nil && entry != nil {
+		entry.Username = user.Username
 	}
 	if s.DB != nil {
 		audit.Write(s.DB, r, event)

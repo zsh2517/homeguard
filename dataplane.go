@@ -15,11 +15,13 @@ import (
 	"homelab-gateway/internal/accesslog"
 	"homelab-gateway/internal/clientip"
 	"homelab-gateway/internal/identity"
+	"homelab-gateway/internal/nodelink"
 	"homelab-gateway/internal/store"
 	"homelab-gateway/internal/visitor"
 )
 
 type dataPlane struct {
+	control              http.Handler
 	fallbackVia          string
 	httpFallback         func(*http.Request, string) string
 	handleHTTPS          func(http.ResponseWriter, *http.Request, store.Site) (handled, upstreamHTTPS bool)
@@ -80,6 +82,12 @@ func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		visitor.Error(w, store.Site{}, http.StatusServiceUnavailable, "站点服务暂时不可用", "请稍后重试。")
 		return
 	}
+	// The built-in route never participates in site authentication or the
+	// reverse proxy's cookie filtering. Only a co-located SELF may serve it.
+	if site.IsControl && d.control == nil {
+		http.Error(w, "local controller unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	var upstreamHTTPS bool
 	if d.handleHTTPS != nil {
 		var handled bool
@@ -89,12 +97,28 @@ func (d *dataPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var recorder *accesslog.Recorder
-	if d.requestLog != nil && (site.RequestLogMode == "basic" || site.RequestLogMode == "detailed") && !identity.IsGatewayEndpoint(r.URL.Path) {
+	// Native gRPC streams need the original HTTP/2 writer and are not web
+	// visits. Excluding them also keeps log delivery out of its own queue.
+	loggable := !identity.IsGatewayEndpoint(r.URL.Path)
+	if site.IsControl {
+		loggable = !strings.HasPrefix(r.URL.Path, nodelink.ServicePrefix)
+	}
+	if d.requestLog != nil && (site.RequestLogMode == "basic" || site.RequestLogMode == "detailed") && loggable {
 		recorder, r = accesslog.Observe(w, r, started, site.RequestLogMode == "detailed")
 		w = recorder
 		defer func() {
 			d.requestLog(site.ID, r.Host, recorder.Finish(r.Context().Err() != nil))
 		}()
+	}
+	if site.IsControl {
+		if recorder != nil {
+			// Login callbacks, invitations and console searches can carry
+			// private values even under unrecognized query parameter names.
+			recorder.Query, recorder.Referer = "", ""
+			recorder.AuthMethod, recorder.AuthResult = "public", "success"
+		}
+		d.control.ServeHTTP(w, r)
+		return
 	}
 	authCtx, finishAuth := context.WithTimeout(r.Context(), 10*time.Second)
 	principal := d.admit(w, r.WithContext(authCtx), site)

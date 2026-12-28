@@ -67,7 +67,15 @@ func TestControlSiteLifecycle(t *testing.T) {
 		t.Fatal("control site took over an existing alias")
 	}
 	check(tx.Rollback())
-	check(s.EnsureControlSite(ctx, address, false))
+	applySwitch := func(want bool) {
+		t.Helper()
+		got, err := s.EnsureControlSite(ctx, address, want)
+		check(err)
+		if got != want {
+			t.Fatalf("enabled=%t, want %t", got, want)
+		}
+	}
+	applySwitch(false)
 	sites, err := s.Sites(ctx)
 	check(err)
 	if len(sites) < 2 || !sites[0].IsControl || sites[0].Enabled || sites[0].PublicURL != address || sites[0].RequestLogMode != "basic" {
@@ -116,7 +124,7 @@ func TestControlSiteLifecycle(t *testing.T) {
 	if _, err = s.SaveSiteGroup(ctx, SiteGroup{Name: tag, SiteIDs: []int64{v.ID}, Policy: "public"}); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("control group assignment: %v", err)
 	}
-	check(s.EnsureControlSite(ctx, address, true))
+	applySwitch(true)
 	defer s.EnsureControlSite(ctx, address, false)
 	snapshot(true)
 	route, err := s.SiteByDomain(ctx, tag+".test")
@@ -168,7 +176,7 @@ func TestControlSiteLifecycle(t *testing.T) {
 			t.Fatalf("origin change broke TLS binding: %s %v", host, err)
 		}
 	}
-	check(s.EnsureControlSite(ctx, address, false))
+	applySwitch(false)
 	snapshot(false)
 	certs, err = repo.NodeCertificates(ctx, SelfNodeID)
 	check(err)

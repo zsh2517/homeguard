@@ -237,6 +237,29 @@ func TestFallbackRespectsTrustedTLSProxy(t *testing.T) {
 	}
 }
 
+func TestDisabledControlOriginsNeverFallBack(t *testing.T) {
+	state, err := compileSnapshot(&snapshot{
+		ProxyMode:     "direct",
+		Authorization: json.RawMessage("1"),
+		Fallback:      &store.NodeFallback{HTTPURL: "http://other.test", HTTPSAddr: "other.test:443"},
+		Routes:        []route{{Site: store.Site{ID: 2, IsControl: true, PublicURL: "https://guard.test", Aliases: []string{"https://alias.test"}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{state: state, until: time.Now().Add(time.Minute)}
+	c.ReserveControlHost("issuer.test")
+	for _, name := range []string{"guard.test", "alias.test", "ISSUER.TEST."} {
+		r := httptest.NewRequest("GET", "http://"+name+"/login", nil)
+		if addr, _ := c.HTTPSFallback(name); addr != "" || c.HTTPFallback(r, name) != "" {
+			t.Fatalf("control host %s fell back to another server", name)
+		}
+	}
+	if addr, _ := c.HTTPSFallback("other-host.test"); addr == "" {
+		t.Fatal("ordinary fallback was disabled")
+	}
+}
+
 func TestExpiredSnapshotCannotServe(t *testing.T) {
 	c := &Client{state: &localState{auth: json.RawMessage("1"), fallback: store.NodeFallback{HTTPURL: "http://edge.test", HTTPSAddr: "edge.test:443"}}, until: time.Now().Add(-time.Second)}
 	if addr, _ := c.HTTPSFallback("other.test"); addr != "" || c.HTTPSFallbackEnabled() || c.HTTPFallback(httptest.NewRequest("GET", "/", nil), "other.test") != "" {

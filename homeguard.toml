@@ -3,6 +3,7 @@ allowUpgrade = false
 allowRestart = false
 
 [control]
+access_in_gateway = false
 # certificate_aes_key = "${HOMEGUARD_CERTIFICATE_KEY}"
 # acme_staging = true
 listen = "127.0.0.1:18447"

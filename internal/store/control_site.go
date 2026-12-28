@@ -12,23 +12,23 @@ import (
 
 // The public issuer seeds a new row only. Subsequent restarts apply the
 // local access_in_gateway switch without replacing administrator-set origins.
-func (s *Store) EnsureControlSite(ctx context.Context, publicURL string, enabled bool) error {
+func (s *Store) EnsureControlSite(ctx context.Context, publicURL string, enabled bool) (bool, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
 	if err = lockMemberships(ctx, tx); err != nil {
-		return err
+		return false, err
 	}
 	var v Site
 	err = tx.QueryRowContext(ctx, "SELECT id,domain,enabled FROM sites WHERE is_control FOR UPDATE").Scan(&v.ID, &v.Domain, &v.Enabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		if err = seedControlSite(ctx, tx, &v, publicURL); err != nil {
-			return err
+			return false, err
 		}
 	} else if err != nil {
-		return err
+		return false, err
 	}
 	if v.Domain == "" {
 		log.Print("control gateway entry disabled: public URL is invalid or already in use; set an available site origin and restart")
@@ -36,10 +36,10 @@ func (s *Store) EnsureControlSite(ctx context.Context, publicURL string, enabled
 	}
 	if enabled != v.Enabled {
 		if _, err = tx.ExecContext(ctx, "UPDATE sites SET enabled=$2 WHERE id=$1 AND is_control", v.ID, enabled); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return tx.Commit()
+	return enabled, tx.Commit()
 }
 
 func seedControlSite(ctx context.Context, tx *sql.Tx, v *Site, publicURL string) error {

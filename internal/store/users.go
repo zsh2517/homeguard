@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
+	"homelab-gateway/internal/accesslog"
 	"homelab-gateway/internal/audit"
 )
 
@@ -363,6 +364,9 @@ func (s *Store) ControlSession(ctx context.Context, r *http.Request) (User, stri
         WHERE c.id=$1 AND c.expires_at>now() AND u.deleted_at IS NULL AND u.enabled`, id))
 	if err != nil {
 		return User{}, "", err
+	}
+	if entry := accesslog.Current(r); entry != nil {
+		entry.Username = u.Username
 	}
 	return u, id, nil
 }

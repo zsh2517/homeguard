@@ -16,11 +16,26 @@ import (
 )
 
 type controlConfig struct {
+	AccessInGateway   bool   `toml:"access_in_gateway"`
 	CertificateAESKey string `toml:"certificate_aes_key"`
 	ACMEStaging       bool   `toml:"acme_staging"`
 	Listen            string
 	PublicURL         string `toml:"public_url"`
 	SelfToken         string `toml:"self_token"`
+}
+
+// When SELF publishes the controller it must be able to obtain the very
+// first route and certificate without DNS, TLS or the gateway listener.
+// Only the locally configured SELF identity may use the in-process handler.
+func (cfg gatewayConfig) controlIngress() (enabled bool, issue string) {
+	c, g := cfg.Control, cfg.Gateway
+	if c == nil || !c.AccessInGateway {
+		return false, ""
+	}
+	if g == nil || c.SelfToken == "" || g.ControlToken != c.SelfToken {
+		return false, "控制面入口需要在同一进程启用网关，并使用 SELF 节点的 Token。"
+	}
+	return true, ""
 }
 
 type nodeConfig struct {

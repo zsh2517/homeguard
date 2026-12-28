@@ -32,44 +32,55 @@ func currentBuild() nodelink.Build {
 	return nodelink.Build{Version: version, OS: runtime.GOOS, Arch: runtime.GOARCH}
 }
 
-func newController(stop context.Context, db *sql.DB, cfg gatewayConfig, restart func()) (http.Handler, *nodelink.Server, error) {
+type controller struct {
+	http.Handler
+	hub     *nodelink.Server
+	ingress bool
+}
+
+func newController(stop context.Context, db *sql.DB, cfg gatewayConfig, restart func(), issue string) (*controller, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := checkRuntimeRole(ctx, db); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if err := checkSchema(ctx, db); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	s := &store.Store{DB: db}
 	if cfg.Control.CertificateAESKey != "" {
 		key, err := cfg.Control.certificateKey()
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		s.Certificates, err = store.NewCertificateStore(ctx, db, key, cfg.Control.ACMEStaging)
 		clear(key)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	} else {
 		var inUse bool
 		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM site_https h JOIN sites s ON s.id=h.site_id WHERE s.deleted_at IS NULL)`).Scan(&inUse); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if inUse {
-			return nil, nil, errors.New("HTTPS bindings exist: restore control.certificate_aes_key or remove the bindings before disabling certificate management")
+			return nil, errors.New("HTTPS bindings exist: restore control.certificate_aes_key or remove the bindings before disabling certificate management")
 		}
 	}
 	if err := s.EnsureSelfNode(ctx, cfg.Control.SelfToken); err != nil {
-		return nil, nil, err
+		return nil, err
+	}
+	local, _ := cfg.controlIngress()
+	enabled, err := s.EnsureControlSite(ctx, cfg.Control.PublicURL, local)
+	if err != nil {
+		return nil, err
 	}
 	if err := s.LoadProxySettings(ctx); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	auth, err := identity.New(db, cfg.Control.PublicURL)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	issuer, _ := url.Parse(cfg.Control.PublicURL)
 	host := hostname(issuer.Host)
@@ -114,7 +125,7 @@ func newController(stop context.Context, db *sql.DB, cfg gatewayConfig, restart 
 		}
 	}
 	nodeOptions := console.NodeOptions{
-		Manager: hub, Version: version, RestartControl: restart,
+		Manager: hub, Version: version, RestartControl: restart, ControlSiteIssue: issue,
 	}
 	if installer, installErr := appupgrade.NewInstaller(); installErr == nil {
 		nodeOptions.StagedUpdate = installer.Staged
@@ -128,7 +139,7 @@ func newController(stop context.Context, db *sql.DB, cfg gatewayConfig, restart 
 	ui, err := console.New(s, cfg.Control.PublicURL, cfg.ExternalOIDC, nodeOptions)
 	if err != nil {
 		hub.Stop()
-		return nil, nil, err
+		return nil, err
 	}
 	manager.Handle("/", ui)
 	if s.Certificates != nil {
@@ -136,7 +147,7 @@ func newController(stop context.Context, db *sql.DB, cfg gatewayConfig, restart 
 		go certissuer.Run(stop, s.Certificates, hub)
 	}
 	controlHTTP := s.ClientIPHandler(manager)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, nodelink.ServicePrefix) {
 			hub.Handler().ServeHTTP(w, r)
 			return
@@ -156,7 +167,8 @@ func newController(stop context.Context, db *sql.DB, cfg gatewayConfig, restart 
 			}}
 		}
 		controlHTTP.ServeHTTP(w, r)
-	}), hub, nil
+	})
+	return &controller{Handler: handler, hub: hub, ingress: enabled}, nil
 }
 
 type nodeUpdateWriter struct {
@@ -191,22 +203,38 @@ func serve(db *sql.DB, cfg gatewayConfig) error {
 	stop, finish := context.WithCancelCause(stop)
 	defer finish(nil)
 	restart := func() { finish(errRestart) }
-	var addresses []string
+	listeners, problems, err := bindListeners(cfg)
+	if err != nil {
+		return err
+	}
+	defer listeners.close()
 	var handlers []http.Handler
 	var gatewayTLS *tls.Config
 	var fallback tlsfallback.Router
+	local, issue := cfg.controlIngress()
+	if issue != "" {
+		problems = append(problems, issue)
+	}
+	for _, message := range problems {
+		log.Print(message)
+	}
+	var ctrl *controller
 	if cfg.Control != nil {
-		handler, hub, err := newController(stop, db, cfg, restart)
+		ctrl, err = newController(stop, db, cfg, restart, strings.Join(problems, " "))
 		if err != nil {
 			return err
 		}
-		defer hub.Stop()
-		defer context.AfterFunc(stop, hub.Stop)()
-		handlers = append(handlers, handler)
-		addresses = append(addresses, cfg.Control.Listen)
+		defer ctrl.hub.Stop()
+		defer context.AfterFunc(stop, ctrl.hub.Stop)()
+		handlers = append(handlers, ctrl)
 	}
 	if g := cfg.Gateway; g != nil {
-		client, err := nodelink.NewClient(g.ControlURL, g.ControlToken)
+		var client *nodelink.Client
+		if local {
+			client, err = nodelink.NewSelfClient(listeners[0], g.ControlToken)
+		} else {
+			client, err = nodelink.NewClient(g.ControlURL, g.ControlToken)
+		}
 		if err != nil {
 			return err
 		}
@@ -228,6 +256,13 @@ func serve(db *sql.DB, cfg gatewayConfig) error {
 		}, install, restart)
 		admission := identity.NewNodeAdmission(client)
 		data := newDataPlane(client.SiteByDomain, admission.Admit, client.IdentityKey)
+		if ctrl != nil && ctrl.ingress {
+			data.control = ctrl
+		}
+		if c := cfg.Control; c != nil {
+			public, _ := url.Parse(c.PublicURL)
+			client.ReserveControlHost(hostname(public.Host))
+		}
 		data.httpFallback = client.HTTPFallback
 		data.handleHTTPS = client.HandleHTTPS
 		data.requestLog = admission.RequestLogger(stop)
@@ -238,11 +273,15 @@ func serve(db *sql.DB, cfg gatewayConfig) error {
 			gatewayTLS = client.EnableTLS()
 			fallback = client
 		}
-		go client.Run(stop)
 		if c := cfg.Control; c != nil && c.Listen == g.Listen {
 			public, _ := url.Parse(c.PublicURL)
 			controlHandler := handlers[0]
-			shared := dispatch(hostname(public.Host), controlHandler, handler)
+			shared := handler
+			if !ctrl.ingress {
+				// Preserve shared-port access until a usable route exists,
+				// including when a conflicting seed needs manual repair.
+				shared = dispatch(hostname(public.Host), controlHandler, handler)
+			}
 			handlers[0] = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				// A node may dial the listener's address instead of the public issuer.
 				if strings.HasPrefix(r.URL.Path, nodelink.ServicePrefix) && directRPC(r, c.Listen) {
@@ -253,14 +292,13 @@ func serve(db *sql.DB, cfg gatewayConfig) error {
 			})
 		} else {
 			handlers = append(handlers, handler)
-			addresses = append(addresses, g.Listen)
 		}
 		if gatewayTLS != nil {
 			handlers = append(handlers, handler)
-			addresses = append(addresses, g.HTTPSListen)
 		}
+		go client.Run(stop)
 	}
-	err := listenAndServe(stop, addresses, handlers, cfg.Control != nil, gatewayTLS, fallback)
+	err = serveListeners(stop, listeners, handlers, cfg.Control != nil, gatewayTLS, fallback)
 	if errors.Is(context.Cause(stop), errRestart) {
 		return errRestart
 	}
@@ -283,21 +321,54 @@ func directRPC(r *http.Request, listen string) bool {
 	return host == bound || (host == "localhost" && net.ParseIP(bound).IsLoopback())
 }
 
-func listenAndServe(stop context.Context, addresses []string, handlers []http.Handler, hasControl bool, gatewayTLS *tls.Config, fallback tlsfallback.Router) error {
-	var listeners []net.Listener
-	for _, addr := range addresses {
+type boundListeners []net.Listener
+
+func (ls boundListeners) close() {
+	for _, l := range ls {
+		if l != nil {
+			l.Close()
+		}
+	}
+}
+
+// Bind control first, before starting SELF. Keep the index of an unavailable
+// public listener so that a surviving HTTPS socket can never serve plaintext.
+func bindListeners(cfg gatewayConfig) (boundListeners, []string, error) {
+	var addresses, problems []string
+	if c := cfg.Control; c != nil {
+		addresses = append(addresses, c.Listen)
+	}
+	if g := cfg.Gateway; g != nil {
+		if cfg.Control == nil || cfg.Control.Listen != g.Listen {
+			addresses = append(addresses, g.Listen)
+		}
+		if g.HTTPSListen != "" {
+			addresses = append(addresses, g.HTTPSListen)
+		}
+	}
+	listeners := make(boundListeners, len(addresses))
+	for i, addr := range addresses {
 		listener, err := net.Listen("tcp", addr)
 		if err != nil {
-			for _, l := range listeners {
-				l.Close()
+			if cfg.Control != nil && i > 0 {
+				problems = append(problems, "网关监听失败，请检查端口后重启。 "+err.Error())
+				continue
 			}
-			return err
+			listeners.close()
+			return nil, nil, err
 		}
-		listeners = append(listeners, listener)
+		listeners[i] = listener
 	}
+	return listeners, problems, nil
+}
+
+func serveListeners(stop context.Context, listeners boundListeners, handlers []http.Handler, hasControl bool, gatewayTLS *tls.Config, fallback tlsfallback.Router) error {
 	done := make(chan error, len(listeners))
 	var servers []*http.Server
 	for i, l := range listeners {
+		if l == nil {
+			continue
+		}
 		server := &http.Server{Handler: handlers[i], ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
 		if hasControl && i == 0 {
 			server.Protocols = new(http.Protocols)
