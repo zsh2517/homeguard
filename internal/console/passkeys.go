@@ -287,7 +287,7 @@ func (p passkeyService) finishLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	event.Username, event.Result, event.Reason = account.name, "success", ""
-	setControlCookie(w, session)
+	setControlCookie(w, r, session)
 	passkeyJSON(w, map[string]string{"redirect": state.Continue})
 }
 

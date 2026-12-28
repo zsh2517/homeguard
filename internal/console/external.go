@@ -346,7 +346,7 @@ func (c console) finishExternal(w http.ResponseWriter, r *http.Request, p Extern
 		return
 	}
 	audit.Write(c.store.DB, r, audit.Event{Kind: "account_login", Method: "external_oidc", Result: "success", Username: u.Username})
-	setControlCookie(w, session)
+	setControlCookie(w, r, session)
 	if next == "" {
 		next = "/"
 	}

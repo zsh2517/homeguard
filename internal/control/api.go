@@ -108,8 +108,8 @@ func objectID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	}
 	return id, true
 }
-func setSessionCookie(w http.ResponseWriter, raw string, maxAge int) {
-	http.SetCookie(w, &http.Cookie{Name: store.ControlCookie, Value: raw, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: maxAge})
+func setSessionCookie(w http.ResponseWriter, r *http.Request, raw string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{Name: store.ControlCookie, Value: raw, Path: "/", Secure: r.TLS != nil, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: maxAge})
 }
 
 func (a api) login(w http.ResponseWriter, r *http.Request) {
@@ -136,7 +136,7 @@ func (a api) login(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
-	setSessionCookie(w, session.Token, session.MaxAge)
+	setSessionCookie(w, r, session.Token, session.MaxAge)
 	result(w, 200, u)
 }
 func (a api) logout(w http.ResponseWriter, r *http.Request) {
@@ -152,7 +152,7 @@ func (a api) logout(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
-	setSessionCookie(w, "", -1)
+	setSessionCookie(w, r, "", -1)
 	w.WriteHeader(204)
 }
 

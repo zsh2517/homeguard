@@ -21,7 +21,7 @@ func siteValidationError(err error) (message, field string) {
 	case strings.HasPrefix(msg, "site address must"):
 		return "入口只接受 HTTP 或 HTTPS 地址，例如 https://nas.example.net。请移除路径、查询参数和片段。", "public_url"
 	case strings.HasPrefix(msg, "control plane domain"):
-		return "入口不能使用控制面域名，请换一个域名。", "public_url"
+		return "此域名已为控制面保留。请在站点列表顶部的「HomeGuard 控制面」中配置入口。", "public_url"
 	case strings.HasPrefix(msg, "duplicate site hostname"):
 		return "入口域名重复，请检查主入口和附加入口。", "aliases"
 	case strings.HasPrefix(msg, "upstream_url"):
@@ -34,6 +34,8 @@ func siteValidationError(err error) (message, field string) {
 		return "请填写域名或 IP 地址，可带端口，例如 app.internal:8443。", "upstream_host"
 	case strings.Contains(msg, "access_log_mode"):
 		return "请选择有效的访问记录模式。", "access_log_mode"
+	case strings.Contains(msg, "request_log_mode"):
+		return "请选择有效的访问日志模式。", "request_log_mode"
 	case strings.Contains(msg, "访问方式"):
 		return msg, "user_auth"
 	default:

@@ -7,6 +7,18 @@ import (
 	"homelab-gateway/internal/store"
 )
 
+func TestProxyExportControlSiteDefault(t *testing.T) {
+	sites := []store.Site{{ID: 1, IsControl: true}, {ID: 2}}
+	rows, selected, err := proxyExportSelection(sites, nil, true)
+	if err != nil || len(rows) != 2 || rows[0].Checked || !rows[1].Checked || len(selected) != 1 || selected[0].ID != 2 {
+		t.Fatal("disabled control route would replace an existing front proxy")
+	}
+	sites[0].Enabled = true
+	if _, selected, err = proxyExportSelection(sites, nil, true); err != nil || len(selected) != 2 {
+		t.Fatal("enabled control route missing from export")
+	}
+}
+
 func TestRenderNodeProxyConfigPresets(t *testing.T) {
 	sites := []store.Site{
 		{ID: 1, PublicURL: "https://a.example.net:18448", Aliases: []string{"http://extra.example.net:8080"}, UpstreamURL: "http://sensitive.lan"},

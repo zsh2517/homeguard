@@ -43,11 +43,12 @@ type nodeManager interface {
 }
 
 type NodeOptions struct {
-	Manager        nodeManager
-	Version        string
-	RestartControl func()
-	StagedUpdate   func() (path, checksum string, err error)
-	ApplyUpdate    func(ctx context.Context, checksum string) error
+	Manager          nodeManager
+	Version          string
+	ControlSiteIssue string
+	RestartControl   func()
+	StagedUpdate     func() (path, checksum string, err error)
+	ApplyUpdate      func(ctx context.Context, checksum string) error
 }
 
 func New(s *store.Store, publicURL string, providers []ExternalProvider, nodes ...NodeOptions) (http.Handler, error) {
@@ -163,7 +164,7 @@ func (c console) render(w http.ResponseWriter, r *http.Request, status int, page
 		var buf [32]byte
 		rand.Read(buf[:])
 		token = base64.RawURLEncoding.EncodeToString(buf[:])
-		http.SetCookie(w, &http.Cookie{Name: csrfCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
+		http.SetCookie(w, &http.Cookie{Name: csrfCookie, Value: token, Path: "/", Secure: r.TLS != nil, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	}
 	data["csrf_token"] = token
 	if page == "login.html" && c.store.DB != nil {
@@ -187,7 +188,7 @@ func (c console) render(w http.ResponseWriter, r *http.Request, status int, page
 		settings.Widget(action, data)
 	}
 	switch page {
-	case "site.html", "sites.html", "password.html":
+	case "site.html", "control-site.html", "sites.html", "password.html":
 		data["section"] = "sites"
 	case "audit.html":
 		data["section"] = "audit"
@@ -285,12 +286,12 @@ func (c console) login(w http.ResponseWriter, r *http.Request) {
 		dbFailure(w, err)
 		return
 	}
-	setControlCookie(w, session)
+	setControlCookie(w, r, session)
 	http.Redirect(w, r, destination, 303)
 }
 
-func setControlCookie(w http.ResponseWriter, session store.IssuedSession) {
-	http.SetCookie(w, &http.Cookie{Name: store.ControlCookie, Value: session.Token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: session.MaxAge})
+func setControlCookie(w http.ResponseWriter, r *http.Request, session store.IssuedSession) {
+	http.SetCookie(w, &http.Cookie{Name: store.ControlCookie, Value: session.Token, Path: "/", Secure: r.TLS != nil, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: session.MaxAge})
 }
 
 func (c console) logout(w http.ResponseWriter, r *http.Request) {
@@ -303,7 +304,7 @@ func (c console) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, name := range []string{store.ControlCookie, csrfCookie} {
-		http.SetCookie(w, &http.Cookie{Name: name, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+		http.SetCookie(w, &http.Cookie{Name: name, Path: "/", MaxAge: -1, Secure: r.TLS != nil, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	}
 	http.Redirect(w, r, "/login", 303)
 }
@@ -457,6 +458,10 @@ type siteRow struct {
 func siteRows(sites []store.Site) []siteRow {
 	rows := make([]siteRow, 0, len(sites))
 	for _, site := range sites {
+		if site.IsControl {
+			rows = append(rows, siteRow{Site: site, HostLabel: "本机控制面", Local: permissionDirectory{}.siteSummary(site), AuditURL: fmt.Sprintf("/audit?site_id=%d", site.ID)})
+			continue
+		}
 		var host string
 		switch site.UpstreamHostMode {
 		case "custom":
@@ -617,6 +622,20 @@ func (c console) userForm(w http.ResponseWriter, r *http.Request, current store.
 	c.render(w, r, status, "user.html", map[string]any{"user_groups": groups, "title": title, "user": current, "account": account, "action": action, "error": msg, "primary_email": account.PrimaryEmail, "email_lines": emailLines})
 }
 
+func submittedAliases(form url.Values) []string {
+	if !form.Has("aliases") {
+		return nil
+	}
+	// Empty text explicitly clears aliases. Older forms can omit the field.
+	aliases := []string{}
+	for line := range strings.SplitSeq(form.Get("aliases"), "\n") {
+		if origin := strings.TrimSpace(line); origin != "" {
+			aliases = append(aliases, origin)
+		}
+	}
+	return aliases
+}
+
 func submittedSite(form url.Values, id int64) (store.Site, error) {
 	v := store.Site{ID: id, Name: form.Get("name"), PublicURL: form.Get("public_url"), UpstreamURL: form.Get("upstream_url"), UpstreamHostMode: form.Get("upstream_host_mode"), UpstreamHost: form.Get("upstream_host"), Policy: form.Get("policy"), Enabled: form.Has("enabled"), InsecureSkipVerify: form.Has("insecure_skip_verify")}
 	if form.Has("copy_source_id") {
@@ -650,15 +669,7 @@ func submittedSite(form url.Values, id int64) (store.Site, error) {
 		}
 	}
 	readIdentityHeaderForm(form, &v)
-	if form.Has("aliases") {
-		// Empty text explicitly clears aliases. Older forms can omit the field.
-		v.Aliases = []string{}
-	}
-	for line := range strings.SplitSeq(form.Get("aliases"), "\n") {
-		if origin := strings.TrimSpace(line); origin != "" {
-			v.Aliases = append(v.Aliases, origin)
-		}
-	}
+	v.Aliases = submittedAliases(form)
 	switch form.Get("visibility") {
 	case "public":
 		v.Policy = "public"
@@ -699,15 +710,37 @@ func submittedSite(form url.Values, id int64) (store.Site, error) {
 	return v, nil
 }
 
+func (c console) editorSite(w http.ResponseWriter, r *http.Request, id int64, copying bool) (store.Site, bool) {
+	stored, err := c.store.SiteForEdit(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) || (copying && stored.IsControl) {
+		http.NotFound(w, r)
+		return store.Site{}, false
+	}
+	if err != nil {
+		dbFailure(w, err)
+		return store.Site{}, false
+	}
+	return stored, true
+}
+
 func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.User) {
 	id, ok := formID(w, r)
 	if !ok {
 		return
 	}
-	openCopy := r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/copy")
+	openCopy := strings.HasSuffix(r.URL.Path, "/copy")
 	action := "/sites"
 	title := "新建站点"
+	var stored store.Site
 	if id > 0 {
+		stored, ok = c.editorSite(w, r, id, openCopy)
+		if !ok {
+			return
+		}
+		if stored.IsControl {
+			c.controlSiteForm(w, r, current, stored)
+			return
+		}
 		action = fmt.Sprintf("/sites/%d", id)
 		title = "编辑站点"
 	}
@@ -752,20 +785,14 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 	privatePolicy := v.Policy
 	if v.Copy != nil {
 		id = v.Copy.SourceID
+		stored, ok = c.editorSite(w, r, id, true)
+		if !ok {
+			return
+		}
 	}
 	copying := openCopy || v.Copy != nil
 	var copyKeyAvailable bool
 	if id > 0 {
-		// The administrator can edit disabled sites and their current grants.
-		stored, err := c.store.SiteForEdit(r.Context(), id)
-		if errors.Is(err, sql.ErrNoRows) {
-			http.NotFound(w, r)
-			return
-		}
-		if err != nil {
-			dbFailure(w, err)
-			return
-		}
 		copyKeyAvailable = stored.IdentityHeaders != nil && stored.IdentityHeaders.HasKey
 		if r.Method != http.MethodPost {
 			v = stored

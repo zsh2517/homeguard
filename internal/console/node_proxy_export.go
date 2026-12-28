@@ -25,7 +25,12 @@ func proxyExportSelection(sites []store.Site, ids []string, initial bool) ([]pro
 	rows := make([]proxyExportSite, 0, len(sites))
 	var selected []store.Site
 	for _, site := range sites {
-		checked := initial || requested[strconv.FormatInt(site.ID, 10)]
+		// Leave existing front proxies for an independently served controller
+		// untouched unless the administrator deliberately selects its route.
+		checked := requested[strconv.FormatInt(site.ID, 10)]
+		if initial {
+			checked = !site.IsControl || site.Enabled
+		}
 		rows = append(rows, proxyExportSite{Site: site, Checked: checked})
 		if checked {
 			selected = append(selected, site)

@@ -206,7 +206,7 @@ func (c console) siteGroupForm(w http.ResponseWriter, r *http.Request, u store.U
 	}
 	available := make([]siteRow, 0, len(sites))
 	for _, row := range siteRows(sites) {
-		if row.SiteGroupID == 0 || row.SiteGroupID == id {
+		if !row.IsControl && (row.SiteGroupID == 0 || row.SiteGroupID == id) {
 			d.describe(&row)
 			available = append(available, row)
 		}

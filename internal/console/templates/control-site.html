@@ -1,0 +1,40 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading">
+  <h1>{{ title }}</h1>
+  <div class="row-actions">
+    {% if site.Domain %}<a class="button" href="/sites/{{ site.ID }}/https">HTTPS 与证书</a>{% endif %}
+    <a class="button" href="/sites">返回站点列表</a>
+  </div>
+</div>
+<form class="editor" id="site-settings" method="post" action="/sites/{{ site.ID }}" data-dirty-guard{% if error %} data-unsaved{% endif %}>
+  {% include "/csrf.html" %}
+  <div class="row-actions">
+    <strong>SELF 公开入口</strong>
+    {% if site.Enabled %}<span class="badge badge-ok">已启用</span>{% else %}<span class="badge">已停用</span>{% endif %}
+    <span class="help">由 <code>control.access_in_gateway</code> 控制，修改后需重启。</span>
+  </div>
+  {% if not site.Domain %}<p role="status" class="grant-caution">请先保存未被占用的入口域名，再重启控制面。</p>
+  {% elif control_issue %}<p role="status" class="grant-caution">{{ control_issue }}</p>{% endif %}
+  <label>主入口地址
+    <input type="url" required name="public_url" value="{{ site.PublicURL }}" placeholder="https://guard.example.net"{% if error_field == 'public_url' %} aria-invalid="true"{% endif %}>
+    <span class="help">OIDC 和通行密钥使用 <code>control.public_url</code>（{{ control_origin }}）。如需更改，请同步更新配置并重启控制面。</span>
+  </label>
+  <label>附加入口地址
+    <textarea name="aliases" rows="3" placeholder="https://alias.example.net"{% if error_field == 'aliases' %} aria-invalid="true"{% endif %}>{{ aliases }}</textarea>
+    <span class="help">每行一个 HTTP 或 HTTPS 入口地址，可包含端口。</span>
+  </label>
+  <label>访问日志
+    <select name="request_log_mode">
+      <option value="off"{% if site.RequestLogMode == "off" %} selected{% endif %}>不记录</option>
+      <option value="basic"{% if site.RequestLogMode == "basic" %} selected{% endif %}>基础信息</option>
+      <option value="detailed"{% if site.RequestLogMode == "detailed" %} selected{% endif %}>详细信息</option>
+    </select>
+  </label>
+  <div class="actions">
+    <a class="row-link" href="/access-logs?site_id={{ site.ID }}">查看访问日志</a>
+    <a class="button" href="/sites">取消</a>
+    <button class="primary">保存站点</button>
+  </div>
+</form>
+{% endblock %}
