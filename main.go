@@ -16,7 +16,7 @@ import (
 )
 
 // The release pipeline confirms that this version matches the Git tag.
-var version = "0.10.1"
+var version = "0.11.0"
 
 var errRestart = errors.New("HomeGuard restart requested")
 

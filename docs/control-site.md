@@ -36,6 +36,6 @@ ssh -N -L 127.0.0.1:28447:127.0.0.1:18447 user@主节点IP
 
 ## 升级与回退
 
-1. 从 0.9.0 升级时，先备份数据库、配置和密钥，停止旧控制面。按[部署指南](deployment.md)加载迁移环境，用新版程序执行 `homeguard migrate status`、`homeguard migrate up`、`homeguard migrate status`，确认 `version=36 dirty=false`。启动新版控制面后再按需开启网关入口。
+1. 从 0.9.0 升级到 0.10.x 时，先备份数据库、配置和密钥，停止旧控制面。按[部署指南](deployment.md)加载迁移环境，用 0.10.x 程序执行 `homeguard migrate status`、`homeguard migrate up`、`homeguard migrate status`，确认 `version=36 dirty=false`。启动新版控制面后再按需开启网关入口。升级至 0.11.0 时请参阅[版本 37 迁移指南](path-allowlist.md#升级与回退)。
 2. 只想停止通过网关提供控制面时，设置 `access_in_gateway = false` 并重启。独立控制端口、域名和 HTTPS 设置都会保留。停用期间 HTTP-01 无法通过该入口续期。
 3. 回退到 0.9.0 前，先恢复可用的控制面访问路径，停止新版并备份。数据库处于版本 36 时，使用 0.10.0 程序执行 `homeguard migrate down 1`，确认 `version=35 dirty=false`。回退会归档内置站点及其入口，解除站点证书绑定，保留证书和历史日志。旧程序无法识别 `access_in_gateway`，请在启动旧版前移除该字段。
