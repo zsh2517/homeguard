@@ -68,7 +68,13 @@ https_listen = "0.0.0.0:18449"
 
 在「域名管理」登记实际托管的 DNS 区域。例如将 `example.com` 交给账号 A，`lab.example.com` 交给账号 B。为 `nas.lab.example.com` 验证时，控制面按 DNS 标签边界为 `_acme-challenge.nas.lab.example.com` 选择最长匹配，使用 B。可显式登记通过 NS 委派的挑战区域，不会跟随 CNAME 改用其他账号。Dynadot 仅支持其托管域名下的挑战子记录，不支持把挑战名本身当成该服务商的区域根。
 
-控制面追加 TXT 并通过本机解析器检查传播，验证结束后按本次记录清理。分区 DNS、负缓存或公网传播延迟都可能导致验证失败。若签发期间异常停机，请核对残留 TXT，避免误删其他并行申请的记录。
+从 0.10.1 起，控制面写完本次订单所需的 TXT 后，按完整记录名分组，并行检查不同记录名，共用 12 分钟的传播等待时间。例如 `example.com` 和 `*.example.com` 都需要验证时，两条 TXT 都会追加到 `_acme-challenge.example.com`。每台返回有效权威应答的服务器都要在同一次应答中给出这两条值，其他 TXT 不影响判断。所有记录名就绪后才通知 Let’s Encrypt。若某个授权已被复用，只检查实际写入的值。
+
+控制面通过系统 DNS 查找托管区域的 NS 及其地址，优先向这些公网地址直接查询 TXT。直查使用出站 UDP 53，应答截断时改用 TCP 53。权威服务器只返回部分记录或明确表示记录不存在时，控制面会继续等待。
+
+只有找不到可用的权威服务器或本轮没有收到有效权威应答时，才回退到系统解析器。同名多值首次回退时，控制面会等到传播检查开始至少 5 秒后再查询，以降低缓存不完整结果的概率。回退后仍可能受本机或上游递归缓存影响。如果未查到可用的 NS 地址，等待期间每隔至少 30 秒会重试查找。
+
+验证结束后，控制面按本次写入的记录逐条清理。若签发期间异常停机，请核对残留 TXT，避免误删其他并行申请的记录。从 0.10.0 升级此修复只需更新控制面，无需迁移数据库或修改配置。
 
 ### HTTP-01
 
@@ -102,11 +108,16 @@ sudo journalctl -u homeguard.service --since '24 hours ago' --no-pager -o cat \
 | --- | --- |
 | `certificate.dns.resolve_failed` | 托管区域、服务商配置和密钥解密 |
 | `certificate.dns.append_failed` | 确认 `zone` 是实际托管区域，再看账号权限、网络、配额和服务商错误码 |
-| `certificate.dns.wait_failed` | 已提交 TXT，核对公网权威解析、本机解析器与负缓存 |
+| `certificate.dns.pending` | 对照 `source`、`matched_values` 和 `expected_values` 判断哪组 TXT 尚未齐全 |
+| `certificate.dns.wait_failed` | 核对托管区域和权威解析。若 `source=system`，再检查出站 DNS 连通性与递归缓存 |
 | `certificate.dns.cleanup_failed` | 核对删除权限及残留 TXT，保留仍用于其他申请的记录 |
 | `certificate.http.present_failed` | 站点是否启用、入口节点是否在线并确认挑战 |
 | `certificate.acme.obtain_failed` | 结合前序挑战结果和 CA 错误分类判断 |
 | `certificate.order.publish_pending` | 已保存签发结果，等待网关确认 |
+
+当 `source=authoritative` 时，`authoritative_replies` 表示本轮收到的有效权威应答数，`matched_values` 取这些应答中匹配数的最小值。例如 `matched_values=1 expected_values=2` 表示至少一份应答只包含本次申请所需的两条值中的一条。当 `source=system` 时，匹配数来自系统解析器。
+
+可在申请期间用 `dig +short NS example.com` 查看托管区域的 NS。如果其中一台是 `ns1.example.net`，执行 `dig +norecurse @ns1.example.net _acme-challenge.example.com TXT`，核对 `aa` 标志和应答，与本机 `dig _acme-challenge.example.com TXT` 比较。分享查询结果前请遮盖 TXT 值。
 
 四家 DNS 提供商均会记录操作阶段和结果。接口支持时附带 `http_status`、`remote_code` 和 `request_id`，便于对照服务商侧的操作审计。腾讯云即使返回 HTTP 200 也可能在业务响应中返回错误。记录名称和托管域名会出现在日志里，请按需限制日志访问。程序不会主动输出凭据、签名、挑战 TXT 值、私钥、原始请求或完整响应。
 
