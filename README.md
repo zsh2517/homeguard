@@ -66,6 +66,8 @@ npx --yes tailwindcss@3.4.17 -i internal/console/styles.css -o internal/console/
 
 ## 监听与站点
 
+完整配置可参考[主节点示例](homeguard-main.toml.example)和[从节点示例](homeguard-node.toml.example)。两份文件都逐项标明必填条件和省略时的行为，复制到 `homeguard.toml` 后请替换域名并设置对应环境变量。
+
 服务读取只读的 `homeguard.toml`。存在 `[control]` 时启动控制面，存在 `[gateway]` 且未设 `enabled = false` 时启动网关，至少需要其中一段。旧部署请将 `gateway.toml` 重命名为 `homeguard.toml`，把 `[data]` 改为 `[gateway]`，并补充节点凭据和控制面地址。两个组件合并部署的示例如下。
 
 ```toml

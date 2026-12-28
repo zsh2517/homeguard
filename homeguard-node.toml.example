@@ -1,0 +1,37 @@
+# HomeGuard 从节点 · 独立网关
+# 将本文件复制为工作目录下的 homeguard.toml，或用环境变量 GATEWAY_CONFIG 指定文件路径。
+# 在主节点「节点管理」创建独立节点，设置本机环境变量 HOMEGUARD_NODE_TOKEN，替换下方控制面域名。
+# 启动 homeguard serve 后，在主节点将站点分配给此节点。修改本文件后需重启。
+#
+# 从节点不配 [control] 和 [[external_oidc]]，无需数据库、SELF Token 或证书加密密钥。
+# 站点、证书和访问策略由控制面下发。使用泛解析证书时还需在证书详情页授权本节点。
+# LISTEN_ADDR 可省略，设置后会覆盖本机 gateway.listen，https_listen 保持不变。
+
+# 可省略整个 [app]，此时使用下列各项的默认值。
+[app]
+# 可选，默认 false。true 允许控制面向此节点分发新版程序，安装成功后会自动重启。
+allowUpgrade = false
+# 可选，默认 true。这里显式禁止控制面单独重启本节点，升级后的自动重启仍会执行。
+allowRestart = false
+
+# 从节点必填。若同时省略 [control] 和 [gateway]，程序会拒绝启动。
+[gateway]
+# 可选，默认 true。false 时忽略以下网关字段，不监听端口、不连接控制面，独立网关正常退出。
+enabled = true
+
+# 启用网关时必填。监听所有网卡的 HTTP 流量，包括 HTTP-01 验证和 HTTPS 跳转。
+listen = ":80"
+
+# 可选，须与 HTTP 监听地址分开。设置后接收已分配且获授权的站点证书和私钥，在本机终止 TLS。
+# 省略或留空时仅监听 HTTP，不接收私钥。由前置代理处理 HTTPS 时可省略。
+https_listen = ":443"
+
+# 启用网关时必填。使用从节点可达的控制面地址，不能带子路径、查询参数或片段。
+# 跨主机并启用 https_listen 时必须用 HTTPS，证书需受本机信任，入口需支持 HTTP/2 gRPC。
+# 也支持主机:端口简写，按 HTTP 连接。启用 https_listen 时明文连接仅允许回环 IP。
+control_url = "https://guard.example.com"
+
+# 启用网关时必填。每个节点使用各自的 Token，同一身份只允许一个活动连接。
+# 可以直接填写 Token 或按下例引用整个环境变量。引用的变量未设置、为空或值含空白时加载失败。
+# 在控制面轮换 Token 后，同步更新本机环境变量并重启。
+control_token = "${HOMEGUARD_NODE_TOKEN}"

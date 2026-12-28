@@ -1,0 +1,84 @@
+# HomeGuard 主节点 · 同一进程运行控制面和 SELF 网关
+# 将本文件复制为工作目录下的 homeguard.toml，或用环境变量 GATEWAY_CONFIG 指定文件路径。
+# 替换 guard.example.com，配置下列环境变量，再启动 homeguard serve。修改文件后需重启。
+#
+#   DATABASE_URL              必填，已完成迁移的 PostgreSQL 运行账号连接串。
+#   HOMEGUARD_SELF_TOKEN      本例必填，生成一次随机值，如 openssl rand -hex 32。
+#   HOMEGUARD_CERTIFICATE_KEY 本例必填，首次启用时用 openssl rand -base64 32 生成一次，单独备份。
+#
+# 只有 self_token、control_token、certificate_aes_key 支持整字段引用 "${变量名}"。
+# 也可直接填写值。使用引用时，变量未设置、为空或值中含空白字符都会导致配置加载失败。
+# LISTEN_ADDR 可省略，设置后会覆盖控制面 HTTP 监听地址。若原本共用 HTTP 地址，网关也一起覆盖。
+#
+# 首次配置可在主节点打开 http://127.0.0.1:18447/login，或通过 SSH 隧道访问。
+# 在「站点管理」置顶的 HomeGuard 控制面条目核对域名，打开「HTTPS 与证书」申请或绑定证书。
+# 配置泛解析证书时需授权 SELF。确认 HTTPS 可用后开启强制跳转。单独监听 443 不会自动签发证书。
+
+# 可省略整个 [app]，此时使用下列各项的默认值。这里的权限只约束网关接受的远程操作。
+[app]
+# 可选，默认 false。允许接收控制面下发的程序更新。更新成功后会重启，不受 allowRestart 限制。
+allowUpgrade = false
+# 可选，默认 true。这里显式关闭网关的远程重启，控制面自身的维护入口仍可用。
+allowRestart = false
+
+# 主节点必填。省略整个 [control] 后仅运行网关，需同时去掉 [[external_oidc]] 并改用从节点配置。
+[control]
+# 必填，独立的明文 HTTP 管理端口。本例仅允许本机访问，网关域名或证书异常时可走 SSH 隧道。
+# 例如在自己的电脑执行 ssh -N -L 127.0.0.1:28447:127.0.0.1:18447 user@主节点IP
+# 然后打开 http://127.0.0.1:28447/login。保留独立端口，避免将明文管理端口直接暴露到公网。
+listen = "127.0.0.1:18447"
+
+# 必填，控制面的规范地址，含协议和域名，非默认端口需写明。不能带子路径、查询参数或片段。
+# 用于 OIDC、通行密钥和安装链接。首次创建控制面站点时以此值初始化主入口。
+# 以后变更域名需同步修改这里和站点入口，重启不会覆盖已保存的站点设置。
+public_url = "https://guard.example.com"
+
+# 本例必填，须与下方 control_token 相同。省略或留空时保留节点 ID 1，但拒绝 SELF 身份连接。
+self_token = "${HOMEGUARD_SELF_TOKEN}"
+
+# 可选，默认 false。设为 true 后由本机 SELF 网关公开控制面入口，保留控制面自身登录。
+# 要求在同一进程启用 [gateway]，且两处 Token 相同并非空。
+# 省略或关闭时，本例仍可通过独立管理端口访问。开关由此处控制，网页可修改入口域名及日志。
+access_in_gateway = true
+
+# 使用内置证书管理时必填，值为 32 字节随机密钥的 Base64 编码。只保存在控制面。
+# 省略或留空会关闭证书管理。仍有 HTTPS 绑定、待切换或强制跳转时移除密钥，或改用错误密钥，
+# 控制面会拒绝启动。已有部署请沿用原密钥。
+certificate_aes_key = "${HOMEGUARD_CERTIFICATE_KEY}"
+
+# 可选，默认 false，使用 Let's Encrypt 正式环境。true 使用测试环境，证书不受常规客户端信任。
+# 两个环境分别保存证书和站点绑定，切换环境会影响整个控制面。
+acme_staging = false
+
+# 自托管入口需要本段。省略整个 [gateway] 时仅运行控制面。
+[gateway]
+# 可选，默认 true。false 停止本机网关监听和连接，以下网关字段可省略，独立管理端口仍可用。
+enabled = true
+
+# 启用网关时必填。监听所有网卡的 HTTP 流量，包括 HTTP-01 验证和 HTTPS 跳转。
+listen = ":80"
+
+# 可选，省略或留空时不监听 HTTPS，也不接收站点私钥。须与两个 HTTP 监听地址分开。
+https_listen = ":443"
+
+# 启用网关时必填，即使自动本机连接也会校验。可填 HTTP(S) 地址，或按 HTTP 解释的主机:端口。
+# 开启 access_in_gateway 且满足本机 SELF 条件时自动连接当前进程已绑定的控制面监听地址，
+# 无需先解析公网域名或取得证书。其他情况下按此地址连接。
+# 设置 https_listen 后，control_url 必须用 HTTPS 或明文 HTTP 加回环 IP。
+control_url = "http://127.0.0.1:18447"
+
+# 启用网关时必填。SELF 使用上方 self_token 的同一个值，其他节点各用自己的 Token。
+control_token = "${HOMEGUARD_SELF_TOKEN}"
+
+# 可选。省略全部 [[external_oidc]] 时不提供第三方 OIDC 登录。每个提供方各写一段。
+# 启用本例时取消以下六行配置的注释，并在提供方登记与 public_url 和 id 对应的回调地址
+# https://guard.example.com/login/external/family/callback
+# 用户还需在「我的账户」中配置邮箱并启用相应登录方式。
+#
+# [[external_oidc]]
+# id = "family"                               # 必填，唯一，1 至 48 位。用小写字母或数字开头，后续还可含 _ 和 -。
+# name = "家庭账号"                           # 必填，登录页显示名称。
+# issuer = "https://id.example.com"           # 必填，提供方的签发者地址。仅 localhost 或回环 IP 可用 HTTP。
+# client_id = "homeguard"                     # 必填，在提供方注册的客户端 ID。
+# client_secret_env = "HOMEGUARD_OIDC_SECRET" # 可选，填写环境变量名。省略时按无密钥客户端登录。
+# 如果填写了 client_secret_env，授权码交换时才读取该变量，缺失或为空会导致该提供方登录失败。
