@@ -13,16 +13,17 @@ import (
 // Site origins are shared by staging and production. Both save paths lock
 // the site row first so an origin edit cannot race with enabling redirects.
 func validateSiteHTTPSChanges(ctx context.Context, tx *sql.Tx, site Site) error {
-	rows, err := tx.QueryContext(ctx, `SELECT h.force_https OR h.pending_force_https, to_json(c.domains)
-        FROM site_https h LEFT JOIN certificates c ON c.id=h.pending_certificate_id WHERE h.site_id=$1`, site.ID)
+	rows, err := tx.QueryContext(ctx, `SELECT h.force_https OR h.pending_force_https, to_json(c.domains), to_json(bound.domains)
+        FROM site_https h LEFT JOIN certificates c ON c.id=h.pending_certificate_id
+        LEFT JOIN certificates bound ON $2 AND bound.id=h.certificate_id WHERE h.site_id=$1`, site.ID, site.IsControl)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var forced bool
-		var pending []byte
-		if err = rows.Scan(&forced, &pending); err != nil {
+		var pending, active []byte
+		if err = rows.Scan(&forced, &pending, &active); err != nil {
 			return err
 		}
 		if forced {
@@ -39,6 +40,16 @@ func validateSiteHTTPSChanges(ctx context.Context, tx *sql.Tx, site Site) error 
 			}
 			if !CertificateCovers(domains, site.Domain) {
 				return certInput("待切换的证书不覆盖新主域名，请先在 HTTPS 设置中取消待切换")
+			}
+		}
+		// A domain edit must not silently detach the controller's live TLS key.
+		if len(active) > 0 {
+			var domains []string
+			if err = json.Unmarshal(active, &domains); err != nil {
+				return err
+			}
+			if !CertificateCovers(domains, site.Domain) {
+				return certInput("已绑定的证书不覆盖控制面新主域名，请先在 HTTPS 设置中更换或解绑证书")
 			}
 		}
 	}
@@ -63,6 +74,9 @@ func (c *CertificateStore) bindSite(ctx context.Context, tx *sql.Tx, b SiteHTTPS
 	err := tx.QueryRowContext(ctx, "SELECT domain FROM sites WHERE id=$1 AND deleted_at IS NULL FOR UPDATE", b.SiteID).Scan(&domain)
 	if err != nil {
 		return err
+	}
+	if domain == "" {
+		return certInput("请先为控制面配置主入口地址")
 	}
 	if b.ForceHTTPS {
 		var insecure bool

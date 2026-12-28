@@ -28,6 +28,9 @@ func (v *Site) prepareCopy(ctx context.Context, tx *sql.Tx, old *Site, copyKey b
 	if err != nil {
 		return err
 	}
+	if source.IsControl {
+		return fmt.Errorf("%w: 控制面入口不可复制", ErrBadInput)
+	}
 	if c.Access {
 		old.Policy, old.UserAuth, old.PasswordAuth = source.PrivateAccess()
 		if v.AllowedUserIDs == nil {

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 type Site struct {
 	Copy                   *SiteCopy        `json:"-"`
 	ID                     int64            `json:"id"`
+	IsControl              bool             `json:"is_control,omitempty"`
 	Name                   string           `json:"name"`
 	Domain                 string           `json:"domain"`
 	PublicURL              string           `json:"public_url"`
@@ -56,6 +58,9 @@ type privateAccess struct {
 // PrivateAccess supplies the editor's private controls even for a public site.
 // Old public rows with no login preferences start with a restricted allowlist.
 func (v Site) PrivateAccess() (policy string, user, password bool) {
+	if v.IsControl {
+		return "public", false, false
+	}
 	if v.Policy != "public" {
 		return v.Policy, v.UserAuth, v.PasswordAuth
 	}
@@ -140,11 +145,7 @@ type AliasError struct {
 func (e *AliasError) Error() string { return e.Err.Error() }
 func (e *AliasError) Unwrap() error { return e.Err }
 
-func (v *Site) Normalize(controlDomain string) error {
-	v.Name = strings.TrimSpace(v.Name)
-	if v.Name == "" || len(v.Name) > 160 {
-		return errors.New("site name must contain 1 to 160 bytes")
-	}
+func (v *Site) normalizeOrigins(controlDomain string) error {
 	var err error
 	v.Domain, v.PublicURL, err = normalizeOrigin(v.PublicURL, controlDomain)
 	if err != nil {
@@ -165,6 +166,17 @@ func (v *Site) Normalize(controlDomain string) error {
 			aliases = append(aliases, origin)
 		}
 		v.Aliases = aliases
+	}
+	return nil
+}
+
+func (v *Site) Normalize(controlDomain string) error {
+	v.Name = strings.TrimSpace(v.Name)
+	if v.Name == "" || len(v.Name) > 160 {
+		return errors.New("site name must contain 1 to 160 bytes")
+	}
+	if err := v.normalizeOrigins(controlDomain); err != nil {
+		return err
 	}
 	upstream, err := url.Parse(v.UpstreamURL)
 	if err != nil || (upstream.Scheme != "http" && upstream.Scheme != "https") || !validHost(upstream) || upstream.RawQuery != "" || upstream.ForceQuery || upstream.Fragment != "" {
@@ -244,7 +256,7 @@ func validateRequestLogMode(mode string) error {
 const siteSettings = `s.upstream_url,s.policy,s.enabled,s.insecure_skip_verify,s.upstream_host_mode,s.upstream_host,
 	s.user_auth,s.password_auth,s.access_log_mode,s.identity_headers,s.identity_key_cipher,
 	COALESCE((SELECT show_site_name_on_error FROM system_misc WHERE singleton),false),
-	s.request_log_mode,COALESCE(sg.id,0),COALESCE(sg.policy,''),COALESCE(sg.user_auth,false),COALESCE(sg.password_auth,false)`
+	s.request_log_mode,s.is_control,COALESCE(sg.id,0),COALESCE(sg.policy,''),COALESCE(sg.user_auth,false),COALESCE(sg.password_auth,false)`
 const siteGroupJoin = ` LEFT JOIN site_groups sg ON sg.id=s.site_group_id AND sg.deleted_at IS NULL `
 const siteUserGroupIDsSQL = `(SELECT COALESCE(json_agg(user_group_id ORDER BY user_group_id),'[]') FROM site_user_groups WHERE site_id=s.id)`
 const siteColumns = "s.id,s.name,s.domain,s.public_url," + siteSettings
@@ -259,7 +271,7 @@ func scanSite(row interface{ Scan(...any) error }, withAliases, withSummary bool
 	var group SiteGroup
 	var aliases, ids, usernames, identityHeaders, nodeIDs, userGroups []byte
 	dest := []any{&v.ID, &v.Name, &v.Domain, &v.PublicURL, &v.UpstreamURL, &v.Policy, &v.Enabled, &v.InsecureSkipVerify, &v.UpstreamHostMode, &v.UpstreamHost, &v.UserAuth, &v.PasswordAuth, &v.AccessLogMode, &identityHeaders, &v.identityKeyCipher, &v.ShowSiteNameOnError}
-	dest = append(dest, &v.RequestLogMode, &group.ID, &group.Policy, &group.UserAuth, &group.PasswordAuth)
+	dest = append(dest, &v.RequestLogMode, &v.IsControl, &group.ID, &group.Policy, &group.UserAuth, &group.PasswordAuth)
 	if withAliases {
 		dest = append(dest, &aliases)
 	}
@@ -321,7 +333,7 @@ func (s *Store) SiteForEdit(ctx context.Context, id int64) (Site, error) {
 }
 
 func (s *Store) Sites(ctx context.Context) ([]Site, error) {
-	rows, err := s.DB.QueryContext(ctx, managedSites+" ORDER BY s.id")
+	rows, err := s.DB.QueryContext(ctx, managedSites+" ORDER BY s.is_control DESC,s.id")
 	if err != nil {
 		return nil, err
 	}
@@ -345,7 +357,7 @@ func (s *Store) SiteByDomain(ctx context.Context, domain string) (Site, error) {
 func (s *Store) SiteByID(ctx context.Context, id int64) (Site, error) {
 	return scanSite(s.DB.QueryRowContext(ctx, `SELECT `+siteColumns+`,
 		(SELECT COALESCE(json_agg(origin ORDER BY position),'[]'::json) FROM site_origins WHERE site_id=s.id AND deleted_at IS NULL AND position>0)
-		FROM sites s `+siteGroupJoin+`WHERE s.id=$1 AND s.deleted_at IS NULL AND s.enabled`, id), true, false)
+		FROM sites s `+siteGroupJoin+`WHERE s.id=$1 AND s.deleted_at IS NULL AND s.enabled AND NOT s.is_control`, id), true, false)
 }
 
 func (s *Store) SaveSite(ctx context.Context, v Site) (Site, error) {
@@ -379,6 +391,9 @@ func (v *Site) resolveAccess(old Site, userAuth, passwordAuth *bool) {
 // Older API clients omit these flags. Preserve stored settings on edit
 // and use the original account-based authentication when creating a site.
 func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth *bool) (Site, error) {
+	if v.IsControl {
+		return Site{}, fmt.Errorf("%w: 请通过控制面入口设置修改内置站点", ErrBadInput)
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return Site{}, err
@@ -396,7 +411,7 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 	}
 	if v.ID != 0 {
 		err = tx.QueryRowContext(ctx, `SELECT s.policy,s.user_auth,s.password_auth,s.access_log_mode,s.request_log_mode,COALESCE(s.site_group_id,0),`+privateColumns+`
-			FROM sites s WHERE s.id=$1 AND s.deleted_at IS NULL FOR UPDATE`, v.ID).Scan(
+			FROM sites s WHERE s.id=$1 AND s.deleted_at IS NULL AND NOT s.is_control FOR UPDATE`, v.ID).Scan(
 			&old.Policy, &old.UserAuth, &old.PasswordAuth, &old.AccessLogMode, &old.RequestLogMode, &old.SiteGroupID, &old.private.policy, &old.private.user, &old.private.password)
 		if err != nil {
 			return Site{}, err
@@ -531,31 +546,7 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 			return Site{}, err
 		}
 	}
-	if v.Aliases == nil {
-		v.Aliases = []string{}
-	}
-	origins := append([]string{v.PublicURL}, v.Aliases...)
-	domains := make([]string, 0, len(origins))
-	for _, origin := range origins {
-		u, err := url.Parse(origin)
-		if err != nil {
-			return Site{}, err
-		}
-		domains = append(domains, u.Hostname())
-	}
-	// Archive only changed entries. Editing an unrelated setting preserves
-	// the original rows, including their IDs and active uniqueness leases.
-	const suppliedOrigins = "unnest($2::text[], $3::text[]) WITH ORDINALITY o(domain,origin,n)"
-	if _, err = tx.ExecContext(ctx, `UPDATE site_origins active SET deleted_at=now()
-		WHERE active.site_id=$1 AND active.deleted_at IS NULL AND NOT EXISTS (
-			SELECT FROM `+suppliedOrigins+` WHERE (o.domain,o.origin,o.n-1)=(active.domain,active.origin,active.position))`,
-		v.ID, domains, origins); err != nil {
-		return Site{}, err
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO site_origins(site_id,domain,origin,position)
-		SELECT $1,o.domain,o.origin,o.n-1 FROM `+suppliedOrigins+` WHERE NOT EXISTS (
-			SELECT FROM site_origins active WHERE active.site_id=$1 AND active.domain=o.domain AND active.deleted_at IS NULL)`,
-		v.ID, domains, origins); err != nil {
+	if err = v.saveOrigins(ctx, tx); err != nil {
 		return Site{}, err
 	}
 	if replaceGrants {
@@ -584,6 +575,35 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 	return v, audit.CommitManagement(ctx, tx, v.ID, v.ID, v.Name)
 }
 
+func (v *Site) saveOrigins(ctx context.Context, tx *sql.Tx) error {
+	if v.Aliases == nil {
+		v.Aliases = []string{}
+	}
+	origins := append([]string{v.PublicURL}, v.Aliases...)
+	domains := make([]string, 0, len(origins))
+	for _, origin := range origins {
+		u, err := url.Parse(origin)
+		if err != nil {
+			return err
+		}
+		domains = append(domains, u.Hostname())
+	}
+	// Archive only changed entries. Editing an unrelated setting preserves
+	// the original rows, including their IDs and active uniqueness leases.
+	const suppliedOrigins = "unnest($2::text[], $3::text[]) WITH ORDINALITY o(domain,origin,n)"
+	if _, err := tx.ExecContext(ctx, `UPDATE site_origins active SET deleted_at=now()
+		WHERE active.site_id=$1 AND active.deleted_at IS NULL AND NOT EXISTS (
+			SELECT FROM `+suppliedOrigins+` WHERE (o.domain,o.origin,o.n-1)=(active.domain,active.origin,active.position))`,
+		v.ID, domains, origins); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO site_origins(site_id,domain,origin,position)
+		SELECT $1,o.domain,o.origin,o.n-1 FROM `+suppliedOrigins+` WHERE NOT EXISTS (
+			SELECT FROM site_origins active WHERE active.site_id=$1 AND active.domain=o.domain AND active.deleted_at IS NULL)`,
+		v.ID, domains, origins)
+	return err
+}
+
 func (s *Store) DeleteSite(ctx context.Context, id int64) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -594,7 +614,7 @@ func (s *Store) DeleteSite(ctx context.Context, id int64) error {
 		return err
 	}
 	var name string
-	if err = tx.QueryRowContext(ctx, "UPDATE sites SET deleted_at=now(),enabled=false WHERE id=$1 AND deleted_at IS NULL RETURNING name", id).Scan(&name); err != nil {
+	if err = tx.QueryRowContext(ctx, "UPDATE sites SET deleted_at=now(),enabled=false WHERE id=$1 AND deleted_at IS NULL AND NOT is_control RETURNING name", id).Scan(&name); err != nil {
 		return err
 	}
 	for _, query := range []string{
@@ -617,7 +637,7 @@ func (s *Store) DeleteSite(ctx context.Context, id int64) error {
 func (s *Store) CanAccess(ctx context.Context, siteID, userID int64) (bool, error) {
 	var allowed bool
 	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM sites s JOIN users u ON u.id=$2 AND u.deleted_at IS NULL AND u.enabled
-        `+siteGroupJoin+` WHERE s.id=$1 AND s.deleted_at IS NULL AND s.enabled AND
+        `+siteGroupJoin+` WHERE s.id=$1 AND s.deleted_at IS NULL AND s.enabled AND NOT s.is_control AND
         (s.policy='public' OR sg.policy='public' OR site_account_allowed(s.id,u.id)))`, siteID, userID).Scan(&allowed)
 	return allowed, err
 }

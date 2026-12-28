@@ -303,7 +303,7 @@ func (s *Store) SaveSiteGroupAPI(ctx context.Context, g SiteGroup, user, passwor
 
 func assignSites(ctx context.Context, tx *sql.Tx, id int64, ids []int64) error {
 	var count int
-	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT id FROM sites WHERE id=ANY($2::bigint[]) AND deleted_at IS NULL
+	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT id FROM sites WHERE id=ANY($2::bigint[]) AND deleted_at IS NULL AND NOT is_control
  AND (site_group_id IS NULL OR site_group_id=$1) ORDER BY id FOR UPDATE) live`, id, ids).Scan(&count)
 	if err != nil {
 		return err

@@ -114,11 +114,11 @@ func (o passwordOwner) column() string {
 	return "site_id"
 }
 
-func (o passwordOwner) table() string {
+func (o passwordOwner) activeOwnerSQL() string {
 	if o.group {
-		return "site_groups"
+		return "SELECT id FROM site_groups WHERE id=$1 AND deleted_at IS NULL FOR SHARE"
 	}
-	return "sites"
+	return "SELECT id FROM sites WHERE id=$1 AND deleted_at IS NULL AND NOT is_control FOR SHARE"
 }
 
 func (o passwordOwner) auditSite() int64 {
@@ -210,7 +210,7 @@ func (s *Store) createPassword(ctx context.Context, o passwordOwner, name, passw
 	}
 	defer tx.Rollback()
 	p, err := scanPassword(tx.QueryRowContext(ctx, `INSERT INTO site_passwords(`+o.column()+`,name,lookup_hash,ciphertext,expires_at)
-        SELECT active.id,$2,$3,$4,$5 FROM (SELECT id FROM `+o.table()+` WHERE id=$1 AND deleted_at IS NULL FOR SHARE) active
+        SELECT active.id,$2,$3,$4,$5 FROM (`+o.activeOwnerSQL()+`) active
         RETURNING `+passwordColumns, o.id, name, hash, sealed, expiresAt))
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.Code == "23505" {

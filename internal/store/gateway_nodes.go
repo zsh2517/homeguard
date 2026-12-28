@@ -219,9 +219,12 @@ func (s *Store) TouchNode(ctx context.Context, id int64) error {
 	return s.DB.QueryRowContext(ctx, "UPDATE gateway_nodes SET last_seen=clock_timestamp() WHERE id=$1 AND deleted_at IS NULL RETURNING id", id).Scan(&found)
 }
 
+// Recheck SELF at read time too. A stale assignment must never publish the
+// controller's route or TLS key to a remote gateway.
+const siteNodeScope = `(NOT s.is_control OR a.node_id=1)`
 const nodeAssignment = `EXISTS (
 	SELECT FROM site_gateway_nodes a JOIN gateway_nodes n ON a.node_id=n.id
-	WHERE a.site_id=s.id AND a.node_id=$1 AND a.deleted_at IS NULL AND n.deleted_at IS NULL)`
+	WHERE a.site_id=s.id AND a.node_id=$1 AND a.deleted_at IS NULL AND n.deleted_at IS NULL AND ` + siteNodeScope + `)`
 
 // NodeProxySites reads the node and its assigned public origins in one snapshot.
 // Disabled sites may be provisioned at the front proxy before they are enabled.
@@ -230,11 +233,11 @@ func (s *Store) NodeProxySites(ctx context.Context, id int64) (GatewayNode, []Si
 	var origins []byte
 	err := s.DB.QueryRowContext(ctx, `SELECT n.id, n.name, (
 		SELECT COALESCE(json_agg(site ORDER BY site.name,site.id),'[]'::json) FROM (
-			SELECT s.id,s.name,s.enabled,s.domain,s.public_url,
+			SELECT s.id,s.name,s.is_control,s.enabled,s.domain,s.public_url,
 				(SELECT COALESCE(json_agg(o.origin ORDER BY o.position),'[]'::json)
 				 FROM site_origins o WHERE o.site_id=s.id AND o.deleted_at IS NULL AND o.position>0) AS aliases
 			FROM site_gateway_nodes a JOIN sites s ON s.id=a.site_id
-			WHERE a.node_id=n.id AND a.deleted_at IS NULL AND s.deleted_at IS NULL
+			WHERE a.node_id=n.id AND a.deleted_at IS NULL AND s.deleted_at IS NULL AND s.domain<>'' AND `+siteNodeScope+`
 		) site)
 		FROM gateway_nodes n WHERE n.id=$1 AND n.deleted_at IS NULL`, id).Scan(&node.ID, &node.Name, &origins)
 	if err != nil {
@@ -246,9 +249,10 @@ func (s *Store) NodeProxySites(ctx context.Context, id int64) (GatewayNode, []Si
 }
 
 func (s *Store) NodeSites(ctx context.Context, id int64) ([]Site, error) {
+	// Even when disabled, a control domain must never reach a fallback origin.
 	rows, err := s.DB.QueryContext(ctx, "SELECT "+siteColumns+`,
 		(SELECT COALESCE(json_agg(origin ORDER BY position),'[]'::json) FROM site_origins WHERE site_id=s.id AND deleted_at IS NULL AND position>0)
-		FROM sites s `+siteGroupJoin+`WHERE s.enabled AND s.deleted_at IS NULL AND `+nodeAssignment+" ORDER BY s.id", id)
+		FROM sites s `+siteGroupJoin+`WHERE (s.enabled OR (s.is_control AND s.domain<>'')) AND s.deleted_at IS NULL AND `+nodeAssignment+" ORDER BY s.id", id)
 	if err != nil {
 		return nil, err
 	}
@@ -267,13 +271,13 @@ func (s *Store) NodeSites(ctx context.Context, id int64) ([]Site, error) {
 func (s *Store) NodeSiteByDomain(ctx context.Context, id int64, domain string) (Site, error) {
 	return scanSite(s.DB.QueryRowContext(ctx, `SELECT s.id,s.name,o.domain,o.origin,`+siteSettings+`
 		FROM site_origins o JOIN sites s ON s.id=o.site_id `+siteGroupJoin+`
-		WHERE o.domain=$2 AND o.deleted_at IS NULL AND s.deleted_at IS NULL AND s.enabled AND `+nodeAssignment,
+		WHERE o.domain=$2 AND o.deleted_at IS NULL AND s.deleted_at IS NULL AND s.enabled AND NOT s.is_control AND `+nodeAssignment,
 		id, strings.ToLower(strings.TrimSuffix(domain, "."))), false, false)
 }
 
 const siteNodeIDs = `(SELECT COALESCE(json_agg(a.node_id ORDER BY a.node_id),'[]'::json)
 	FROM site_gateway_nodes a JOIN gateway_nodes n ON n.id=a.node_id
-	WHERE a.site_id=s.id AND a.deleted_at IS NULL AND n.deleted_at IS NULL)`
+	WHERE a.site_id=s.id AND a.deleted_at IS NULL AND n.deleted_at IS NULL AND ` + siteNodeScope + `)`
 
 func setSiteNodes(ctx context.Context, tx *sql.Tx, siteID int64, ids []int64) error {
 	res, err := tx.ExecContext(ctx, `INSERT INTO site_gateway_nodes(site_id,node_id)
