@@ -53,18 +53,19 @@ func TestRequestLogTemplateAndCleanup(t *testing.T) {
 		AuthResult: "success", ResponseBytes: 2048, DurationUS: 14800,
 	}}
 	basic := presentRequest(row)
+	exception := presentRequest(accesslog.Row{Entry: accesslog.Entry{AuthMethod: "public", AuthResult: "success", Reason: "path_allowlist"}})
 	row.Details = &accesslog.Details{Upstream: "upstream.test", UpstreamStatus: 201, HeaderUS: 7300}
 	w := httptest.NewRecorder()
 	err = renderer.Render(w, 200, "access-logs.html", map[string]any{
 		"user": admin, "section": "access-logs", "title": "访问日志", "filter": accesslog.Filter{},
-		"entries": []requestLogEntry{basic, presentRequest(row)}, "methods": requestAuthMethods, "results": requestAuthResults,
+		"entries": []requestLogEntry{basic, presentRequest(row), exception}, "methods": requestAuthMethods, "results": requestAuthResults,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	body := w.Body.String()
 	for _, want := range []string{"快捷时间", "/access-logs/cleanup", "/audit?session=" + row.SessionRef, "read-only #7",
-		"2.0 KiB", "14.8 ms", "7.3 ms", "GET nas.test/reports", "upstream.test", "&lt;script&gt;"} {
+		"2.0 KiB", "14.8 ms", "7.3 ms", "GET nas.test/reports", "upstream.test", "&lt;script&gt;", "公开 · 放行 · 命中路径白名单"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}

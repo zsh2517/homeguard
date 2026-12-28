@@ -6,6 +6,8 @@
   const count = document.getElementById('grant-count')
   const caution = document.getElementById('grant-caution')
   const groupPicker = fields.site_group_id
+  const paths = fields.path_allowlist
+  let hasPathRules = false
   const split = values => values?.split(' ').filter(Boolean) || []
   const userChoices = new Map()
   const groupChoices = new Map()
@@ -97,7 +99,10 @@
     preview.replaceChildren()
     line(groupEditor ? '组内授权' : '本站授权', describe(local))
     if (inherited) line('继承授权', inherited.name + ' · ' + describe(inherited))
-    line(groupEditor ? '组授予的范围' : '最终范围', methods.join(' 或 ') || '暂无可用的访问方式', true)
+    hasPathRules = !!paths?.value.trim()
+    const hasExceptions = !publicAccess && hasPathRules
+    if (hasExceptions) line('白名单路径', '所有访客无需登录即可访问')
+    line(groupEditor ? '组授予的范围' : hasExceptions ? '其他路径' : '最终范围', methods.join(' 或 ') || '暂无可用的访问方式', true)
     preview.hidden = false
     document.querySelector('.grant-fallback')?.setAttribute('hidden', '')
     const messages = []
@@ -156,11 +161,17 @@
       changes.push('本次对已隐藏选项的修改不会保存。登录方式、用户范围或指定名单将沿用上次保存的设置。')
     }
     if (fields.visibility.value === 'public' && (!startedPublic || isNew || retry)) changes.push('公开后，访客无需登录即可访问站点。')
+    if (!isPublic && paths?.value.trim() && (retry || startedPublic || paths.value !== paths.defaultValue)) {
+      changes.push('匹配白名单的路径将免网关登录，包括 POST、DELETE 等请求。')
+    }
     if (fields.visibility.value === 'private' && fields.user_auth.checked && fields.policy.value === 'authenticated' &&
         (retry || !fields.user_auth.defaultChecked || !fields.policy.selectedOptions[0].defaultSelected)) changes.push('所有已登录用户均可访问。原指定名单继续保留。')
     settings.dataset.permissionConfirm = changes.concat(warnings()).join('\n')
   })
   function refresh() { sync(); warnings() }
+  paths?.addEventListener('input', () => {
+    if (!!paths.value.trim() !== hasPathRules) warnings()
+  })
   addEventListener('change', e => {
     if (e.target.form === settings && e.target.matches('select,[type=checkbox],[type=radio]')) refresh()
   })

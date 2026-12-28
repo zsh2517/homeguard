@@ -70,6 +70,12 @@
     <p class="help" role="status">{% if users or user_groups %}未找到匹配的用户或用户组{% else %}暂无可选用户或用户组{% endif %}</p>
   </div>
 </div>
+{% if not group_editor %}
+<label>路径白名单
+  <textarea form="site-settings" name="path_allowlist" id="path-allowlist" rows="3" spellcheck="false" aria-describedby="path-allowlist-help" placeholder="^/api/member/pricing$">{{ site.PathAllowlist }}</textarea>
+  <span class="help" id="path-allowlist-help">每行一条 Go 正则表达式，匹配以 / 开头的路径，不含查询参数。用 ^ 和 $ 限定整条路径。命中任一规则时，所有请求方法均免网关登录。</span>
+</label>
+{% endif %}
 <dl id="permission-preview" class="permission-preview" aria-live="polite" data-password-count="{{ site.ActivePasswordCount }}" hidden></dl>
 <p role="status" class="grant-caution" id="grant-caution" hidden></p>
 <script defer src="/assets/permissions.js"></script>

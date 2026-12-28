@@ -133,6 +133,7 @@ var auditExplanations = map[string]string{
 	"consent_denied": "用户拒绝授权", "method_disabled": "登录方式已关闭",
 	"captcha_required": "需要人机验证", "captcha_unavailable": "人机验证暂不可用",
 	"login_required": "需要登录", "authentication_required": "需要身份验证",
+	"path_allowlist": "命中路径白名单",
 	"admin_required": "需要管理员权限", "unavailable": "服务暂不可用",
 }
 

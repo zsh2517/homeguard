@@ -42,7 +42,7 @@ func TestControlSiteForm(t *testing.T) {
 			t.Errorf("control editor missing %q", value)
 		}
 	}
-	for _, name := range []string{"enabled", "visibility", "policy", "site_group_id", "allowed_user_ids", "password_auth", "user_auth", "access_log_mode", "upstream_url", "node_ids", "identity_headers_enabled"} {
+	for _, name := range []string{"enabled", "visibility", "policy", "site_group_id", "allowed_user_ids", "password_auth", "user_auth", "path_allowlist", "access_log_mode", "upstream_url", "node_ids", "identity_headers_enabled"} {
 		if strings.Contains(body, `name="`+name+`"`) {
 			t.Errorf("editor exposed %s", name)
 		}

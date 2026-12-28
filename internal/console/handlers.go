@@ -638,6 +638,7 @@ func submittedAliases(form url.Values) []string {
 
 func submittedSite(form url.Values, id int64) (store.Site, error) {
 	v := store.Site{ID: id, Name: form.Get("name"), PublicURL: form.Get("public_url"), UpstreamURL: form.Get("upstream_url"), UpstreamHostMode: form.Get("upstream_host_mode"), UpstreamHost: form.Get("upstream_host"), Policy: form.Get("policy"), Enabled: form.Has("enabled"), InsecureSkipVerify: form.Has("insecure_skip_verify")}
+	v.PathAllowlist, v.PathAllowlistSet = form.Get("path_allowlist"), form.Has("path_allowlist")
 	if form.Has("copy_source_id") {
 		source, err := strconv.ParseInt(form.Get("copy_source_id"), 10, 64)
 		if err != nil || id != 0 || source < 1 {
@@ -792,6 +793,7 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 	}
 	copying := openCopy || v.Copy != nil
 	var copyKeyAvailable bool
+	var copyPathAllowlist string
 	if id > 0 {
 		copyKeyAvailable = stored.IdentityHeaders != nil && stored.IdentityHeaders.HasKey
 		if r.Method != http.MethodPost {
@@ -822,6 +824,9 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 		if v.RequestLogMode == "" {
 			v.RequestLogMode = stored.RequestLogMode
 		}
+		if !copying && !v.PathAllowlistSet {
+			v.PathAllowlist = stored.PathAllowlist
+		}
 		if v.AllowedUserIDs == nil {
 			v.AllowedUserIDs = stored.AllowedUserIDs
 		}
@@ -841,6 +846,9 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 		v.ID = 0
 		action, title = "/sites", "复制新建站点"
 		if openCopy {
+			// A new origin must not inherit anonymous access by default.
+			copyPathAllowlist = v.PathAllowlist
+			v.PathAllowlist, v.PathAllowlistSet = "", false
 			v.Name += "（副本）"
 			v.Copy = &store.SiteCopy{SourceID: id, Access: true, IdentityKey: copyKeyAvailable}
 		}
@@ -882,7 +890,13 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 			}
 		}
 	}
-	c.render(w, r, status, "site.html", map[string]any{"title": title, "user": current, "site": v, "nodes": nodes, "aliases": strings.Join(v.Aliases, "\n"), "users": d.users, "site_groups": d.siteGroupRows(nil), "user_groups": d.groups, "copying": copying, "open_copy": openCopy, "copy_key_available": copyKeyAvailable, "passwords": passwords, "action": action, "error": msg, "error_field": field, "private_policy": privatePolicy, "identity_fields": identityHeaderFields(v.IdentityHeaders)})
+	c.render(w, r, status, "site.html", map[string]any{
+		"title": title, "user": current, "site": v, "nodes": nodes, "aliases": strings.Join(v.Aliases, "\n"),
+		"users": d.users, "site_groups": d.siteGroupRows(nil), "user_groups": d.groups,
+		"copying": copying, "open_copy": openCopy, "copy_key_available": copyKeyAvailable, "copy_path_allowlist": copyPathAllowlist,
+		"passwords": passwords, "action": action, "error": msg, "error_field": field,
+		"private_policy": privatePolicy, "identity_fields": identityHeaderFields(v.IdentityHeaders),
+	})
 }
 
 func (c console) deleteSite(w http.ResponseWriter, r *http.Request, _ store.User) {

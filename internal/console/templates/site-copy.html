@@ -21,6 +21,7 @@
     <label class="toggle"><input type="checkbox" checked data-fields="node_ids">网关节点</label>
     <label class="toggle"><input type="checkbox" checked data-fields="upstream_url upstream_host_mode upstream_host insecure_skip_verify">回源配置</label>
     <label class="toggle"><input type="checkbox" checked data-fields="site_group_id">所属网站组</label>
+    {% if copy_path_allowlist %}<label class="toggle"><input type="checkbox" data-fields="path_allowlist" data-rules="{{ copy_path_allowlist }}">路径白名单</label>{% endif %}
     <label class="toggle"><input type="checkbox" checked data-fields="identity">身份传递与字段映射</label>
     <label class="toggle"><input type="checkbox" checked data-fields="request_log_mode access_log_mode">访问日志和鉴权审计设置</label>
     {% endif %}

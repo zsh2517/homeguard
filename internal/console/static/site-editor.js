@@ -93,6 +93,8 @@ if (copyDialog) {
   const passwords = options.filter(o => o.name === 'copy_password_ids')
   const all = document.getElementById('copy-all')
   const choices = new Map()
+  const allowlist = options.find(opt => opt.dataset.fields === 'path_allowlist')
+  if (allowlist) choices.set(allowlist, [[fields.path_allowlist, 'value', allowlist.dataset.rules]])
   const defaults = {visibility:'private', user_auth:true, enabled:true, upstream_host_mode:'upstream',
     policy:'allowlist', site_group_id:'0', node_ids:'1', request_log_mode:'basic', access_log_mode:'off'}
   function toggle(part) {

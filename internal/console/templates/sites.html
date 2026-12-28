@@ -56,6 +56,7 @@
       <td data-label="访问权限"><div class="grant-lines">
         <span class="clip-line" title="本站 · {{ site.Local.Detail }}"><b>本站</b> {{ site.Local.Text }}</span>
         {% if site.GroupName %}<span class="clip-line inherited" title="继承「{{ site.GroupName }}」 · {{ site.Inherited.Detail }}"><b>继承</b> {{ site.Inherited.Text }}</span>{% endif %}
+        {% if site.PathAllowlist %}<a class="row-link" href="/sites/{{ site.ID }}/edit#path-allowlist">路径白名单</a>{% endif %}
         {% if site.NoPassword and site.Enabled %}<span class="badge badge-warn">无有效密码</span>{% endif %}
       </div></td>
       <td data-label="状态与节点"><div>
