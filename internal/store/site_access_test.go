@@ -38,6 +38,78 @@ func TestResolvePrivateAccess(t *testing.T) {
 	}
 }
 
+func TestPathAllowlistStorage(t *testing.T) {
+	s, ctx, tag, empty := groupFixture(t)
+	if empty.PathAllowlist != "" {
+		t.Fatal("new site unexpectedly has public paths")
+	}
+	const rules = "^/api/member/pricing$\n^/assets/"
+	alias := "alias-" + tag + ".test"
+	v := Site{Name: tag + "-paths", PublicURL: "https://paths-" + tag + ".test",
+		Aliases: []string{"https://" + alias}, UpstreamURL: "http://localhost",
+		Enabled: true, Policy: "allowlist", UserAuth: true, PathAllowlist: "^/api/member/pricing$\r\n\r\n^/assets/\r\n"}
+	if err := v.Normalize("control.test"); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.SaveSite(ctx, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DeleteSite(ctx, saved.ID)
+	edit, err := s.SiteForEdit(ctx, saved.ID)
+	if err != nil || edit.PathAllowlist != rules || !edit.PathAllowlistSet {
+		t.Fatal("missing normalized rules in editor", err)
+	}
+	route, err := s.NodeSiteByDomain(ctx, SelfNodeID, alias)
+	if err != nil || route.PathAllowlist != rules || route.Policy != "allowlist" {
+		t.Fatal("alias lost rules or its private policy", err)
+	}
+	legacy := edit
+	legacy.PathAllowlist, legacy.PathAllowlistSet = "", false
+	saved, err = s.SaveSiteAPI(ctx, legacy, nil, nil)
+	if err != nil || saved.PathAllowlist != rules {
+		t.Fatal("omitted field reset public paths", err)
+	}
+	bad := edit
+	bad.PathAllowlist = "^/valid$\n["
+	if _, err := s.SaveSite(ctx, bad); !errors.Is(err, ErrBadInput) {
+		t.Fatal("invalid rules accepted by store", err)
+	}
+	snapshot := func(want string) {
+		t.Helper()
+		sites, err := s.NodeSites(ctx, SelfNodeID)
+		if err != nil || !slices.ContainsFunc(sites, func(site Site) bool {
+			return site.ID == edit.ID && site.PathAllowlist == want
+		}) {
+			t.Fatal("node received wrong public paths", err)
+		}
+	}
+	snapshot(rules)
+	copied := Site{Name: tag + "-copy", PublicURL: "https://copy-" + tag + ".test",
+		Copy: &SiteCopy{SourceID: edit.ID, Access: true}, UpstreamURL: v.UpstreamURL, Policy: v.Policy, UserAuth: true}
+	if err := copied.Normalize("control.test"); err != nil {
+		t.Fatal(err)
+	}
+	copied, err = s.SaveSite(ctx, copied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DeleteSite(ctx, copied.ID)
+	if copied.PathAllowlist != "" {
+		t.Fatal("access copy inherited public paths")
+	}
+	edit.PathAllowlist = "^/health$"
+	if _, err := s.SaveSite(ctx, edit); err != nil {
+		t.Fatal(err)
+	}
+	snapshot(edit.PathAllowlist)
+	edit.PathAllowlist = ""
+	if _, err := s.SaveSiteAPI(ctx, edit, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	snapshot("")
+}
+
 func TestPrivateAccessLifecycle(t *testing.T) {
 	dsn := os.Getenv("GATEWAY_STORE_TEST_DATABASE_URL")
 	if dsn == "" {

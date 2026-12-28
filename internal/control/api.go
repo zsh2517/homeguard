@@ -263,6 +263,7 @@ func (a api) saveSite(w http.ResponseWriter, r *http.Request) {
 		AccessLogMode          *string `json:"access_log_mode"`
 		RequestLogMode         *string `json:"request_log_mode"`
 		SiteGroupID            *int64  `json:"site_group_id"`
+		PathAllowlist          *string `json:"path_allowlist"`
 		IdentityHeaderKey      string  `json:"identity_header_key"`
 		ClearIdentityHeaderKey bool    `json:"clear_identity_header_key"`
 	}{Site: store.Site{Enabled: true}}
@@ -276,6 +277,10 @@ func (a api) saveSite(w http.ResponseWriter, r *http.Request) {
 	if data.SiteGroupID != nil {
 		v.SiteGroupSet = true
 		v.SiteGroupID = *data.SiteGroupID
+	}
+	if data.PathAllowlist != nil {
+		v.PathAllowlistSet = true
+		v.PathAllowlist = *data.PathAllowlist
 	}
 	if data.RequestLogMode != nil {
 		if *data.RequestLogMode == "" {

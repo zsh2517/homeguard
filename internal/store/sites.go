@@ -27,6 +27,8 @@ type Site struct {
 	UpstreamHostMode       string           `json:"upstream_host_mode"`
 	UpstreamHost           string           `json:"upstream_host"`
 	Policy                 string           `json:"policy"`
+	PathAllowlist          string           `json:"path_allowlist"`
+	PathAllowlistSet       bool             `json:"-"`
 	AccessLogMode          string           `json:"access_log_mode"`
 	RequestLogMode         string           `json:"request_log_mode"`
 	SiteGroupID            int64            `json:"site_group_id"`
@@ -45,6 +47,7 @@ type Site struct {
 	ClearIdentityHeaderKey bool             `json:"-"`
 	ShowSiteNameOnError    bool             `json:"-"`
 	identityKeyCipher      []byte
+	compiledPaths          *pathAllowlist
 	private                privateAccess
 }
 
@@ -204,6 +207,9 @@ func (v *Site) Normalize(controlDomain string) error {
 	if v.Policy != "allowlist" && v.Policy != "authenticated" && v.Policy != "public" {
 		return errors.New("unknown access policy")
 	}
+	if err := v.normalizePathAllowlist(); err != nil {
+		return err
+	}
 	if _, err := resolveAccessLogMode(v.AccessLogMode, "off"); err != nil {
 		return err
 	}
@@ -220,6 +226,16 @@ func (v *Site) Normalize(controlDomain string) error {
 		}
 		seen[id] = true
 	}
+	return nil
+}
+
+func (v *Site) normalizePathAllowlist() error {
+	rules, err := NormalizePathAllowlist(v.PathAllowlist)
+	if err != nil {
+		return err
+	}
+	v.PathAllowlist = rules
+	v.compiledPaths = nil
 	return nil
 }
 
@@ -256,7 +272,7 @@ func validateRequestLogMode(mode string) error {
 const siteSettings = `s.upstream_url,s.policy,s.enabled,s.insecure_skip_verify,s.upstream_host_mode,s.upstream_host,
 	s.user_auth,s.password_auth,s.access_log_mode,s.identity_headers,s.identity_key_cipher,
 	COALESCE((SELECT show_site_name_on_error FROM system_misc WHERE singleton),false),
-	s.request_log_mode,s.is_control,COALESCE(sg.id,0),COALESCE(sg.policy,''),COALESCE(sg.user_auth,false),COALESCE(sg.password_auth,false)`
+	s.request_log_mode,s.path_allowlist,s.is_control,COALESCE(sg.id,0),COALESCE(sg.policy,''),COALESCE(sg.user_auth,false),COALESCE(sg.password_auth,false)`
 const siteGroupJoin = ` LEFT JOIN site_groups sg ON sg.id=s.site_group_id AND sg.deleted_at IS NULL `
 const siteUserGroupIDsSQL = `(SELECT COALESCE(json_agg(user_group_id ORDER BY user_group_id),'[]') FROM site_user_groups WHERE site_id=s.id)`
 const siteColumns = "s.id,s.name,s.domain,s.public_url," + siteSettings
@@ -271,7 +287,7 @@ func scanSite(row interface{ Scan(...any) error }, withAliases, withSummary bool
 	var group SiteGroup
 	var aliases, ids, usernames, identityHeaders, nodeIDs, userGroups []byte
 	dest := []any{&v.ID, &v.Name, &v.Domain, &v.PublicURL, &v.UpstreamURL, &v.Policy, &v.Enabled, &v.InsecureSkipVerify, &v.UpstreamHostMode, &v.UpstreamHost, &v.UserAuth, &v.PasswordAuth, &v.AccessLogMode, &identityHeaders, &v.identityKeyCipher, &v.ShowSiteNameOnError}
-	dest = append(dest, &v.RequestLogMode, &v.IsControl, &group.ID, &group.Policy, &group.UserAuth, &group.PasswordAuth)
+	dest = append(dest, &v.RequestLogMode, &v.PathAllowlist, &v.IsControl, &group.ID, &group.Policy, &group.UserAuth, &group.PasswordAuth)
 	if withAliases {
 		dest = append(dest, &aliases)
 	}
@@ -288,6 +304,7 @@ func scanSite(row interface{ Scan(...any) error }, withAliases, withSummary bool
 		v.Policy, v.UserAuth, v.PasswordAuth = v.EffectiveAccess(group)
 	} else {
 		v.SiteGroupSet = true
+		v.PathAllowlistSet = true
 		if err := json.Unmarshal(userGroups, &v.AllowedUserGroupIDs); err != nil {
 			return Site{}, err
 		}
@@ -394,6 +411,9 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 	if v.IsControl {
 		return Site{}, fmt.Errorf("%w: 请通过控制面入口设置修改内置站点", ErrBadInput)
 	}
+	if err := v.normalizePathAllowlist(); err != nil {
+		return Site{}, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return Site{}, err
@@ -410,9 +430,9 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 		}
 	}
 	if v.ID != 0 {
-		err = tx.QueryRowContext(ctx, `SELECT s.policy,s.user_auth,s.password_auth,s.access_log_mode,s.request_log_mode,COALESCE(s.site_group_id,0),`+privateColumns+`
+		err = tx.QueryRowContext(ctx, `SELECT s.policy,s.user_auth,s.password_auth,s.access_log_mode,s.request_log_mode,s.path_allowlist,COALESCE(s.site_group_id,0),`+privateColumns+`
 			FROM sites s WHERE s.id=$1 AND s.deleted_at IS NULL AND NOT s.is_control FOR UPDATE`, v.ID).Scan(
-			&old.Policy, &old.UserAuth, &old.PasswordAuth, &old.AccessLogMode, &old.RequestLogMode, &old.SiteGroupID, &old.private.policy, &old.private.user, &old.private.password)
+			&old.Policy, &old.UserAuth, &old.PasswordAuth, &old.AccessLogMode, &old.RequestLogMode, &old.PathAllowlist, &old.SiteGroupID, &old.private.policy, &old.private.user, &old.private.password)
 		if err != nil {
 			return Site{}, err
 		}
@@ -432,6 +452,11 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 		}
 	}
 	v.resolveAccess(old, userAuth, passwordAuth)
+	// Older clients omit the field. Only an explicit empty value clears rules.
+	if !v.PathAllowlistSet && v.PathAllowlist == "" {
+		v.PathAllowlist = old.PathAllowlist
+	}
+	v.PathAllowlistSet = true
 	if !v.SiteGroupSet && v.SiteGroupID == 0 {
 		v.SiteGroupID = old.SiteGroupID
 	}
@@ -494,12 +519,12 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 	} else {
 		args = append(args, nil, nil, nil)
 	}
-	args = append(args, v.SiteGroupID, v.RequestLogMode)
+	args = append(args, v.SiteGroupID, v.RequestLogMode, v.PathAllowlist)
 	query := `INSERT INTO sites(name,domain,public_url,upstream_url,policy,enabled,insecure_skip_verify,upstream_host_mode,upstream_host,user_auth,password_auth,access_log_mode,
-		private_policy,private_user_auth,private_password_auth,site_group_id,request_log_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NULLIF($16::bigint,0),$17)`
+		private_policy,private_user_auth,private_password_auth,site_group_id,request_log_mode,path_allowlist) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NULLIF($16::bigint,0),$17,$18)`
 	if v.ID != 0 {
 		query = `UPDATE sites SET name=$1,domain=$2,public_url=$3,upstream_url=$4,policy=$5,enabled=$6,insecure_skip_verify=$7,upstream_host_mode=$8,upstream_host=$9,
-			user_auth=$10,password_auth=$11,access_log_mode=$12,private_policy=$13,private_user_auth=$14,private_password_auth=$15,site_group_id=NULLIF($16::bigint,0),request_log_mode=$17 WHERE id=$18`
+			user_auth=$10,password_auth=$11,access_log_mode=$12,private_policy=$13,private_user_auth=$14,private_password_auth=$15,site_group_id=NULLIF($16::bigint,0),request_log_mode=$17,path_allowlist=$18 WHERE id=$19`
 		args = append(args, v.ID)
 	}
 	var storedHeaders []byte
@@ -567,6 +592,13 @@ func (s *Store) SaveSiteAPI(ctx context.Context, v Site, userAuth, passwordAuth 
 			v.IdentityHeaders.Enabled, v.IdentityHeaders.HasKey, keyChanged)
 	}
 	summary += fmt.Sprintf(" node_ids=%v site_group_id=%d allowed_user_group_ids=%v request_log_mode=%s", v.NodeIDs, v.SiteGroupID, v.AllowedUserGroupIDs, v.RequestLogMode)
+	if old.PathAllowlist != v.PathAllowlist {
+		count := 0
+		if v.PathAllowlist != "" {
+			count = strings.Count(v.PathAllowlist, "\n") + 1
+		}
+		summary += fmt.Sprintf(" path_allowlist_changed=true path_allowlist_count=%d", count)
+	}
 	if v.Copy != nil {
 		summary += fmt.Sprintf(" copied_from=%d copied_passwords=%d copied_identity_key=%t", v.Copy.SourceID, len(v.Copy.PasswordIDs), copyKey)
 		v.Copy = nil
