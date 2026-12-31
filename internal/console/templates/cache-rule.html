@@ -1,0 +1,19 @@
+<fieldset class="cache-rule">
+  <legend>规则 <span>{{ loop.index }}</span></legend>
+  <label>路径正则<input name="cache_rule_pattern" value="{{ rule.Pattern }}" placeholder="^/assets/" autocomplete="off" spellcheck="false" required></label>
+  <label>缓存策略<select name="cache_rule_mode">
+    <option value="no_store" {% if not rule or rule.Mode == "no_store" %}selected{% endif %}>不缓存</option>
+    <option value="force" {% if rule.Mode == "force" %}selected{% endif %}>强制缓存（24 小时）</option>
+    <option value="follow" {% if rule.Mode == "follow" %}selected{% endif %}>跟随上游</option>
+    <option value="custom" {% if rule.Mode == "custom" %}selected{% endif %}>覆盖缓存策略</option>
+  </select></label>
+  <div class="row-actions" hidden>
+    <button type="button" class="button" data-move="up">上移</button>
+    <button type="button" class="button" data-move="down">下移</button>
+    <button type="button" class="button danger" data-remove>删除</button>
+  </div>
+  <div class="cache-custom">
+    <label>有效期（秒）<input type="number" name="cache_rule_max_age" min="0" max="31536000" value="{% if rule.Mode == 'custom' %}{{ rule.MaxAge }}{% endif %}" placeholder="0 表示每次重新验证"></label>
+    <label class="toggle"><input type="checkbox" name="cache_rule_must_revalidate" value="{{ loop.index }}" {% if rule.MustRevalidate %}checked{% endif %}>过期后必须重新验证</label>
+  </div>
+</fieldset>

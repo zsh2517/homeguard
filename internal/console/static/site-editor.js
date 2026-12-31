@@ -36,6 +36,66 @@ const settings = document.getElementById('site-settings')
 const fields = settings.elements
 const mapping = document.querySelector('.identity-fields')
 const message = document.querySelector('[data-error-field]')
+const cacheRules = document.getElementById('cache-rules')
+const originalRules = Array.from(cacheRules.children)
+const addRule = document.getElementById('add-cache-rule')
+const cacheNotice = document.getElementById('cache-notice')
+function refreshCacheRules() {
+  const rows = Array.from(cacheRules.children)
+  settings.toggleAttribute('data-list-changed', rows.length !== originalRules.length || rows.some((row, i) => row !== originalRules[i]))
+  addRule.disabled = rows.length >= 64
+  addRule.hidden = false
+  let cached = fields.cache_mode.value !== 'no_store'
+  rows.forEach((row, i) => {
+    const n = i + 1
+    row.querySelector('legend span').textContent = n
+    row.querySelector('[name=cache_rule_pattern]').id = 'cache-rule-' + n
+    row.querySelector('[name=cache_rule_must_revalidate]').value = n
+    row.querySelector('.row-actions').hidden = false
+    row.querySelector('[data-move=up]').disabled = i === 0
+    row.querySelector('[data-move=down]').disabled = n === rows.length
+    const mode = row.querySelector('select').value
+    const age = row.querySelector('[name=cache_rule_max_age]')
+    age.id = 'cache-age-' + n
+    age.required = mode === 'custom'
+    if (!age.required && !age.validity.valid) age.value = ''
+    if (mode !== 'no_store') cached = true
+  })
+  cacheNotice.hidden = !cached
+}
+function changeCacheRules() {
+  refreshCacheRules()
+  settings.dispatchEvent(new Event('input', {bubbles:true}))
+}
+addRule.addEventListener('click', () => {
+  const template = document.getElementById('new-cache-rule')
+  cacheRules.append(template.content.cloneNode(true))
+  changeCacheRules()
+  cacheRules.lastElementChild.querySelector('input').focus()
+})
+cacheRules.addEventListener('click', e => {
+  const button = e.target.closest('button')
+  if (!button) return
+  const row = button.closest('.cache-rule')
+  if (button.hasAttribute('data-remove')) {
+    const adjacent = row.nextElementSibling || row.previousElementSibling
+    row.remove()
+    changeCacheRules()
+    const next = adjacent?.querySelector('input') || addRule
+    next.focus()
+    return
+  }
+  if (button.dataset.move === 'up') row.previousElementSibling.before(row)
+  else row.nextElementSibling.after(row)
+  changeCacheRules()
+  if (button.disabled) row.querySelector('input').focus()
+  else button.focus()
+})
+cacheRules.addEventListener('change', refreshCacheRules)
+fields.cache_mode.addEventListener('change', refreshCacheRules)
+addEventListener('pageshow', refreshCacheRules)
+refreshCacheRules()
+
 const sync = () => {
   const check = fields.insecure_skip_verify
   if (!/^https:\/\//i.test(fields.upstream_url.value.trim()) && !check.checked) check.disabled = true
@@ -95,9 +155,23 @@ if (copyDialog) {
   const choices = new Map()
   const allowlist = options.find(opt => opt.dataset.fields === 'path_allowlist')
   if (allowlist) choices.set(allowlist, [[fields.path_allowlist, 'value', allowlist.dataset.rules]])
+  const cacheOption = options.find(opt => opt.dataset.fields === 'cache_policy')
+  const copiedRules = document.getElementById('copy-cache-rules')?.content
   const defaults = {visibility:'private', user_auth:true, enabled:true, upstream_host_mode:'upstream',
     policy:'allowlist', site_group_id:'0', node_ids:'1', request_log_mode:'basic', access_log_mode:'off'}
   function toggle(part) {
+    if (part === cacheOption) {
+      if (part.checked) {
+        fields.cache_mode.value = part.dataset.mode
+        cacheRules.replaceChildren(copiedRules)
+      } else {
+        part.dataset.mode = fields.cache_mode.value
+        fields.cache_mode.value = 'no_store'
+        copiedRules.append(...cacheRules.children)
+      }
+      refreshCacheRules()
+      return
+    }
     const names = part.dataset.fields.split(' ')
     if (!part.checked) {
       // Save the edited values so re-selecting a category restores the draft.

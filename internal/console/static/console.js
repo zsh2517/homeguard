@@ -126,7 +126,7 @@
   const forms = Array.from(document.querySelectorAll('form[data-dirty-guard]'))
   const dateTime = document.createElement('input')
   dateTime.type = 'datetime-local'
-  const dirty = form => form.hasAttribute('data-unsaved') || Array.from(form.elements).some(el => {
+  const dirty = form => form.hasAttribute('data-unsaved') || form.hasAttribute('data-list-changed') || Array.from(form.elements).some(el => {
     if (!el.name || el.readOnly || el.type === 'submit') return false
     if (el.type === 'checkbox' || el.type === 'radio') return el.checked !== el.defaultChecked
     if (el.tagName === 'SELECT') return el.selectedIndex !== Math.max(0, Array.from(el.options).findIndex(o => o.defaultSelected))

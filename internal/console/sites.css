@@ -21,6 +21,19 @@
 .form-section { padding:clamp(12px,1.3vw,18px); scroll-margin-top:22px; }
 .form-section h2 { padding-bottom:8px; border-bottom:1px solid var(--line); }
 .form-section h2 + .settings-group { border:0; padding-top:0; }
+#cache-rules:empty { display:none; }
+.cache-rule { display:grid; grid-template-columns:minmax(0,1fr) 200px auto; gap:10px 14px; align-items:end; padding:10px 12px 12px; border:1px solid var(--line); border-radius:8px; }
+.cache-rule + .cache-rule { margin-top:12px; }
+.cache-rule legend { color:var(--muted); font-size:13px; padding-inline:4px; }
+.cache-rule .error, .cache-custom { grid-column:1/-1; }
+.cache-custom { display:flex; flex-wrap:wrap; align-items:end; gap:8px 16px; }
+.cache-custom .toggle { min-height:36px; }
+.cache-rule:not(:has(option[value=custom]:checked)) .cache-custom { display:none; }
+@media (max-width:767px) {
+  .cache-rule { grid-template-columns:minmax(0,1fr); }
+  .cache-rule .row-actions { grid-row:4; justify-content:end; }
+  .cache-custom > label { width:100%; }
+}
 .private-settings { display:flex; flex-wrap:wrap; gap:8px 20px; }
 .grant-inheritance, .grant-inheritance label, .grant-methods > div, .grant-toolbar { display:flex; align-items:center; }
 .grant-inheritance { flex-wrap:wrap; gap:4px 14px; }

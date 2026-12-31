@@ -22,6 +22,10 @@
     <label class="toggle"><input type="checkbox" checked data-fields="upstream_url upstream_host_mode upstream_host insecure_skip_verify">回源配置</label>
     <label class="toggle"><input type="checkbox" checked data-fields="site_group_id">所属网站组</label>
     {% if copy_path_allowlist %}<label class="toggle"><input type="checkbox" data-fields="path_allowlist" data-rules="{{ copy_path_allowlist }}">路径白名单</label>{% endif %}
+    {% if copy_cache_policy and (copy_cache_policy.Mode != "no_store" or copy_cache_policy.Rules) %}
+    <label class="toggle"><input type="checkbox" data-fields="cache_policy" data-mode="{{ copy_cache_policy.Mode }}">缓存策略和路径规则</label>
+    <template id="copy-cache-rules">{% for rule in copy_cache_policy.Rules %}{% include "/cache-rule.html" %}{% endfor %}</template>
+    {% endif %}
     <label class="toggle"><input type="checkbox" checked data-fields="identity">身份传递与字段映射</label>
     <label class="toggle"><input type="checkbox" checked data-fields="request_log_mode access_log_mode">访问日志和鉴权审计设置</label>
     {% endif %}

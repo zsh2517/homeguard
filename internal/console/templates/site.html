@@ -13,6 +13,7 @@
   <aside class="site-aside"><nav aria-label="页面目录">
     <a href="#basic" aria-current="location">基础信息</a>
     <a href="#upstream">节点与回源</a>
+    <a href="#cache-policy">缓存策略</a>
     <a href="#user-access">访问控制</a>
     <a href="#passwords">独立密码</a>
     <a href="#identity-headers">上游身份传递</a>
@@ -54,6 +55,26 @@
           <label class="custom-host">自定义 Host<input name="upstream_host" placeholder="app.internal:8443" value="{{ site.UpstreamHost }}"></label>
           <label class="toggle"><input type="checkbox" name="insecure_skip_verify" {% if site.InsecureSkipVerify %}checked{% endif %}>跳过上游 HTTPS 证书校验</label>
         </fieldset>
+      </section>
+      <section id="cache-policy" class="form-section">
+        <h2>缓存策略</h2>
+        {% if site.CachePolicy %}{% set cache_mode = site.CachePolicy.Mode %}{% set cache_rules = site.CachePolicy.Rules %}{% endif %}
+        <label>基础策略<select name="cache_mode">
+          <option value="no_store" {% if not cache_mode or cache_mode == "no_store" %}selected{% endif %}>不缓存</option>
+          <option value="follow" {% if cache_mode == "follow" %}selected{% endif %}>跟随上游</option>
+          <option value="media" {% if cache_mode == "media" %}selected{% endif %}>媒体文件强制缓存（图片、视频、字体）</option>
+          <option value="static" {% if cache_mode == "static" %}selected{% endif %}>静态资源强制缓存（媒体文件、JS、CSS）</option>
+        </select></label>
+        <fieldset class="settings-group">
+          <legend>路径规则</legend>
+          <p class="help">按顺序匹配请求路径（不含查询参数），首条命中的 Go 正则生效。未命中时使用基础策略。缓存规则不改变访问权限。</p>
+          <div id="cache-rules">
+            {% for rule in cache_rules %}{% include "/cache-rule.html" %}{% endfor %}
+          </div>
+          <template id="new-cache-rule">{% with rule={"Mode":"no_store"}, loop={"index":1} %}{% include "/cache-rule.html" %}{% endwith %}</template>
+          <div><button type="button" class="button" id="add-cache-rule" hidden>添加路径规则</button></div>
+        </fieldset>
+        <p class="grant-caution" id="cache-notice" hidden>强制缓存会在浏览器中保留 24 小时。缓存有效期内，浏览器可能直接复用内容，退出登录或撤权后仍可能看到旧内容。</p>
       </section>
     </form>
     <section id="user-access" class="form-section">

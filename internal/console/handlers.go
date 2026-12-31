@@ -671,10 +671,11 @@ func submittedSite(form url.Values, id int64) (store.Site, error) {
 	}
 	readIdentityHeaderForm(form, &v)
 	v.Aliases = submittedAliases(form)
+	cacheErr := readCachePolicyForm(form, &v)
 	switch form.Get("visibility") {
 	case "public":
 		v.Policy = "public"
-		return v, nil
+		return v, cacheErr
 	case "private":
 		v.UserAuth, v.PasswordAuth = form.Has("user_auth"), form.Has("password_auth")
 		if !v.UserAuth && !v.PasswordAuth {
@@ -690,7 +691,7 @@ func submittedSite(form url.Values, id int64) (store.Site, error) {
 		return v, errors.New("请选择公开或非公开。")
 	}
 	if !v.UserAuth || v.Policy == "authenticated" {
-		return v, nil
+		return v, cacheErr
 	}
 	// An editable list with no checked users is an explicit revocation.
 	if form.Has("allowed_user_groups_present") {
@@ -708,7 +709,7 @@ func submittedSite(form url.Values, id int64) (store.Site, error) {
 		}
 		v.AllowedUserIDs = append(v.AllowedUserIDs, n)
 	}
-	return v, nil
+	return v, cacheErr
 }
 
 func (c console) editorSite(w http.ResponseWriter, r *http.Request, id int64, copying bool) (store.Site, bool) {
@@ -794,6 +795,7 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 	copying := openCopy || v.Copy != nil
 	var copyKeyAvailable bool
 	var copyPathAllowlist string
+	var copyCachePolicy *store.CachePolicy
 	if id > 0 {
 		copyKeyAvailable = stored.IdentityHeaders != nil && stored.IdentityHeaders.HasKey
 		if r.Method != http.MethodPost {
@@ -827,6 +829,9 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 		if !copying && !v.PathAllowlistSet {
 			v.PathAllowlist = stored.PathAllowlist
 		}
+		if !copying && v.CachePolicy == nil {
+			v.CachePolicy = stored.CachePolicy
+		}
 		if v.AllowedUserIDs == nil {
 			v.AllowedUserIDs = stored.AllowedUserIDs
 		}
@@ -849,6 +854,7 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 			// A new origin must not inherit anonymous access by default.
 			copyPathAllowlist = v.PathAllowlist
 			v.PathAllowlist, v.PathAllowlistSet = "", false
+			copyCachePolicy, v.CachePolicy = v.CachePolicy, nil
 			v.Name += "（副本）"
 			v.Copy = &store.SiteCopy{SourceID: id, Access: true, IdentityKey: copyKeyAvailable}
 		}
@@ -894,7 +900,8 @@ func (c console) siteForm(w http.ResponseWriter, r *http.Request, current store.
 		"title": title, "user": current, "site": v, "nodes": nodes, "aliases": strings.Join(v.Aliases, "\n"),
 		"users": d.users, "site_groups": d.siteGroupRows(nil), "user_groups": d.groups,
 		"copying": copying, "open_copy": openCopy, "copy_key_available": copyKeyAvailable, "copy_path_allowlist": copyPathAllowlist,
-		"passwords": passwords, "action": action, "error": msg, "error_field": field,
+		"copy_cache_policy": copyCachePolicy,
+		"passwords":         passwords, "action": action, "error": msg, "error_field": field,
 		"private_policy": privatePolicy, "identity_fields": identityHeaderFields(v.IdentityHeaders),
 	})
 }

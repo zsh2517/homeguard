@@ -38,6 +38,15 @@ func siteValidationError(err error) (message, field string) {
 		return "请选择有效的访问日志模式。", "request_log_mode"
 	case strings.Contains(msg, "路径白名单"):
 		return msg, "path_allowlist"
+	case strings.Contains(msg, "缓存"):
+		var n int
+		if _, err := fmt.Sscanf(msg, "缓存规则第 %d 条", &n); err == nil {
+			if strings.Contains(msg, "有效期") {
+				return msg, fmt.Sprintf("cache-age-%d", n)
+			}
+			return msg, fmt.Sprintf("cache-rule-%d", n)
+		}
+		return msg, "cache_mode"
 	case strings.Contains(msg, "访问方式"):
 		return msg, "user_auth"
 	default:
