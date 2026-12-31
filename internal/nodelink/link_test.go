@@ -65,7 +65,10 @@ func (d *testNodes) revision(context.Context) (json.RawMessage, error) {
 func TestNodeStreamAndAssignment(t *testing.T) {
 	d := &testNodes{token: "example-test-token", auth: json.RawMessage("1"), sites: []store.Site{{
 		ID: 7, Enabled: true, Domain: "alpha.test", PublicURL: "http://alpha.test", Aliases: []string{"https://alias.test:8443"},
-		PathAllowlist:       "^/public$",
+		PathAllowlist: "^/public$",
+		CachePolicy: &store.CachePolicy{Mode: "no_store", Rules: []store.CacheRule{
+			{Pattern: "^/public$", Mode: "custom", MaxAge: 90, MustRevalidate: true},
+		}},
 		ShowSiteNameOnError: true, IdentityHeaders: &store.IdentityHeaders{Enabled: true, HasKey: true},
 	}}}
 	node := NewServer(d, d.revision, func(_ context.Context, id int64, b []byte) ([]byte, error) {
@@ -116,8 +119,12 @@ func TestNodeStreamAndAssignment(t *testing.T) {
 	if !site.AllowsPath(public) {
 		t.Fatal("snapshot lost the path allowlist on an alias")
 	}
+	if rule := site.CacheRuleFor(public); rule.Mode != "custom" || rule.MaxAge != 90 || !rule.MustRevalidate {
+		t.Fatalf("snapshot lost the cache rule on an alias: %+v", rule)
+	}
 	d.mu.Lock()
 	d.sites[0].PathAllowlist = ""
+	d.sites[0].CachePolicy = &store.CachePolicy{Mode: "follow"}
 	d.mu.Unlock()
 	if err := node.NotifyAndWait(ctx); err != nil {
 		t.Fatal(err)
@@ -126,6 +133,9 @@ func TestNodeStreamAndAssignment(t *testing.T) {
 		updated, err := stream.SiteByDomain(ctx, host)
 		if err != nil || updated.AllowsPath(public) {
 			t.Fatalf("allowlist was not revoked on %s: %v", host, err)
+		}
+		if updated.CacheRuleFor(public).Mode != "follow" {
+			t.Fatalf("stale cache policy on %s", host)
 		}
 	}
 	key, err := stream.IdentityKey(ctx, site)
@@ -240,6 +250,16 @@ func TestRejectInvalidPathAllowlistSnapshot(t *testing.T) {
 		Routes: []route{{Site: store.Site{Enabled: true, PublicURL: "https://site.test", PathAllowlist: "^/public\n["}}}})
 	if err == nil {
 		t.Fatal("accepted invalid rule in gateway snapshot")
+	}
+}
+
+func TestRejectInvalidCachePolicySnapshot(t *testing.T) {
+	site := store.Site{Enabled: true, PublicURL: "https://site.test", CachePolicy: &store.CachePolicy{
+		Mode: "static", Rules: []store.CacheRule{{Pattern: "[", Mode: "force"}},
+	}}
+	if _, err := compileSnapshot(&snapshot{Authorization: json.RawMessage("1"), ProxyMode: "direct",
+		Routes: []route{{Site: site}}}); err == nil {
+		t.Fatal("accepted invalid cache policy in gateway snapshot")
 	}
 }
 

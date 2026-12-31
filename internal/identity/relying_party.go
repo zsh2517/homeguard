@@ -107,7 +107,6 @@ func admitRequest(w http.ResponseWriter, r *http.Request, site store.Site, check
 		record(r, site, event)
 		return &principal
 	}
-	w.Header().Set("Cache-Control", "private, no-store")
 	missing := audit.Event{Result: "failure", Reason: "authentication_required"}
 	if hasSiteCookie {
 		allowed, principal, err := check(c.Value)
@@ -151,9 +150,8 @@ func admitRequest(w http.ResponseWriter, r *http.Request, site store.Site, check
 		visitor.Error(w, site, http.StatusUnauthorized, "需要登录", "请在浏览器中登录此站点后重新发送请求。")
 		return nil
 	}
-	path := returnPath(r.URL.RequestURI())
 	if site.PasswordAuth || site.UserAuth {
-		redirectToSite(w, r, site, loginURL(loginPath, path))
+		admissionFailure(w, r, site, loginState{})
 	} else {
 		visitor.Error(w, site, 403, "站点无法登录", "此站点没有已启用的登录方式。")
 	}
@@ -163,6 +161,7 @@ func admitRequest(w http.ResponseWriter, r *http.Request, site store.Site, check
 func admissionFailure(w http.ResponseWriter, r *http.Request, site store.Site, state loginState) {
 	path := returnPath(r.URL.RequestURI())
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		w.Header().Set("Cache-Control", "private, no-store")
 		redirectToSite(w, r, site, state.location(loginPath, path))
 		return
 	}

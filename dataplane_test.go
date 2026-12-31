@@ -109,6 +109,7 @@ func TestHTTPFallbackOnlyForPlaintextMiss(t *testing.T) {
 			t.Error("unexpected forwarded headers")
 		}
 		got <- r.Header.Get("X-Forwarded-For")
+		w.Header().Set("Cache-Control", "public, max-age=60")
 		w.WriteHeader(http.StatusAccepted)
 	}))
 	defer up.Close()
@@ -140,6 +141,9 @@ func TestHTTPFallbackOnlyForPlaintextMiss(t *testing.T) {
 		r.Header.Set("Cookie", "app=ok; hg_session=hidden; gw_control=hidden")
 		w := httptest.NewRecorder()
 		d.ServeHTTP(w, policy.Request(r))
+		if w.Code == http.StatusAccepted && w.Header().Get("Cache-Control") != "public, max-age=60" {
+			t.Error("site cache policy applied to HTTP fallback")
+		}
 		return w.Code
 	}
 	for peer, want := range map[string]string{"127.0.0.1:1234": "198.51.100.77", "192.0.2.4:5555": "192.0.2.4"} {

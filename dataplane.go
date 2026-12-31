@@ -193,9 +193,10 @@ func (d *dataPlane) forward(w http.ResponseWriter, r *http.Request, site store.S
 			if recorder != nil {
 				recorder.Upstream(resp)
 			}
-			if site.IdentityHeaders != nil && site.IdentityHeaders.Enabled {
-				// Public routes may also carry a verified, site-bound identity.
-				resp.Header.Set("Cache-Control", "private, no-store")
+			// The synthetic HTTP fallback target has no site policy. Match
+			// ordinary requests before the upstream's base path was added.
+			if site.Enabled {
+				applyResponseCachePolicy(resp, r, site.CacheRuleFor(r.URL))
 			}
 			cookies := resp.Header.Values("Set-Cookie")
 			resp.Header.Del("Set-Cookie")
