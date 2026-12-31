@@ -28,3 +28,21 @@ func TestRejectsCrossOriginMutation(t *testing.T) {
 		t.Fatalf("cross-origin login = %d", w.Code)
 	}
 }
+
+func TestSiteAPIRejectsInvalidCachePolicies(t *testing.T) {
+	a := api{store: &store.Store{}, controlDomain: "gateway.home"}
+	for _, policy := range []string{
+		`{"mode":"force"}`,
+		`{"mode":"follow","rules":[{"pattern":"[","mode":"force"}]}`,
+		`{"mode":"media","rules":[{"pattern":"^/","mode":"custom","max_age":-1}]}`,
+	} {
+		body := `{"name":"site","public_url":"https://site.test","upstream_url":"http://localhost","cache_policy":` + policy + `}`
+		r := httptest.NewRequest("POST", "/api/sites", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		a.saveSite(w, r)
+		if w.Code != 400 || !strings.Contains(w.Body.String(), "缓存") {
+			t.Fatalf("policy %s returned %d, %s", policy, w.Code, w.Body.String())
+		}
+	}
+}

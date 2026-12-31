@@ -110,6 +110,61 @@ func TestPathAllowlistStorage(t *testing.T) {
 	snapshot("")
 }
 
+func TestSiteCachePolicyStorage(t *testing.T) {
+	s, ctx, tag, site := groupFixture(t)
+	if site.CachePolicy == nil || site.CachePolicy.Mode != "no_store" || len(site.CachePolicy.Rules) != 0 {
+		t.Fatal("new site did not default to no_store")
+	}
+	alias := "alias-" + tag + ".test"
+	site.Aliases = []string{"https://" + alias}
+	site.CachePolicy = &CachePolicy{Mode: "media", Rules: []CacheRule{
+		{Pattern: "^/preview/member/", Mode: "no_store"},
+		{Pattern: "^/preview/", Mode: "custom", MaxAge: 120, MustRevalidate: true},
+	}}
+	if _, err := s.SaveSite(ctx, site); err != nil {
+		t.Fatal(err)
+	}
+	check := func(got Site, err error) {
+		t.Helper()
+		if err != nil || got.CachePolicy == nil || got.CachePolicy.Mode != site.CachePolicy.Mode ||
+			!slices.EqualFunc(got.CachePolicy.Rules, site.CachePolicy.Rules, func(a, b CacheRule) bool {
+				a.compiled, b.compiled = nil, nil
+				return a == b
+			}) {
+			t.Fatalf("cache policy not preserved: %+v, %v", got.CachePolicy, err)
+		}
+	}
+	check(s.SiteForEdit(ctx, site.ID))
+	check(s.NodeSiteByDomain(ctx, SelfNodeID, alias))
+	legacy := site
+	legacy.CachePolicy = nil
+	if err := legacy.Normalize("control.test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveSiteAPI(ctx, legacy, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	bad := site
+	bad.CachePolicy = &CachePolicy{Mode: "static", Rules: []CacheRule{{Pattern: "[", Mode: "force"}}}
+	if _, err := s.SaveSite(ctx, bad); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("invalid cache rule accepted: %v", err)
+	}
+	snapshot, err := s.NodeSites(ctx, SelfNodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(snapshot, func(v Site) bool { return v.ID == site.ID })
+	if i < 0 {
+		t.Fatal("site missing from snapshot")
+	}
+	check(snapshot[i], nil)
+	site.CachePolicy = &CachePolicy{Mode: "follow"}
+	if _, err := s.SaveSiteAPI(ctx, site, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	check(s.SiteByDomain(ctx, alias))
+}
+
 func TestPrivateAccessLifecycle(t *testing.T) {
 	dsn := os.Getenv("GATEWAY_STORE_TEST_DATABASE_URL")
 	if dsn == "" {

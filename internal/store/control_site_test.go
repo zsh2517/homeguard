@@ -85,6 +85,9 @@ func TestControlSiteLifecycle(t *testing.T) {
 	if _, err := db.ExecContext(ctx, "UPDATE sites SET path_allowlist='^/public$' WHERE id=$1", v.ID); err == nil {
 		t.Fatal("control site accepted path exceptions")
 	}
+	if _, err := db.ExecContext(ctx, `UPDATE sites SET cache_policy='{"mode":"follow"}' WHERE id=$1`, v.ID); err == nil {
+		t.Fatal("control site accepted a proxy cache policy")
+	}
 	snapshot := func(enabled bool) {
 		t.Helper()
 		routes, err := s.NodeSites(ctx, SelfNodeID)
@@ -104,11 +107,11 @@ func TestControlSiteLifecycle(t *testing.T) {
 	}
 	edit := Site{ID: v.ID, PublicURL: "https://guard." + tag + ".test", Aliases: []string{address}, RequestLogMode: "detailed",
 		Enabled: true, Policy: "allowlist", UserAuth: true, PasswordAuth: true, IdentityHeaders: &IdentityHeaders{Enabled: true},
-		SiteGroupID: 5, NodeIDs: []int64{4}, UpstreamURL: "http://other.test", PathAllowlist: "^/public$"}
+		SiteGroupID: 5, NodeIDs: []int64{4}, UpstreamURL: "http://other.test", PathAllowlist: "^/public$", CachePolicy: &CachePolicy{Mode: "media"}}
 	v, err = s.SaveControlSite(ctx, edit)
 	check(err)
 	if v.Enabled || !v.IsControl || v.UserAuth || v.PasswordAuth || v.Policy != "public" || v.SiteGroupID != 0 ||
-		v.UpstreamURL != "internal://control" || v.PathAllowlist != "" || v.IdentityHeaders.Enabled || !slices.Equal(v.NodeIDs, []int64{SelfNodeID}) {
+		v.UpstreamURL != "internal://control" || v.PathAllowlist != "" || v.CachePolicy != nil || v.IdentityHeaders.Enabled || !slices.Equal(v.NodeIDs, []int64{SelfNodeID}) {
 		t.Fatal("editable fields escaped control site settings")
 	}
 	edit.IsControl = false
