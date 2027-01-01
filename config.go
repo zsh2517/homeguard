@@ -13,6 +13,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 	"homelab-gateway/internal/console"
+	"homelab-gateway/internal/l4"
 )
 
 type controlConfig struct {
@@ -39,6 +40,9 @@ func (cfg gatewayConfig) controlIngress() (enabled bool, issue string) {
 }
 
 type nodeConfig struct {
+	HTTPMore     bool   `toml:"http_port_more_protocol"`
+	HTTPSMore    bool   `toml:"https_port_more_protocol"`
+	AllowedPorts string `toml:"allowed_ports"`
 	HTTPSListen  string `toml:"https_listen"`
 	Enabled      *bool  `toml:"enabled"`
 	Listen       string
@@ -125,6 +129,9 @@ func loadConfig() (gatewayConfig, error) {
 		if err := validateListener(g.Listen); err != nil {
 			return cfg, err
 		}
+		if _, err = cfg.listenerPolicy().Ports(); err != nil {
+			return cfg, fmt.Errorf("gateway: %w", err)
+		}
 		if g.ControlURL, err = nodeOrigin(g.ControlURL); err != nil {
 			return cfg, err
 		}
@@ -149,6 +156,15 @@ func loadConfig() (gatewayConfig, error) {
 		}
 	}
 	return cfg, nil
+}
+
+func (cfg gatewayConfig) listenerPolicy() l4.Policy {
+	g := cfg.Gateway
+	p := l4.Policy{HTTP: g.Listen, HTTPS: g.HTTPSListen, MoreHTTP: g.HTTPMore, MoreHTTPS: g.HTTPSMore, AllowedPorts: g.AllowedPorts}
+	if cfg.Control != nil {
+		p.Control = cfg.Control.Listen
+	}
+	return p
 }
 
 func (c *controlConfig) certificateKey() ([]byte, error) {
