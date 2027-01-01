@@ -27,6 +27,17 @@ func siteCopyFields(t *testing.T, page response, initial bool) url.Values {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// x/net/html exposes template contents as descendants. Browsers keep
+	// them outside the live form until the editor instantiates a row.
+	var templates []*html.Node
+	for n := range doc.Descendants() {
+		if n.Type == html.ElementNode && n.Data == "template" {
+			templates = append(templates, n)
+		}
+	}
+	for _, n := range templates {
+		n.Parent.RemoveChild(n)
+	}
 	attrs := func(n *html.Node) map[string]string {
 		m := map[string]string{}
 		for _, a := range n.Attr {
@@ -49,8 +60,9 @@ func siteCopyFields(t *testing.T, page response, initial bool) url.Values {
 			if initial {
 				for child := range n.Descendants() {
 					if c := attrs(child); c["type"] == "checkbox" {
-						if _, ok := c["checked"]; !ok {
-							t.Fatalf("copy option not selected by default: %s %s", c["name"], c["data-fields"])
+						optIn := c["data-fields"] == "path_allowlist" || c["data-fields"] == "cache_policy"
+						if _, checked := c["checked"]; checked == optIn {
+							t.Fatalf("unexpected copy default: %s %s checked=%t", c["name"], c["data-fields"], checked)
 						}
 					}
 				}
@@ -89,14 +101,20 @@ func siteCopyFields(t *testing.T, page response, initial bool) url.Values {
 				form.Set(name, n.FirstChild.Data)
 			}
 		case "select":
+			// Each rule has its own select with the same name.
+			var value string
+			var found bool
 			for opt := range n.Descendants() {
-				if opt.Data != "option" {
+				if opt.Type != html.ElementNode || opt.Data != "option" {
 					continue
 				}
 				option := attrs(opt)
-				if _, selected := option["selected"]; selected || !form.Has(name) {
-					form.Set(name, option["value"])
+				if _, selected := option["selected"]; selected || !found {
+					value, found = option["value"], true
 				}
+			}
+			if found {
+				form.Add(name, value)
 			}
 		}
 	}
@@ -104,6 +122,26 @@ func siteCopyFields(t *testing.T, page response, initial bool) url.Values {
 		t.Fatal("copy page is not a create-only form")
 	}
 	return form
+}
+
+func TestSiteCopyFields(t *testing.T) {
+	page := response{body: []byte(`
+		<dialog id="copy-options">
+			<input form="site-settings" name="copy_source_id" value="7">
+			<template><input type="checkbox" name="copy_unused" form="site-settings"></template>
+		</dialog>
+		<form id="site-settings" method="post" action="/sites">
+			<template><input name="cache_rule_pattern" value=""></template>
+			<input name="cache_rule_pattern" value="^/private/">
+			<select name="cache_rule_mode"><option value="no_store"></option></select>
+			<input name="cache_rule_pattern" value="^/assets/">
+			<select name="cache_rule_mode"><option value="no_store"></option><option value="force" selected></option></select>
+		</form>`)}
+	got := siteCopyFields(t, page, true)
+	if !slices.Equal(got["cache_rule_pattern"], []string{"^/private/", "^/assets/"}) ||
+		!slices.Equal(got["cache_rule_mode"], []string{"no_store", "force"}) {
+		t.Fatalf("template controls or misaligned cache rows: %v", got)
+	}
 }
 
 func TestSiteCopy(t *testing.T) {
@@ -151,6 +189,9 @@ func TestSiteCopy(t *testing.T) {
 		"policy": "allowlist", "user_auth": true, "password_auth": true, "site_group_id": group,
 		"allowed_user_ids": []int64{me.ID}, "allowed_user_group_ids": []int64{users},
 		"access_log_mode": "brief", "request_log_mode": "detailed", "identity_headers": headers, "identity_header_key": key,
+		"path_allowlist": "^/public/", "cache_policy": store.CachePolicy{Mode: "media", Rules: []store.CacheRule{
+			{Pattern: "^/assets/", Mode: "force"},
+		}},
 	})
 	path := "/sites/" + number(source)
 	editor := request(t, admin, "GET", control+path+"/edit", nil, 200)
@@ -228,6 +269,9 @@ func TestSiteCopy(t *testing.T) {
 	}
 	open := func() response { return request(t, admin, "GET", control+path+"/copy", nil, 200) }
 	draft := fields(open(), true)
+	if draft.Get("path_allowlist") != "" || draft.Get("cache_mode") != "no_store" || draft.Has("cache_rule_pattern") {
+		t.Fatal("copy inherited path exemptions or cache rules without opting in")
+	}
 	var ids []string
 	for _, pw := range original {
 		ids = append(ids, number(pw.ID))
@@ -289,6 +333,9 @@ func TestSiteCopy(t *testing.T) {
 		return siteForEdit(id)
 	}
 	cloned := lookup(addr)
+	if cloned.PathAllowlist != "" || cloned.CachePolicy == nil || cloned.CachePolicy.Mode != "no_store" || len(cloned.CachePolicy.Rules) != 0 {
+		t.Fatal("saved copy inherited path exemptions or cache rules without opting in")
+	}
 	private, user, password := cloned.PrivateAccess()
 	if cloned.Policy != "public" || cloned.UserAuth || cloned.PasswordAuth || private != "allowlist" || !user || !password ||
 		!slices.Equal(cloned.AllowedUserIDs, []int64{me.ID}) || !slices.Equal(cloned.AllowedUserGroupIDs, []int64{users}) ||
