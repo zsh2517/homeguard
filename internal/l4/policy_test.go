@@ -77,6 +77,11 @@ func TestPolicyOrderAndRevocation(t *testing.T) {
 		func(c *Config) { c.Listeners[2].Address = ":8083" },
 		func(c *Config) { c.Listeners[1].TLS[0].Inner[0].Action = "terminate" },
 		func(c *Config) { c.Listeners[1].TLS[0].Inner[0].Feature = "missing" },
+		func(c *Config) {
+			r := &c.Listeners[1].TLS[0].Inner[0]
+			r.Disabled = true
+			r.Target.ClientCert = c.Listeners[1].TLS[0].Certificate
+		},
 		func(c *Config) { c.Listeners[1].TLS[0].ALPN = []string{"-", "mqtt"} },
 		func(c *Config) { c.Listeners[1].TLS[0].SNI = "ip.*.test" },
 		func(c *Config) { c.Listeners[1].TLS[0].ALPN = []string{strings.Repeat("a", 256)} },
@@ -91,8 +96,14 @@ func TestPolicyOrderAndRevocation(t *testing.T) {
 			t.Fatalf("invalid config accepted: %+v", next)
 		}
 	}
-	p.AllowedPorts = ""
 	p.MoreHTTPS = false
+	if _, issue := p.Reconcile(cfg); issue == "" {
+		t.Fatal("disabling only a primary extension must report paused rules")
+	}
+	if _, issue := p.Reconcile(p.Defaults()); issue != "" {
+		t.Fatalf("default listener paused: %s", issue)
+	}
+	p.AllowedPorts = ""
 	if _, err := p.Validate(cfg, fs); err == nil {
 		t.Fatal("accepted stale authority")
 	}
@@ -100,5 +111,18 @@ func TestPolicyOrderAndRevocation(t *testing.T) {
 	refs, err := p.Validate(reduced, fs)
 	if err != nil || len(refs.Certificates) > 0 || len(reduced.Listeners) != 2 || issue == "" {
 		t.Fatalf("revoked: %v %#v", err, reduced)
+	}
+}
+
+func TestWebTLSNeedsSecureDelivery(t *testing.T) {
+	p := Policy{HTTP: ":80", MoreHTTP: true}
+	c := p.Defaults()
+	c.Listeners[0].TLS = []Rule{{Action: "homeguard-https"}}
+	if _, err := p.Validate(c, nil); err == nil {
+		t.Fatal("allowed a website TLS handler without certificate transport")
+	}
+	p.Secure = true
+	if refs, err := p.Validate(c, nil); err != nil || !refs.WebTLS {
+		t.Fatalf("authorized listener without separate HTTPS port: %v", err)
 	}
 }

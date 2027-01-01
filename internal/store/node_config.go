@@ -7,18 +7,21 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"homelab-gateway/internal/l4"
 )
 
 // NodeReport contains only non-secret capabilities. On legacy connections
 // AllowUpgrade means effective capability, not the unknown TOML preference.
 type NodeReport struct {
-	Version      string `json:"version"`
-	OS           string `json:"os"`
-	Arch         string `json:"arch"`
-	AllowUpgrade bool   `json:"allow_upgrade"`
-	UpgradeIssue string `json:"upgrade_issue"`
-	CanRestart   bool   `json:"can_restart"`
-	Legacy       bool   `json:"legacy"`
+	L4           *l4.Policy `json:"-"` // only stored in the administrator-only listener policy
+	Version      string     `json:"version"`
+	OS           string     `json:"os"`
+	Arch         string     `json:"arch"`
+	AllowUpgrade bool       `json:"allow_upgrade"`
+	UpgradeIssue string     `json:"upgrade_issue"`
+	CanRestart   bool       `json:"can_restart"`
+	Legacy       bool       `json:"legacy"`
 }
 
 var nodePlatform = regexp.MustCompile(`^[a-z0-9]{1,32}$`)
@@ -26,6 +29,11 @@ var nodePlatform = regexp.MustCompile(`^[a-z0-9]{1,32}$`)
 // Valid keeps arbitrary peer-provided error text, addresses and credentials
 // out of the report. Older peers may omit their platform entirely.
 func (r NodeReport) Valid() bool {
+	if r.L4 != nil {
+		if _, err := r.L4.Ports(); err != nil {
+			return false
+		}
+	}
 	if len(r.Version) > 32 {
 		return false
 	}
@@ -90,8 +98,15 @@ func (s *Store) ReportNodeConfig(ctx context.Context, id int64, report NodeRepor
 	if err != nil {
 		return err
 	}
+	var policy []byte
+	if report.L4 != nil {
+		policy, err = json.Marshal(report.L4)
+		if err != nil {
+			return err
+		}
+	}
 	var found int64
 	return s.DB.QueryRowContext(ctx, `UPDATE gateway_nodes
-		SET reported_config=$2,config_reported_at=clock_timestamp()
-		WHERE id=$1 AND token_hash=$3 AND deleted_at IS NULL RETURNING id`, id, raw, tokenHash[:]).Scan(&found)
+		SET l4_policy=$4,reported_config=$2,config_reported_at=clock_timestamp()
+		WHERE id=$1 AND token_hash=$3 AND deleted_at IS NULL RETURNING id`, id, raw, tokenHash[:], policy).Scan(&found)
 }

@@ -132,6 +132,9 @@ func (p Policy) Reconcile(saved Config) (Config, string) {
 			continue
 		}
 		if !p.Extended(l.Kind) {
+			if l.HasExtensions() {
+				issue = "节点已收窄端口授权，相关扩展规则已暂停"
+			}
 			continue
 		}
 		for i, base := range cfg.Listeners {
@@ -142,6 +145,13 @@ func (p Policy) Reconcile(saved Config) (Config, string) {
 		}
 	}
 	return cfg, issue
+}
+
+// The required handler itself is checked in rules, including its action and stage.
+func (l Listener) HasExtensions() bool {
+	return l.Direct != nil || l.Proxy != "" || len(l.Trusted) > 0 || l.WaitMS != 0 ||
+		l.Unknown != nil || l.Empty != nil || l.TLSFallback != nil || l.NoSNI != nil ||
+		len(l.Rules)+len(l.TLS) != 1
 }
 
 var featureID = regexp.MustCompile("^[a-zA-Z0-9_-]{1,64}$")
@@ -196,6 +206,11 @@ func (ref *References) cert(value, kind string, active bool) error {
 		return errors.New("请选择有效的证书")
 	}
 	key := Reference{n, kind}
+	for _, other := range []string{"server", "client", "trust"} {
+		if _, exists := ref.Certificates[Reference{n, other}]; exists && other != kind {
+			return errors.New("同一证书不能兼作不同用途")
+		}
+	}
 	ref.Certificates[key] = active || ref.Certificates[key]
 	return nil
 }
@@ -351,10 +366,8 @@ func (p Policy) Validate(c Config, features map[string]Feature) (References, err
 			} else {
 				tlsNeeded = "homeguard-https"
 			}
-			if !p.Extended(l.Kind) {
-				if l.Direct != nil || l.Proxy != "" || len(l.Trusted) > 0 || l.WaitMS != 0 || l.Unknown != nil || l.Empty != nil || l.TLSFallback != nil || l.NoSNI != nil || len(l.Rules) != len(base.Rules) || len(l.TLS) != len(base.TLS) {
-					return ref, errors.New("本机未开放该监听器的协议扩展")
-				}
+			if !p.Extended(l.Kind) && l.HasExtensions() {
+				return ref, errors.New("本机未开放该监听器的协议扩展")
 			}
 		}
 		if l.WaitMS != 0 && (l.WaitMS < 50 || l.WaitMS > 60000) {
@@ -390,6 +403,9 @@ func (p Policy) Validate(c Config, features map[string]Feature) (References, err
 	}
 	if len(required) > 0 {
 		return ref, errors.New("缺少本地内置监听器")
+	}
+	if ref.WebTLS && p.HTTPS == "" && !p.Secure {
+		return ref, errors.New("扩展端口启用网站 HTTPS 需要通过 HTTPS 或本机回环连接获取证书")
 	}
 	for key, required := range ref.Certificates {
 		if required && key.Purpose != "trust" && !p.Secure {

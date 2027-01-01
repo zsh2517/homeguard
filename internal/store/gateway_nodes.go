@@ -59,7 +59,7 @@ func (s *Store) EnsureSelfNode(ctx context.Context, token string) error {
 				WHERE NOT EXISTS (SELECT FROM gateway_nodes WHERE deleted_at IS NULL AND lower(name)=lower(candidate))
 				ORDER BY i LIMIT 1)), $1)
 		ON CONFLICT (id) DO UPDATE SET token_hash=EXCLUDED.token_hash,
-			reported_config=NULL,config_reported_at=NULL
+			reported_config=NULL,config_reported_at=NULL,l4_policy=NULL,l4_applied=-1,l4_issue=''
 		WHERE gateway_nodes.token_hash IS DISTINCT FROM EXCLUDED.token_hash`, hash)
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.ConstraintName == "gateway_nodes_token_hash_key" {
@@ -157,7 +157,7 @@ func (s *Store) RotateNodeToken(ctx context.Context, id int64) (GatewayNode, str
 	}
 	n := GatewayNode{ID: id}
 	err = tx.QueryRowContext(ctx, `UPDATE gateway_nodes SET token_hash=$2,token_cipher=$3,
-		reported_config=NULL,config_reported_at=NULL
+		reported_config=NULL,config_reported_at=NULL,l4_policy=NULL,l4_applied=-1,l4_issue=''
 		WHERE id=$1 AND id<>1 AND deleted_at IS NULL RETURNING name`, id, hash, cipher).Scan(&n.Name)
 	if err != nil {
 		return GatewayNode{}, "", err
@@ -199,6 +199,9 @@ func (s *Store) DeleteNode(ctx context.Context, id int64) error {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM certificate_nodes WHERE node_id=$1", id); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM gateway_l4_certificates WHERE node_id=$1", id); err != nil {
 		return err
 	}
 	return audit.CommitManagement(ctx, tx, id, 0, name)

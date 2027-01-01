@@ -13,6 +13,7 @@ console-assets:
   image: node:22-alpine
   script:
     - for script in internal/console/static/*.js; do node --check "$script" || exit 1; done
+    - node --test internal/console/testdata/l4-model.test.cjs
     - npx --yes tailwindcss@3.4.17 -i internal/console/styles.css -o /tmp/console.css --content "./internal/console/templates/*.html,./internal/console/static/*.js" --minify
     - cmp /tmp/console.css internal/console/static/console.css
 
@@ -93,7 +94,55 @@ postgres:
     - env -u MIGRATION_RUNTIME_ROLE ./gateway migrate up
     - env -u DATABASE_URL ./gateway migrate up
     - test "$(psql -XAtqc "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname = 'ci-owner'")" = 0
+    - test "$(./gateway migrate status)" = 'version=40 dirty=false'
+    - ./gateway migrate down 1
+    - test "$(./gateway migrate status)" = 'version=39 dirty=false'
+    - ./gateway migrate down 1
     - test "$(./gateway migrate status)" = 'version=38 dirty=false'
+    - |
+      # Exercise a populated pre-L4 database in both directions.
+      psql "$DATABASE_URL" -Xv ON_ERROR_STOP=1 <<'SQL'
+      UPDATE gateway_nodes SET fallback_http_url='http://127.0.0.1:9481',
+        fallback_https_addr='127.0.0.1:9482',fallback_proxy_protocol='v2' WHERE id=1;
+      INSERT INTO sites(name,domain,public_url,upstream_url,policy,enabled)
+        VALUES ('legacy-web','legacy-web.test','https://legacy-web.test','http://localhost:8099','public',true)
+        RETURNING id AS sid \gset
+      INSERT INTO site_origins(site_id,domain,origin,position) VALUES
+        (:sid,'legacy-web.test','https://legacy-web.test',0),
+        (:sid,'alias.legacy-web.test','https://alias.legacy-web.test',1);
+      INSERT INTO certificates(staging,name,kind,method,domains)
+        VALUES (false,'legacy-tls','wildcard','dns-01',ARRAY['*.legacy-web.test'])
+        RETURNING id AS cid \gset
+      INSERT INTO certificate_nodes(certificate_id,node_id) VALUES (:cid,1);
+      INSERT INTO site_https(site_id,staging,force_https,pending_certificate_id) VALUES (:sid,false,true,:cid);
+      SQL
+      check_legacy_web() {
+        test "$(psql "$DATABASE_URL" -XAtqc "SELECT count(*) FROM sites s
+          JOIN site_origins o ON o.site_id=s.id JOIN site_gateway_nodes a ON a.site_id=s.id
+          JOIN gateway_nodes g ON g.id=a.node_id JOIN site_https h ON h.site_id=s.id
+          JOIN certificate_nodes n ON n.node_id=g.id AND n.certificate_id=h.pending_certificate_id
+          JOIN certificates c ON c.id=n.certificate_id
+          WHERE s.domain='legacy-web.test' AND s.enabled AND g.id=1 AND h.force_https
+          AND c.name='legacy-tls' AND c.method='dns-01'
+          AND g.fallback_http_url='http://127.0.0.1:9481'
+          AND g.fallback_https_addr='127.0.0.1:9482' AND g.fallback_proxy_protocol='v2'")" = 2
+      }
+      ./gateway migrate up
+      test "$(./gateway migrate status)" = 'version=40 dirty=false'
+      test "$(psql "$DATABASE_URL" -XAtqc "SELECT count(*) FROM gateway_nodes
+        WHERE id=1 AND l4_policy IS NULL AND l4_revision=0 AND l4_config->'listeners'='[]'::jsonb")" = 1
+      check_legacy_web
+      ./gateway migrate down 2
+      test "$(./gateway migrate status)" = 'version=38 dirty=false'
+      check_legacy_web
+      psql "$MIGRATION_DATABASE_URL" -Xv ON_ERROR_STOP=1 <<'SQL'
+      SELECT id AS sid FROM sites WHERE domain='legacy-web.test' \gset
+      DELETE FROM site_https WHERE site_id=:sid;
+      DELETE FROM certificates WHERE name='legacy-tls';
+      DELETE FROM site_gateway_nodes WHERE site_id=:sid;
+      DELETE FROM site_origins WHERE site_id=:sid;
+      DELETE FROM sites WHERE id=:sid;
+      SQL
     - |
       before="$(psql -XAtqc "SELECT version FROM public.node_auth_revision WHERE singleton")"
       ./gateway migrate down 1
@@ -134,7 +183,7 @@ postgres:
         VALUES ('legacy-node',decode(repeat('ab',32),'hex'),'fixture','2026-01-01 00:00:00+00');
       SQL
     - ./gateway migrate up
-    - test "$(./gateway migrate status)" = 'version=38 dirty=false'
+    - test "$(./gateway migrate status)" = 'version=40 dirty=false'
     - |
       psql "$DATABASE_URL" -Xv ON_ERROR_STOP=1 <<'SQL'
       DO $$
@@ -154,6 +203,7 @@ postgres:
       UPDATE gateway_nodes SET reported_config='{"version":"0.2.0","legacy":true}',
         config_reported_at=now() WHERE name='legacy-node';
       SQL
+    - ./gateway migrate down 2
     - ./gateway migrate down 1
     - test "$(./gateway migrate status)" = 'version=37 dirty=false'
     - ./gateway migrate down 1
@@ -194,8 +244,8 @@ postgres:
         ('rollback-request','rollback-request.test','http://rollback-request.test','http://localhost:8000','public',false,'request_no_port');
       SQL
     - ./gateway migrate up
-    - test "$(./gateway migrate status)" = 'version=38 dirty=false'
-    - ./gateway migrate down 12
+    - test "$(./gateway migrate status)" = 'version=40 dirty=false'
+    - ./gateway migrate down 14
     - test "$(./gateway migrate status)" = 'version=26 dirty=false'
     - test "$(psql -XAtqc "SELECT count(*) FROM sites WHERE domain IN ('rollback-request.test','rollback-upstream.test') AND policy='public' AND NOT enabled AND user_auth AND NOT password_auth AND private_policy IS NULL AND private_user_auth IS NULL AND private_password_auth IS NULL")" = 2
     - |
@@ -212,7 +262,7 @@ postgres:
         SELECT 'legacy-session',site_id,id,'2099-01-01 00:00:00+00' FROM site_passwords WHERE name='legacy';
       SQL
     - ./gateway migrate up
-    - test "$(./gateway migrate status)" = 'version=38 dirty=false'
+    - test "$(./gateway migrate status)" = 'version=40 dirty=false'
     - |
       psql "$DATABASE_URL" -Xv ON_ERROR_STOP=1 <<'SQL'
       DO $$
@@ -242,7 +292,7 @@ postgres:
         SELECT 'shared-session',s.id,p.id,now()+interval '1 hour' FROM sites s
         JOIN site_passwords p ON p.site_group_id=s.site_group_id WHERE p.name='shared';
       SQL
-    - ./gateway migrate down 12
+    - ./gateway migrate down 14
     - test "$(./gateway migrate status)" = 'version=26 dirty=false'
     - test "$(psql -XAtqc "SELECT string_agg(id,',') FROM site_sessions")" = 'legacy-session'
     - test "$(psql -XAtqc "SELECT string_agg(name,',') FROM site_passwords")" = 'legacy'
@@ -251,7 +301,7 @@ postgres:
     - test "$(./gateway migrate status)" = 'version=4 dirty=false'
     - test "$(psql -XAtqc "SELECT string_agg(upstream_host_mode, ',' ORDER BY domain) FROM sites WHERE domain IN ('rollback-request.test','rollback-upstream.test')")" = 'request,upstream'
     - ./gateway migrate up
-    - test "$(./gateway migrate status)" = 'version=38 dirty=false'
+    - test "$(./gateway migrate status)" = 'version=40 dirty=false'
     - test "$(psql "$DATABASE_URL" -XAtqc "SELECT NOT dirty FROM public.schema_migrations")" = t
     - test "$(psql "$DATABASE_URL" -XAtqc "SELECT NOT has_table_privilege(current_user, 'public.schema_migrations', 'INSERT, UPDATE, DELETE, TRUNCATE') AND NOT has_any_column_privilege(current_user, 'public.schema_migrations', 'INSERT, UPDATE')")" = t
     - test "$(psql "$DATABASE_URL" -XAtqc "SELECT NOT has_table_privilege(current_user, 'public.audit_events', 'DELETE,UPDATE,TRUNCATE')")" = t
@@ -262,9 +312,9 @@ postgres:
         GATEWAY_TEST_SINGLE_ADMIN=1 GATEWAY_STORE_TEST_DATABASE_URL="$DATABASE_URL" ./gateway-store-tests -test.v -test.timeout 120s
     # Reset the test fallback and certificate tables so the fixture's encryption
     # key cannot be mistaken for the configuration of the following tests.
-    - ./gateway migrate down 8
+    - ./gateway migrate down 10
     - ./gateway migrate up
-    - test "$(./gateway migrate status)" = 'version=38 dirty=false'
+    - test "$(./gateway migrate status)" = 'version=40 dirty=false'
     - |
       unset MIGRATION_DATABASE_URL MIGRATION_RUNTIME_ROLE PGPASSWORD PGUSER POSTGRES_PASSWORD
       export GATEWAY_TEST_ADMIN_PASSWORD=ci-only-password
