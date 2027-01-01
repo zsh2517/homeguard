@@ -69,7 +69,7 @@ func (s *Server) loadCertificates(ctx context.Context, id int64, p *session, sta
 		}
 		s.mu.Unlock()
 	}
-	if p.wantsTLS {
+	if p.wantsTLS && (state.L4 == nil || state.L4.Config.NeedsWebTLS()) {
 		state.Certificates, err = s.certificates.NodeCertificates(ctx, id)
 	}
 	return err
@@ -172,13 +172,17 @@ func (s *Server) CleanUpHTTP(ctx context.Context, domain, token string) error {
 func cleanHost(host string) string { return strings.ToLower(strings.TrimSuffix(host, ".")) }
 
 func clearPEM(w *snapshot) {
+	if w.L4 != nil {
+		for _, m := range w.L4.Materials {
+			clear(m.Key)
+		}
+	}
 	for i := range w.Certificates {
 		clear(w.Certificates[i].Key)
 	}
 }
 
 func (s *localState) installCertificates(w *snapshot) error {
-	defer clearPEM(w)
 	if len(w.ForcedSites) > 0 {
 		s.forced = make(map[int64]bool)
 		for _, id := range w.ForcedSites {
@@ -252,7 +256,7 @@ func (c *Client) HandleHTTPS(w http.ResponseWriter, r *http.Request, site store.
 	}
 	if r.TLS != nil {
 		name := cleanHost(r.TLS.ServerName)
-		if name != site.Domain || s.certs[name] == nil || !time.Now().Before(s.certs[name].Leaf.NotAfter) {
+		if name != site.Domain || !s.authorizedCertificate(r, name) {
 			http.Error(w, "misdirected request", http.StatusMisdirectedRequest)
 			return true, false
 		}

@@ -192,6 +192,7 @@ func (s *Server) connect(stream grpc.ServerStream) error {
 	p := &session{proof: rand.Text(), build: connectedBuild(ctx)}
 	p.http01 = declares(ctx, "homeguard-http01")
 	p.wantsTLS = declares(ctx, "homeguard-tls")
+	p.build.report.L4 = incomingPolicy(ctx)
 	s.mu.Lock()
 	if s.active[id] != nil {
 		s.mu.Unlock()
@@ -261,15 +262,21 @@ func (s *Server) connect(stream grpc.ServerStream) error {
 		}
 		if seq == 1 || gen != applied || !bytes.Equal(auth, previous) || proxy.Mode != previousProxy.Mode || proxy.Ranges() != previousProxy.Ranges() {
 			frame.State, err = s.load(ctx, id, auth, proxy)
+			if err == nil {
+				err = s.loadL4(ctx, id, p, frame.State)
+			}
 			if err == nil && s.certificates != nil {
 				err = s.loadCertificates(ctx, id, p, frame.State)
 			}
 			if err != nil {
+				if frame.State != nil {
+					clearPEM(frame.State)
+				}
 				return status.Error(codes.Unavailable, "node snapshot unavailable")
 			}
 			// Credentials or assignments may have changed while loading keys.
 			// Discard stale material before exposing it to the transport.
-			if len(frame.State.Certificates) != 0 {
+			if len(frame.State.Certificates) != 0 || frame.State.L4 != nil && len(frame.State.L4.Materials) > 0 {
 				current, err = s.identify(ctx)
 				if err != nil || current != id {
 					clearPEM(frame.State)
@@ -302,6 +309,14 @@ func (s *Server) connect(stream grpc.ServerStream) error {
 			}
 			if err != nil {
 				return status.Error(codes.Unavailable, "cannot record node capabilities")
+			}
+		}
+		if frame.State != nil && frame.State.L4 != nil {
+			if dir, ok := s.nodes.(l4Directory); ok {
+				plan := frame.State.L4
+				if err = dir.AckL4(ctx, id, plan.Revision, plan.Issue, digest); err != nil {
+					return status.Error(codes.Unavailable, "listener status unavailable")
+				}
 			}
 		}
 		now := time.Now()
@@ -364,6 +379,10 @@ func sendUpdate(stream grpc.ServerStream, frame update, acks <-chan *wrapperspb.
 	}
 	select {
 	case ack := <-acks:
+		if frame.State != nil && frame.State.L4 != nil && ack.Value == frame.Seq|rejectedL4 {
+			frame.State.L4.Issue = "配置未完全生效，其他可用监听可能已更新。请检查本地授权、端口冲突和节点日志"
+			return nil
+		}
 		if ack.Value != frame.Seq {
 			return status.Error(codes.FailedPrecondition, "unexpected configuration acknowledgement")
 		}

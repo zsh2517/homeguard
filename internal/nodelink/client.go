@@ -24,12 +24,15 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	"homelab-gateway/internal/clientip"
+	"homelab-gateway/internal/l4"
 	"homelab-gateway/internal/store"
 )
 
 var errLease = errors.New("node configuration is not available")
 
 type localState struct {
+	l4         *l4.Plan
+	rejected   bool
 	fallback   store.NodeFallback
 	certs      map[string]*tls.Certificate
 	forced     map[int64]bool
@@ -41,6 +44,8 @@ type localState struct {
 }
 
 type Client struct {
+	policy           *l4.Policy
+	applyL4          func(*l4.Plan) error
 	controlHost      string
 	tlsEnabled       bool
 	conn             *grpc.ClientConn
@@ -159,7 +164,7 @@ func (c *Client) Run(ctx context.Context) {
 		// A lost connection may keep its last lease. Explicit denials cannot.
 		switch status.Code(err) {
 		case codes.PermissionDenied, codes.Unauthenticated, codes.AlreadyExists:
-			c.state = nil
+			c.clearStateLocked()
 			c.until = time.Time{}
 		default:
 			if c.state != nil {
@@ -184,7 +189,7 @@ func (c *Client) Run(ctx context.Context) {
 		delay = min(delay*2, 5*time.Second)
 	}
 	c.mu.Lock()
-	c.state = nil
+	c.clearStateLocked()
 	c.until = time.Time{}
 	close(c.changed)
 	c.changed = make(chan struct{})
@@ -197,11 +202,12 @@ func (c *Client) releaseExpiredState() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !time.Now().Before(c.until) {
-		c.state = nil
+		c.clearStateLocked()
 	}
 }
 
 func (c *Client) runStream(ctx context.Context) error {
+	ctx = c.l4Metadata(ctx)
 	ctx = metadata.AppendToOutgoingContext(ctx, "homeguard-http01", "true")
 	if c.tlsEnabled && c.upgradeTransport {
 		ctx = metadata.AppendToOutgoingContext(ctx, "homeguard-tls", "true")
@@ -234,7 +240,7 @@ func (c *Client) runStream(ctx context.Context) error {
 		}
 		if frame.Revoked {
 			c.mu.Lock()
-			c.state = nil
+			c.clearStateLocked()
 			c.session = ""
 			c.until = time.Time{}
 			close(c.changed)
@@ -260,15 +266,27 @@ func (c *Client) runStream(ctx context.Context) error {
 			until = max
 		}
 		var next *localState
+		ack := seq
 		if frame.State != nil {
-			next, err = compileSnapshot(frame.State)
+			next, err = c.compileState(frame.State)
 			if err != nil {
 				return err
+			}
+			if frame.State.L4 != nil && next.rejected {
+				ack |= rejectedL4
 			}
 		}
 		c.mu.Lock()
 		if next != nil {
 			c.state = next
+			if c.applyL4 != nil {
+				if err = c.applyL4(next.l4); err != nil {
+					log.Printf("node listener update: %v", err)
+					if frame.State.L4 != nil {
+						ack |= rejectedL4
+					}
+				}
+			}
 		}
 		if seq == 1 {
 			c.session = frame.Session
@@ -278,7 +296,7 @@ func (c *Client) runStream(ctx context.Context) error {
 		close(c.changed)
 		c.changed = make(chan struct{})
 		c.mu.Unlock()
-		if err = stream.SendMsg(wrapperspb.UInt64(seq)); err != nil {
+		if err = stream.SendMsg(wrapperspb.UInt64(ack)); err != nil {
 			return err
 		}
 		timer.Reset(time.Until(until))
@@ -295,6 +313,11 @@ func (c *Client) runStream(ctx context.Context) error {
 }
 
 func compileSnapshot(w *snapshot) (*localState, error) {
+	return (&Client{}).compileState(w)
+}
+
+func (c *Client) compileState(w *snapshot) (*localState, error) {
+	defer clearPEM(w)
 	if len(w.Authorization) == 0 {
 		return nil, errors.New("missing authorization revision")
 	}
@@ -343,6 +366,30 @@ func compileSnapshot(w *snapshot) (*localState, error) {
 	}
 	if err := s.installCertificates(w); err != nil {
 		return nil, err
+	}
+	if w.L4 == nil && c.policy != nil {
+		// An older controller still supplies the website and legacy fallbacks.
+		w.L4 = &store.L4Snapshot{Config: c.policy.Defaults()}
+	}
+	if w.L4 != nil {
+		s.l4, err = c.compileL4(w.L4)
+		if err != nil {
+			s.rejected = true
+			log.Printf("node rejected listener plan: %v", err)
+		}
+		if s.l4 != nil && s.fallback.HTTPSAddr != "" {
+			for i, l := range s.l4.Config.Listeners {
+				if l.TLSFallback != nil {
+					continue
+				}
+				for _, r := range l.TLS {
+					if !r.Disabled && r.Action == "homeguard-https" {
+						s.l4.Config.Listeners[i].TLSFallback = &l4.Target{Address: s.fallback.HTTPSAddr, Proxy: s.fallback.ProxyProtocol}
+						break
+					}
+				}
+			}
+		}
 	}
 	return s, nil
 }

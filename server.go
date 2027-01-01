@@ -60,11 +60,11 @@ func newController(stop context.Context, db *sql.DB, cfg gatewayConfig, restart 
 		}
 	} else {
 		var inUse bool
-		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM site_https h JOIN sites s ON s.id=h.site_id WHERE s.deleted_at IS NULL)`).Scan(&inUse); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM site_https h JOIN sites s ON s.id=h.site_id WHERE s.deleted_at IS NULL) OR EXISTS(SELECT FROM gateway_l4_certificates)`).Scan(&inUse); err != nil {
 			return nil, err
 		}
 		if inUse {
-			return nil, errors.New("HTTPS bindings exist: restore control.certificate_aes_key or remove the bindings before disabling certificate management")
+			return nil, errors.New("HTTPS bindings exist: restore control.certificate_aes_key or remove website and L4 certificate references before disabling certificate management")
 		}
 	}
 	if err := s.EnsureSelfNode(ctx, cfg.Control.SelfToken); err != nil {
@@ -296,11 +296,23 @@ func serve(db *sql.DB, cfg gatewayConfig) error {
 		if gatewayTLS != nil {
 			handlers = append(handlers, handler)
 		}
+		policy := cfg.listenerPolicy()
+		if policy.MoreHTTP || policy.MoreHTTPS || strings.TrimSpace(policy.AllowedPorts) != "" {
+			// Keep bindListeners' original sockets intact for deferred shutdown.
+			listeners = append(boundListeners(nil), listeners...)
+			mux := startL4(stop, policy, client, handler, listeners, finish)
+			defer mux.close()
+		} else {
+			client.ConfigureL4(policy, nil)
+		}
 		go client.Run(stop)
 	}
 	err = serveListeners(stop, listeners, handlers, cfg.Control != nil, gatewayTLS, fallback)
 	if errors.Is(context.Cause(stop), errRestart) {
 		return errRestart
+	}
+	if cause := context.Cause(stop); cause != nil && !errors.Is(cause, context.Canceled) {
+		return cause
 	}
 	return err
 }

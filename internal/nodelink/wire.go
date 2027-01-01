@@ -27,6 +27,7 @@ type route struct {
 }
 
 type snapshot struct {
+	L4            *store.L4Snapshot       `json:"l4,omitempty"`
 	Fallback      *store.NodeFallback     `json:"fallback,omitempty"`
 	Certificates  []store.NodeCertificate `json:"certificates,omitempty"`
 	ForcedSites   []int64                 `json:"forced_sites,omitempty"`
