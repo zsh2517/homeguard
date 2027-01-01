@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -188,6 +190,137 @@ func TestEngineFirstBytesAndHalfClose(t *testing.T) {
 	expectWaiting(t, c)
 	expect(t, c, "U")
 	finishExchange(t, c, "fallback", "fallback")
+}
+
+// Both endpoints are local to the test so it can coordinate FIN, the peer's
+// response cadence and the time at which relay actually releases the socket.
+func tcpPair(t *testing.T) (*net.TCPConn, *net.TCPConn) {
+	t.Helper()
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	client := (&testPeer{address: l.Addr().String()}).dial(t)
+	server, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { server.Close() })
+	server.SetDeadline(time.Now().Add(4 * time.Second))
+	return client, server.(*net.TCPConn)
+}
+
+func TestRelayHalfCloseIdleTimeout(t *testing.T) {
+	const idle = 300 * time.Millisecond
+	for _, name := range []string{"tcp", "tls", "silent", "blocked writer"} {
+		t.Run(name, func(t *testing.T) {
+			client, a := tcpPair(t)
+			b, peer := tcpPair(t)
+			var source, upstream net.Conn = b, peer
+			if name == "tls" {
+				cert := selfSigned(t, x509.ExtKeyUsageServerAuth, "upstream.test")
+				source = tls.Client(b, &tls.Config{RootCAs: trustOnly(cert), ServerName: "upstream.test"})
+				upstream = tls.Server(peer, &tls.Config{Certificates: []tls.Certificate{cert}})
+			}
+			if name == "blocked writer" {
+				if err := a.SetWriteBuffer(4096); err != nil {
+					t.Fatal(err)
+				}
+				if err := client.SetReadBuffer(4096); err != nil {
+					t.Fatal(err)
+				}
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				defer a.Close()
+				defer b.Close()
+				relay(a, source, idle)
+			}()
+			t.Cleanup(func() { a.Close(); b.Close(); <-done })
+			// Exchange data before FIN, including the upstream TLS handshake.
+			send(t, client, "request")
+			expect(t, upstream, "request")
+			send(t, upstream, "start")
+			expect(t, client, "start")
+			if err := client.CloseWrite(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := upstream.Read(make([]byte, 1)); err != io.EOF {
+				t.Fatalf("upstream did not receive FIN: %v", err)
+			}
+			switch name {
+			case "silent":
+				expectWaiting(t, client)
+			case "blocked writer":
+				// The client stops reading after FIN. Neither a blocked
+				// write nor a connected upstream should hold relay forever.
+				sent := make(chan struct{})
+				go func() {
+					defer close(sent)
+					upstream.Write(make([]byte, 8<<20))
+				}()
+				t.Cleanup(func() { peer.Close(); <-sent })
+			default:
+				// Each gap is short, but the whole response spans two idle
+				// periods. A fixed cutoff would truncate it after three bytes.
+				for range 6 {
+					time.Sleep(idle / 3)
+					send(t, upstream, "x")
+					expect(t, client, "x")
+				}
+				if err := closeWrite(upstream); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := client.Read(make([]byte, 1)); err != io.EOF {
+					t.Fatalf("expected graceful response FIN, got %v", err)
+				}
+			}
+			select {
+			case <-done:
+			case <-time.After(5 * idle):
+				t.Fatal("half-closed relay did not exit")
+			}
+			if name == "silent" {
+				expectClosed(t, client)
+			}
+		})
+	}
+}
+
+func TestEngineCancelDuringHalfClose(t *testing.T) {
+	received := make(chan error, 1)
+	up := listenPeer(t, "127.0.0.1:0", func(ctx context.Context, c net.Conn) {
+		defer c.Close()
+		_, err := c.Read(make([]byte, 1))
+		received <- err
+		<-ctx.Done()
+	})
+	client, server := tcpPair(t)
+	engine := Engine{Listener: Listener{Direct: target(up)}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { defer close(done); engine.Serve(ctx, server) }()
+	if err := client.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-received:
+		if err != io.EOF {
+			t.Fatalf("upstream did not receive FIN: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream did not receive FIN")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancellation waited for the 30-second idle timeout")
+	}
+	expectClosed(t, client)
 }
 
 func TestEngineIPv6DirectServerFirst(t *testing.T) {

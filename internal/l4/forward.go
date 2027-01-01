@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"syscall"
 	"time"
 
@@ -153,27 +154,64 @@ func (f *flow) forward(client net.Conn, target *Target) {
 	if upstream.SetDeadline(time.Time{}) != nil {
 		return
 	}
-	relay(client, upstream)
+	relay(client, upstream, 30*time.Second)
 }
 
 // EOF is directional. Forward FIN (or TLS close_notify) while allowing the
 // peer to send the final response. An error must unblock the opposite copy.
-func relay(a, b net.Conn) {
-	done := make(chan error, 2)
+func relay(a, b net.Conn, idle time.Duration) {
+	type result struct {
+		dst, src net.Conn
+		err      error
+	}
+	done := make(chan result, 2)
 	copyTo := func(dst, src net.Conn) {
 		_, err := io.Copy(dst, src)
 		if err == nil {
 			err = closeWrite(dst)
 		}
-		done <- err
+		done <- result{dst, src, err}
 	}
 	go copyTo(a, b)
 	go copyTo(b, a)
-	until := time.Now()
-	if err := <-done; err == nil {
-		until = time.Now().Add(30 * time.Second)
+	first := <-done
+	if first.err != nil {
+		a.SetDeadline(time.Now())
+		b.SetDeadline(time.Now())
+		<-done
+		return
 	}
-	a.SetDeadline(until)
-	b.SetDeadline(until)
-	<-done
+
+	// Leave both io.Copy fast paths (including TCP splice) intact while
+	// the tunnel is full-duplex. After FIN, let any pending write finish,
+	// then wake just the surviving read to switch to sliding deadlines.
+	src, dst := first.dst, first.src
+	writeLimit := time.Now().Add(idle)
+	dst.SetWriteDeadline(writeLimit)
+	src.SetReadDeadline(time.Now())
+	last := <-done
+	if !errors.Is(last.err, os.ErrDeadlineExceeded) || !time.Now().Before(writeLimit) {
+		return // EOF, a real error, or a write that stalled through the grace period
+	}
+	buf := make([]byte, 32<<10)
+	for {
+		if src.SetReadDeadline(time.Now().Add(idle)) != nil {
+			return
+		}
+		n, err := src.Read(buf)
+		if n > 0 {
+			if dst.SetWriteDeadline(time.Now().Add(idle)) != nil {
+				return
+			}
+			if written, writeErr := dst.Write(buf[:n]); writeErr != nil || written != n {
+				return
+			}
+		}
+		if err != nil {
+			if err == io.EOF {
+				closeWrite(dst)
+			}
+			return
+		}
+	}
 }
