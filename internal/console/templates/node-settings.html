@@ -43,6 +43,12 @@
               <button type="button" class="row-link" data-refresh>刷新状态</button>
             </div>
             <div class="l4-message" role="alert" hidden></div>
+            <div class="l4-paused" hidden>
+              <strong>本地授权收窄，以下配置已暂停</strong>
+              <div data-paused-list></div>
+              <label class="toggle"><input type="checkbox" data-discard-paused autocomplete="off">保存时一并清除已暂停配置</label>
+              <p class="help">保留配置可在恢复授权后重新生效。清除会删除上述设置和证书、特征引用，证书与特征本身会保留。</p>
+            </div>
             <div data-graph></div>
             <div class="actions l4-commit" hidden>
               <span>尚未保存</span>

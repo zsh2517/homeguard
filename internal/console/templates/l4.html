@@ -27,7 +27,7 @@
         <option>SNI / ALPN</option><option>卸载后首包</option><option>回退</option>
       </select>
     {% endif %}
-    <select aria-label="启用状态" data-status><option value="">全部状态</option><option>已启用</option><option>已停用</option>{% if view == 'list' %}<option>未配置</option>{% endif %}</select>
+    <select aria-label="启用状态" data-status><option value="">全部状态</option><option>已启用</option><option>已停用</option>{% if view == 'list' %}<option>已暂停</option><option>未配置</option>{% endif %}</select>
     <select aria-label="类型" data-builtin><option value="">全部类型</option><option>内置</option><option>自定义</option></select>
     <button type="button" class="button" data-reset>重置</button>
     <output></output>

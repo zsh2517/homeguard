@@ -9,6 +9,7 @@
   const nodeSelect = get('[data-node-select]')
   const listenerSelect = get('[data-listener]')
   const saveForm = get('[data-l4-save]')
+  const discardPaused = get('[data-discard-paused]')
   const message = get('.l4-message')
   const params = new URLSearchParams(location.search)
   const state = {nodes: [], node: null, features: new Map(), certificates: [], address: params.get('listen')}
@@ -51,6 +52,7 @@
   }
   function post(revision, value) {
     const body = new URLSearchParams({csrf_token: saveForm.elements.csrf_token.value, revision, config: JSON.stringify(value)})
+    if (graph && state.node.Paused?.length && discardPaused.checked) body.set('discard_paused', '1')
     return request(saveForm.action, body)
   }
   async function saveFeatures(features) {
@@ -59,6 +61,10 @@
   }
   function setDirty(value) {
     dirty = value
+    if (!value) discardPaused.checked = false
+    const submit = get('.l4-commit [type=submit]')
+    submit.classList.toggle('danger', discardPaused.checked)
+    submit.textContent = discardPaused.checked ? '保存并清除已暂停配置' : '保存链路'
     saveForm.toggleAttribute('data-list-changed', value)
     get('.l4-commit').hidden = !value
   }
@@ -92,9 +98,11 @@
         saved = structuredClone(state.node.Config)
         fillSelect(nodeSelect, choices, root.dataset.node)
         setDirty(false)
+        showPaused()
         draw()
         if (!loaded && params.has('position')) {
-          const listener = state.node.Config.listeners.find(l => l.address === params.get('listen'))
+          const source = params.get('position').startsWith('paused.') ? state.node.Paused : state.node.Config.listeners
+          const listener = source?.find(l => l.address === params.get('listen'))
           if (!listener || params.get('revision') !== String(state.node.Revision)) {
             announce('规则已更新，请重新从列表定位。')
           } else focusItem(params.get('position'))
@@ -227,6 +235,29 @@
     return section
   }
 
+  function showPaused() {
+    const node = state.node
+    const list = get('[data-paused-list]')
+    list.replaceChildren()
+    get('.l4-paused').hidden = !node.Paused?.length
+    for (const [i, listener] of (node.Paused || []).entries()) {
+      const details = el('details')
+      const rows = l4Model.pausedRows(node, listener, i, state.features)
+      const tags = [listener.address, rows.length + ' 项']
+      if (listener.proxy) tags.push('入站 PROXY ' + listener.proxy)
+      details.append(el('summary', '', tags.join(' · ')))
+      for (const row of rows) {
+        const certs = l4Model.certRefs(row)
+        const fields = [row.branch || row.stage, row.rule?.name, row.match, row.action, targetText(row)]
+        if (certs.length) fields.push('证书 #' + certs.join(' / #'))
+        const item = el('div', '', fields.filter(Boolean).join(' · '))
+        item.dataset.position = row.key
+        details.append(item)
+      }
+      list.append(details)
+    }
+  }
+
   function draw() {
     const node = state.node, policy = node.Policy
     const listeners = node.Config.listeners
@@ -280,13 +311,13 @@
       for (const scope of graph.groups) split.append(groupPanel(scope, editable))
       content.append(split)
     }
-    if (node.Issue || !editable) content.append(el('p', 'help', '未获授权的已保存路径暂停，恢复本地授权后重新生效。'))
+    if (!node.Paused?.length && !editable) content.append(el('p', 'help', '未获授权的已保存路径暂停，恢复本地授权后重新生效。'))
   }
 
   // Sort only projected rows. The graph always uses the original node order.
   let sortIndex = -1, direction = 1
   const featureKind = f => ({text: '文本前缀', hex: '十六进制前缀', socks5: 'SOCKS5', http: 'HTTP'})[f.kind]
-  const routeLabel = row => row.node.Name + ' · ' + row.listener.address + ' · ' + (row.branch || row.stage) + ' #' + row.order
+  const routeLabel = row => row.node.Name + ' · ' + row.listener.address + ' · ' + (row.branch || row.stage) + ' #' + row.order + (row.paused ? '（已暂停）' : '')
   const routeURL = row => l4Model.url(row.node, row.listener.address, row.key)
   const filtered = (selector, value) => {
     const el = get(selector)
@@ -296,7 +327,7 @@
   function routeRecord(row) {
     const dest = targetText(row)
     const config = row.rule?.name ? row.rule.name + ' · ' + row.match : row.match
-    const statusLabel = row.disabled ? '已停用' : row.fallback && !row.target ? '未配置' : '已启用'
+    const statusLabel = row.paused ? '已暂停' : row.disabled ? '已停用' : row.fallback && !row.target ? '未配置' : '已启用'
     const type = row.builtin ? '内置' : '自定义'
     const title = row.branch || row.stage
     const cells = [row.node.Name, row.listener.address, title, row.order || '—', config, row.action, dest || '—', statusLabel, type]
@@ -459,6 +490,9 @@
   // Listener changes are a single, version-checked node update. A second
   // browser tab can never silently replace a newer revision on the server.
   get('[data-add-listener]').addEventListener('click', () => editor.listener())
+  discardPaused.addEventListener('change', () => {
+    setDirty(discardPaused.checked || JSON.stringify(state.node.Config) !== JSON.stringify(saved))
+  })
   nodeSelect.addEventListener('change', () => {
     const id = nodeSelect.value
     nodeSelect.value = root.dataset.node

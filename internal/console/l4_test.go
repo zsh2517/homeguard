@@ -50,7 +50,7 @@ func TestL4ConsoleNavigation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, part := range []string{"href=\"#l4\"", "监听器与链路图", "/nodes/7/l4", "/l4?node_id=7", "保存链路", "/nodes/7/fallback", "&lt;edge&gt;"} {
+	for _, part := range []string{"href=\"#l4\"", "监听器与链路图", "/nodes/7/l4", "/l4?node_id=7", "保存链路", "/nodes/7/fallback", "&lt;edge&gt;", "data-discard-paused", "清除已暂停配置"} {
 		if !strings.Contains(out.Body.String(), part) {
 			t.Errorf("missing %q", part)
 		}

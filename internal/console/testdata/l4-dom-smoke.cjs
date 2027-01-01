@@ -27,6 +27,13 @@ const config = {
         secure: true
       },
       Domains: ['svc.example.com'],
+      Paused: [
+        {
+          kind: 'extra',
+          address: ':9988',
+          rules: [{ action: 'forward', feature: 'socks5', target: { address: 'localhost:1080' } }]
+        }
+      ],
       Fallback: { http_url: 'https://test:1234' },
       Config: {
         listeners: [
@@ -86,6 +93,8 @@ function context(view, route) {
     const node = config.Nodes[0]
     if (url === 'http://localhost/nodes/7/l4') {
       assert.equal(init.body.get('revision'), String(node.Revision))
+      assert.equal(init.body.get('discard_paused'), node.Revision === 42 ? null : '1')
+      if (init.body.get('discard_paused') === '1') node.Paused = []
       node.Config = JSON.parse(init.body.get('config'))
       node.Revision++
       node.Applied = node.Revision
@@ -147,6 +156,13 @@ async function run() {
   assert.equal(get('.l4-message').textContent, '')
   assert.equal(get('[data-listener]').value, ':80')
   assert.match(get('.l4-inlet').textContent, /HTTP\/2 和 gRPC.*GET.*十六进制/)
+  assert.match(get('[data-paused-list]').textContent, /:9988.*SOCKS5/)
+  assert.equal(get('[data-discard-paused]').checked, false)
+  get('[data-discard-paused]').click()
+  assert.equal(get('.l4-commit').hidden, false)
+  get('[data-discard]').click()
+  assert.equal(get('[data-discard-paused]').checked, false)
+  assert.equal(get('.l4-commit').hidden, true)
   set(get('[data-listener]'), ':443')
   assert.ok(get('.l4-tls .l4-rule').textContent.includes('不可删除'))
   get('.l4-tls .l4-stage-name').click()
@@ -212,6 +228,18 @@ async function run() {
   located.close()
   const ff = context('features', '/l4/features')
   await asyncTick()
+  assert.match(ff.get('.l4-refs').textContent, /:9988.*已暂停/)
+  const pausedURL = new URL(ff.get('.l4-refs a').href)
+  const paused = context('graph', pausedURL.pathname + pausedURL.search + pausedURL.hash)
+  await asyncTick()
+  assert.equal(paused.get('.l4-highlight').dataset.position, 'paused.0.rules.0')
+  assert.ok(paused.get('[data-paused-list] details').open)
+  paused.get('[data-discard-paused]').click()
+  paused.get('[data-l4-save] [type=submit]').click()
+  await asyncTick()
+  assert.equal(config.Nodes[0].Paused.length, 0)
+  assert.equal(paused.get('.l4-paused').hidden, true)
+  paused.close()
   ff.get('[data-add-feature]').click()
   ff.set(ff.control('特征名称'), 'SSH')
   ff.set(ff.control('匹配内容'), '53 53 48 2d')

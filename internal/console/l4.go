@@ -118,7 +118,7 @@ func (c console) saveL4Node(w http.ResponseWriter, r *http.Request, _ store.User
 	}
 	var cfg l4.Config
 	if rev, ok := readL4Form(w, r, &cfg); ok {
-		l4Result(w, c.store.SaveL4(r.Context(), id, rev, cfg))
+		l4Result(w, c.store.SaveL4WithOptions(r.Context(), id, rev, cfg, r.PostForm.Get("discard_paused") == "1"))
 	}
 }
 

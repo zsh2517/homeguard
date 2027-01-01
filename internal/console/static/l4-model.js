@@ -170,8 +170,19 @@ const l4Model = (() => {
     return {rows, groups}
   }
 
+  // Saved but unauthorized paths remain read-only references. Do not
+  // synthesize inherited fallback destinations or unconfigured placeholders.
+  function pausedRows(node, listener, index, features) {
+    return build(node, listener, features).rows
+      .filter(row => !row.fallback || row.target && !row.linked)
+      .map(row => ({...row, paused: true, key: 'paused.' + index + '.' + row.key, warning: ''}))
+  }
+
   function allRows(nodes, features) {
-    return nodes.flatMap(node => (node.Config.listeners || []).flatMap(listener => build(node, listener, features).rows))
+    return nodes.flatMap(node => [
+      ...(node.Config.listeners || []).flatMap(listener => build(node, listener, features).rows),
+      ...(node.Paused || []).flatMap((l, index) => pausedRows(node, l, index, features))
+    ])
   }
 
   function certRefs(row) {
@@ -195,5 +206,5 @@ const l4Model = (() => {
     return ['已生效 v' + node.Applied, 'badge-ok']
   }
 
-  return {build, allRows, extensible, certRefs, nodeStatus, url, stages, httpFeatures}
+  return {build, allRows, pausedRows, extensible, certRefs, nodeStatus, url, stages, httpFeatures}
 })()

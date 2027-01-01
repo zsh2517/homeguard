@@ -130,6 +130,20 @@ test('shared control reserves only HTTP-like traffic, including partial text, he
   assert.match(rows().at(-1).warning, /始终优先/)
 })
 
+test('paused rules retain certificate, feature and location references outside active configuration', () => {
+  const n = node()
+  n.Paused = [{kind: 'extra', address: ':9900', tls: [
+    {action: 'terminate', certificate: '8', inner: [{action: 'forward', feature: 'ssh', target: {address: 'localhost:22'}}]},
+    {action: 'homeguard-https'}
+  ], unknown: {address: 'origin.test:8883', tls: true, trust: '9'}}]
+  const paused = model.allRows([n], features).filter(row => row.paused)
+  assert.deepEqual(Array.from(paused.flatMap(model.certRefs)).sort(), ['8', '9'])
+  assert.ok(!paused.some(row => row.linked))
+  const ref = paused.find(row => row.rule?.feature === 'ssh')
+  assert.match(model.url(n, ref.listener.address, ref.key), /listen=%3A9900&position=paused.0.tls.0.inner.0/)
+  assert.ok(!n.Config.listeners.some(l => l.address === ':9900'))
+})
+
 test('never show old nodes or unacknowledged changes as applied', () => {
   const n = node()
   assert.match(model.nodeStatus(n)[0], /已生效/)
