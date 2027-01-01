@@ -25,6 +25,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/http2"
+
 	"homelab-gateway/internal/clientip"
 	"homelab-gateway/internal/identity"
 	"homelab-gateway/internal/l4"
@@ -425,6 +427,119 @@ func TestL4SharedNodeAndWebsiteRoutes(t *testing.T) {
 	syncPlan(8, []l4.Listener{base}, nil, false)
 	first("original untouched")
 	plain.get(t, "site.test", "/open", 200)
+}
+
+func TestL4NegotiatedProtocolHandoff(t *testing.T) {
+	// Use HTTP framing to inspect the exact bytes sent to a raw upstream.
+	// An HTTP-looking payload must not override a non-HTTP protocol.
+	var rawHits, fallbackHits atomic.Int32
+	upstream := func(hits *atomic.Int32) *l4.Target {
+		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, "raw:"+r.Header.Get("X-Forwarded-Proto"))
+		}))
+		server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+			if state == http.StateNew {
+				hits.Add(1)
+			}
+		}
+		server.Start()
+		t.Cleanup(server.Close)
+		return &l4.Target{Address: server.Listener.Addr().String()}
+	}
+	raw, fallback := upstream(&rawHits), upstream(&fallbackHits)
+	listener := l4TestListener(t)
+	addr := listener.Addr().String()
+	roots := x509.NewCertPool()
+	branch := l4.Rule{Action: "terminate", SNI: "site.test", Certificate: "72",
+		Negotiate: []string{"h2", "http/1.1", "mqtt"}, Unknown: fallback, Empty: fallback,
+		Inner: []l4.Rule{
+			{Action: "homeguard-http"},
+			{Action: "forward", ALPN: []string{"mqtt"}, Target: raw},
+		},
+	}
+	base := l4.Listener{Kind: "http", Address: addr, Rules: []l4.Rule{{Action: "homeguard-http"}},
+		TLS: []l4.Rule{branch, {Action: "forward", Target: fallback}}, TLSFallback: fallback, Unknown: fallback,
+	}
+	d := &l4DirectoryFixture{
+		site:    store.Site{ID: 1, Domain: "site.test", Enabled: true, PublicURL: "https://site.test", UpstreamURL: "http://" + fallback.Address, Policy: "public"},
+		builtin: l4WebCert(t, roots, 71),
+		plan: store.L4Snapshot{Config: l4.Config{Listeners: []l4.Listener{base}},
+			Materials: map[string]store.NodeCertificate{"server:72": l4WebCert(t, roots, 72)}},
+	}
+	_, hub, _ := d.start(t, l4.Policy{HTTP: addr, Control: addr, MoreHTTP: true}, boundListeners{listener})
+	if err := hub.NotifyAndWait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	dial := func(proto string) (*tls.Conn, error) {
+		return tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", addr,
+			&tls.Config{RootCAs: roots, ServerName: "site.test", NextProtos: []string{proto}})
+	}
+	connect := func(proto string) *tls.Conn {
+		t.Helper()
+		c, err := dial(proto)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		c.SetDeadline(time.Now().Add(4 * time.Second))
+		state := c.ConnectionState()
+		if state.NegotiatedProtocol != proto || state.PeerCertificates[0].SerialNumber.Int64() != 72 {
+			t.Fatalf("unexpected TLS branch for ALPN %q", proto)
+		}
+		return c
+	}
+	const request = "GET / HTTP/1.1\r\nHost: site.test\r\nX-Forwarded-Proto: untouched\r\nConnection: close\r\n\r\n"
+	for _, tt := range []struct {
+		proto, payload string
+		code           int
+	}{
+		{"h2", request, 400},
+		{"http/1.1", "bad request line\r\n\r\n", 400},
+		{"mqtt", request, 200},
+	} {
+		c := connect(tt.proto)
+		if _, err := io.WriteString(c, tt.payload); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+		if err != nil {
+			t.Fatalf("ALPN %s: %v", tt.proto, err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		c.Close()
+		if err != nil || resp.StatusCode != tt.code || tt.proto == "mqtt" && string(body) != "raw:untouched" {
+			t.Fatalf("ALPN %s: %s, body %q, error %v", tt.proto, resp.Status, body, err)
+		}
+	}
+	// Also check the reverse mismatch, using a real HTTP/2 connection
+	// on top of a TLS stream that explicitly negotiated HTTP/1.1.
+	h2, err := new(http2.Transport).NewClientConn(connect("http/1.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h2.Close()
+	req, err := http.NewRequestWithContext(t.Context(), "GET", "https://site.test/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := h2.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.ProtoMajor != 2 || resp.StatusCode != 400 {
+		t.Fatalf("HTTP/2 on a negotiated HTTP/1.1 connection: %s %s", resp.Proto, resp.Status)
+	}
+	if c, err := dial("unsupported"); err == nil {
+		c.Close()
+		t.Fatal("ALPN negotiation unexpectedly succeeded")
+	} else if !strings.Contains(err.Error(), "no application protocol") {
+		t.Fatalf("expected an ALPN alert, got %v", err)
+	}
+	if rawHits.Load() != 1 || fallbackHits.Load() != 0 {
+		t.Fatalf("incorrect protocol dispatch: explicit upstream %d, fallback/website %d", rawHits.Load(), fallbackHits.Load())
+	}
 }
 
 func TestL4HTTPSOnlyExtensionAndLegacyFallback(t *testing.T) {
