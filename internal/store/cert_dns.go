@@ -23,7 +23,7 @@ func certDBError(err error, duplicate, referenced string) error {
 			if duplicate != "" {
 				return certInput(duplicate)
 			}
-		case "23503":
+		case "23503", "23001":
 			if referenced != "" {
 				return certInput(referenced)
 			}

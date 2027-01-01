@@ -93,13 +93,13 @@ func (c *CertificateStore) bindSite(ctx context.Context, tx *sql.Tx, b SiteHTTPS
 		var names []byte
 		var usable bool
 		err = tx.QueryRowContext(ctx, `SELECT to_json(domains),
-            (COALESCE(not_after>now(),false) OR EXISTS (SELECT FROM site_https WHERE site_id=$3 AND certificate_id=$1))
-            FROM certificates WHERE id=$1 AND staging=$2 FOR SHARE`, b.CertificateID, c.staging, b.SiteID).Scan(&names, &usable)
+            key_cipher IS NOT NULL AND (COALESCE(not_after>now(),false) OR EXISTS (SELECT FROM site_https WHERE site_id=$3 AND certificate_id=$1))
+            FROM certificates WHERE id=$1 AND staging=$2 AND kind IN ('fixed','wildcard') FOR SHARE`, b.CertificateID, c.staging, b.SiteID).Scan(&names, &usable)
 		if err != nil {
 			return err
 		}
 		if !creating && !usable {
-			return certInput("证书尚未签发或已过期")
+			return certInput("证书缺少私钥、尚未签发或已过期")
 		}
 		var domains []string
 		if err = json.Unmarshal(names, &domains); err != nil {
@@ -182,12 +182,12 @@ func (c *CertificateStore) ForcedSites(ctx context.Context, nodeID int64) ([]int
 // origins and the encrypted material. A failed renewal may still have a valid
 // previous certificate. Never decrypt a key for an alias-only match.
 func (c *CertificateStore) NodeCertificates(ctx context.Context, nodeID int64) ([]NodeCertificate, error) {
-	rows, err := c.db.QueryContext(ctx, `SELECT c.id,c.kind,to_json(c.domains),c.chain_cipher,c.key_cipher,
+	rows, err := c.db.QueryContext(ctx, `SELECT c.id,c.kind,to_json(c.domains),c.chain_cipher,c.key_cipher,c.method,
         json_agg(json_build_object('main',s.domain,'host',o.domain) ORDER BY o.domain)
         FROM certificates c JOIN site_https h ON h.certificate_id=c.id AND h.staging=c.staging
         JOIN sites s ON s.id=h.site_id AND s.enabled AND s.deleted_at IS NULL
         JOIN site_origins o ON o.site_id=s.id AND o.deleted_at IS NULL
-        WHERE c.staging=$2 AND c.not_after>now() AND
+        WHERE c.staging=$2 AND c.kind IN ('fixed','wildcard') AND c.key_cipher IS NOT NULL AND c.not_after>now() AND
           (c.kind='fixed' OR EXISTS(SELECT FROM certificate_nodes a WHERE a.certificate_id=c.id AND a.node_id=$1))
           AND `+nodeAssignment+" GROUP BY c.id ORDER BY c.id", nodeID, c.staging)
 	if err != nil {
@@ -195,11 +195,12 @@ func (c *CertificateStore) NodeCertificates(ctx context.Context, nodeID int64) (
 	}
 	defer rows.Close()
 	var out []NodeCertificate
+	var managed []bool
 	for rows.Next() {
 		var n NodeCertificate
 		var names, hosts, chain, key []byte
 		var meta Certificate
-		if err = rows.Scan(&n.ID, &meta.Kind, &names, &chain, &key, &hosts); err != nil {
+		if err = rows.Scan(&n.ID, &meta.Kind, &names, &chain, &key, &meta.Method, &hosts); err != nil {
 			return nil, err
 		}
 		meta.Staging = c.staging
@@ -227,6 +228,37 @@ func (c *CertificateStore) NodeCertificates(ctx context.Context, nodeID int64) (
 			return nil, err
 		}
 		out = append(out, n)
+		managed = append(managed, meta.Method == "imported" || meta.Method == "local")
 	}
-	return out, rows.Err()
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	// Reuse one public-issuer lookup for all manually managed website chains.
+	// Avoid issuing nested queries while the original rows still hold a connection.
+	var pool []pkiIssuer
+	ready := out[:0]
+	for i, n := range out {
+		if managed[i] {
+			chain, err := decodePKIChain(n.Chain)
+			if err != nil {
+				return nil, err
+			}
+			if checkPKIChain(chain, "server") != nil {
+				clear(n.Key)
+				continue
+			}
+			if !pkiSelfSigned(chain[len(chain)-1]) {
+				if pool == nil {
+					pool, err = c.pkiPool(ctx, c.db, false)
+					if err != nil {
+						return nil, err
+					}
+				}
+				chain, _ = resolvePKI(chain, pool, "server")
+			}
+			n.Chain = pkiHandshake(chain)
+		}
+		ready = append(ready, n)
+	}
+	return ready, nil
 }

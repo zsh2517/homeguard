@@ -25,6 +25,7 @@ type Certificate struct {
 	Status, LastError  string // pending, issuing, ready, failed
 	NotAfter           *time.Time
 	Staging            bool
+	PublicOnly         bool  // imported for inspection, never usable as an identity
 	Attempt            int64 `json:"-"` // fencing token for the worker's current lease
 }
 

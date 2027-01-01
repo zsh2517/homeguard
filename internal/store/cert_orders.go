@@ -35,7 +35,7 @@ func (c *CertificateStore) AccountKey(ctx context.Context, candidate []byte) ([]
 func (c *CertificateStore) ClaimOrder(ctx context.Context) (Certificate, error) {
 	return scanCertificate(c.db.QueryRowContext(ctx, `UPDATE certificates c SET status='issuing',
         attempt=attempt+1,last_error='',next_attempt=now()+interval '30 minutes'
-        WHERE id=(SELECT id FROM certificates WHERE staging=$1 AND next_attempt<=now()
+        WHERE id=(SELECT id FROM certificates WHERE staging=$1 AND method IN ('http-01','dns-01') AND next_attempt<=now()
                   ORDER BY next_attempt,id LIMIT 1 FOR UPDATE SKIP LOCKED)
         RETURNING `+certificateColumns, c.staging))
 }
@@ -48,7 +48,8 @@ func (c *CertificateStore) RetryCertificate(ctx context.Context, id int64) error
 	defer tx.Rollback()
 	var name string
 	err = tx.QueryRowContext(ctx, `UPDATE certificates SET status='pending',last_error='',next_attempt=now()
-        WHERE id=$1 AND staging=$2 AND (status IN ('failed','ready') OR (status='issuing' AND next_attempt<=now()))
+        WHERE id=$1 AND staging=$2 AND method IN ('http-01','dns-01')
+          AND (status IN ('failed','ready') OR (status='issuing' AND next_attempt<=now()))
         RETURNING name`, id, c.staging).Scan(&name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return certInput("证书不可重试，请检查环境或稍候再试")

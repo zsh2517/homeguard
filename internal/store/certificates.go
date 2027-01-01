@@ -75,13 +75,14 @@ func normalizeCertificate(cert *Certificate) error {
 }
 
 const certificateColumns = `c.id,c.name,c.kind,c.method,to_json(c.domains),c.staging,c.status,c.last_error,c.not_after,c.attempt,
+    (c.not_after IS NOT NULL AND c.key_cipher IS NULL),
     (SELECT COALESCE(json_agg(a.node_id ORDER BY a.node_id),'[]') FROM certificate_nodes a
      JOIN gateway_nodes n ON n.id=a.node_id AND n.deleted_at IS NULL WHERE a.certificate_id=c.id)`
 
 func scanCertificate(row rowScanner) (Certificate, error) {
 	var cert Certificate
 	var domains, nodes []byte
-	err := row.Scan(&cert.ID, &cert.Name, &cert.Kind, &cert.Method, &domains, &cert.Staging, &cert.Status, &cert.LastError, &cert.NotAfter, &cert.Attempt, &nodes)
+	err := row.Scan(&cert.ID, &cert.Name, &cert.Kind, &cert.Method, &domains, &cert.Staging, &cert.Status, &cert.LastError, &cert.NotAfter, &cert.Attempt, &cert.PublicOnly, &nodes)
 	if err == nil {
 		err = json.Unmarshal(domains, &cert.Domains)
 	}
@@ -92,7 +93,7 @@ func scanCertificate(row rowScanner) (Certificate, error) {
 }
 
 func (c *CertificateStore) Certificates(ctx context.Context) ([]Certificate, error) {
-	rows, err := c.db.QueryContext(ctx, "SELECT "+certificateColumns+" FROM certificates c ORDER BY c.id DESC")
+	rows, err := c.db.QueryContext(ctx, "SELECT "+certificateColumns+" FROM certificates c WHERE c.kind IN ('fixed','wildcard') ORDER BY c.id DESC")
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +183,7 @@ func (c *CertificateStore) SetCertificateNodes(ctx context.Context, id int64, id
 	}
 	defer tx.Rollback()
 	var name, kind string
-	if err = tx.QueryRowContext(ctx, "SELECT name,kind FROM certificates WHERE id=$1 AND staging=$2 FOR UPDATE", id, c.staging).Scan(&name, &kind); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT name,kind FROM certificates WHERE id=$1 AND staging=$2 AND (not_after IS NULL OR key_cipher IS NOT NULL) FOR UPDATE", id, c.staging).Scan(&name, &kind); err != nil {
 		return err
 	}
 	if kind != "wildcard" {
@@ -208,7 +209,7 @@ func (c *CertificateStore) DeleteCertificate(ctx context.Context, id int64) erro
 		return certInput("证书不存在、环境不一致或正在签发中")
 	}
 	if err != nil {
-		return certDBError(err, "", "仍有站点使用或等待切换此证书，请先解除绑定或取消待切换")
+		return certDBError(err, "", "站点或四层规则仍在引用此证书，请先解除绑定或取消待切换")
 	}
 	return audit.CommitManagement(ctx, tx, id, 0, name)
 }
