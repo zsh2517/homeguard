@@ -9,7 +9,7 @@
       <label class="toggle"><input type="radio" name="kind" value="fixed" {% if cert.Kind!='wildcard' %}checked{% endif %}>固定解析</label>
       <label class="toggle"><input type="radio" name="kind" value="wildcard" {% if cert.Kind=='wildcard' %}checked{% endif %}>泛解析</label>
     </div>
-    <p class="help">固定解析可添加多个完整域名，随站点分配。泛解析支持通配符，需另外授权节点。</p>
+    <p class="help">固定解析可添加多个完整域名，随站点或四层规则分配。泛解析支持通配符，需另外授权节点。</p>
   </fieldset>
   {% include "/cert-request.html" %}
   <div class="actions"><a class="button" href="/certificates">取消</a><button class="primary">提交申请</button></div>

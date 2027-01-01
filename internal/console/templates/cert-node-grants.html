@@ -1,6 +1,6 @@
 <fieldset class="user-list settings-group" data-cert-grants>
   <legend>授权使用的节点</legend>
-  <p class="help">仅向已勾选且承载使用此证书的启用站点的节点发送证书与私钥。取消授权会同步移除该节点上的证书。</p>
+  <p class="help">仅向已勾选且有启用站点或四层规则引用此证书的节点下发证书与私钥。取消授权会同步移除该节点上的证书。</p>
   <input type="search" data-member-filter="cert-nodes" placeholder="查找节点" aria-label="查找节点" hidden>
   <div class="member-grid" id="cert-nodes">
     {% for node in nodes %}

@@ -1,7 +1,7 @@
 {% extends "/base.html" %}
 {% block content %}
 <div class="heading">
-  <div><h1>{{ cert.Name }}</h1><p class="page-subtitle">证书 #{{ cert.ID }} · Let’s Encrypt · {% if cert.Staging %}测试环境{% else %}生产环境{% endif %}</p></div>
+  <div><h1>{{ cert.Name }}</h1><p class="page-subtitle">证书 #{{ cert.ID }} · {% if cert.Method=='local' %}CA 签发{% elif cert.Method=='imported' %}导入{% else %}Let’s Encrypt{% endif %} · {% if cert.Staging %}测试环境{% else %}生产环境{% endif %}</p></div>
   <a class="button" href="/certificates">返回证书列表</a>
 </div>
 <div class="cert-detail">
@@ -10,17 +10,18 @@
     <dl class="cert-meta">
       <dt>状态</dt><dd><span class="badge {{ cert.Badge }}">{{ cert.StateLabel }}</span></dd>
       <dt>到期时间</dt><dd>{{ cert.Expiry }}</dd>
-      <dt>类型</dt><dd>{{ cert.TypeLabel }} · {{ cert.Method|upper }}</dd>
+      <dt>类型</dt><dd>{{ cert.TypeLabel }}{% if cert.Method=='http-01' or cert.Method=='dns-01' %} · {{ cert.Method|upper }}{% endif %}</dd>
       <dt>域名</dt><dd>{% for host in cert.Domains %}<div>{{ host }}</div>{% endfor %}</dd>
     </dl>
     {% if cert.LastError %}<p class="error" role="alert">{{ cert.LastError }}</p>{% endif %}
     {% if cert.Staging != staging %}<p class="grant-caution">签发环境与当前控制面不同。请切换回对应的环境后再管理此证书。</p>
     {% else %}
-      {% if cert.Staging %}<p class="grant-caution">测试证书不受浏览器信任。</p>{% endif %}
+      {% if cert.Staging and (cert.Method=='http-01' or cert.Method=='dns-01') %}<p class="grant-caution">测试证书不受浏览器信任。</p>{% endif %}
       <div class="actions">
+        {% if cert.NotAfter %}<a href="/pki/server/{{ cert.ID }}" class="button">查看证书链</a>{% endif %}
         {% if cert.Status=='pending' or cert.Status=='issuing' %}
           <a class="button" href="/certificates/{{ cert.ID }}">刷新状态</a>
-        {% else %}
+        {% elif cert.Method=='dns-01' or cert.Method=='http-01' %}
           <form action="/certificates/{{ cert.ID }}/retry" method="post" data-confirm="将使用原来的域名与验证方式向 Let’s Encrypt 重新提交申请。">
             {% include "/csrf.html" %}<button class="button">{% if cert.Usable %}立即续期{% else %}重新申请{% endif %}</button>
           </form>
@@ -31,7 +32,7 @@
       </div>
     {% endif %}
   </section>
-  {% if cert.Staging == staging %}
+  {% if cert.Staging == staging and not cert.PublicOnly %}
   <div class="site-sections">
     <section class="form-section">
       <h2>绑定站点</h2>
@@ -51,7 +52,7 @@
     {% else %}
     <section class="form-section">
       <h2>节点授权</h2>
-      <p class="help">固定解析证书自动发给承载绑定站点的节点。站点停用或移出节点后，授权随之更新。同一证书的私钥适用于证书内所有域名。</p>
+      <p class="help">固定解析证书按已启用的站点绑定和四层规则引用下发。同一证书的私钥适用于证书内所有域名。</p>
     </section>
     {% endif %}
   </div>

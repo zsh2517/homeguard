@@ -1,0 +1,18 @@
+.pki-chain { display:grid; gap:1.25rem; max-width:60rem; margin:0; padding:0; list-style:none; }
+.pki-chain > li { position:relative; border:1px solid var(--line); border-radius:10px; padding:1rem; background:white; }
+.pki-chain > li[aria-current] { border-color:var(--accent); }
+.pki-chain > li + li::before { content:"↑"; position:absolute; bottom:100%; left:1.4rem; line-height:1.25rem; color:var(--muted); }
+.pki-chain summary { display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; cursor:pointer; overflow-wrap:anywhere; }
+.pki-chain summary::before { content:"＋"; color:var(--muted); }
+.pki-chain details[open] summary::before { content:"−"; }
+.pki-chain .cert-meta { margin-top:.8rem; }
+.pki-chain .row-link { overflow-wrap:anywhere; }
+.pki-pem { font:12px/1.4 ui-monospace,monospace; resize:vertical; overflow-wrap:anywhere; }
+#pki-key { -webkit-text-security:disc; }
+.pki-chain-panel { max-width:60rem; display:grid; gap:1rem; }
+.pki-chain-panel .cert-meta { grid-template-columns:minmax(5rem,max-content) minmax(0,1fr); }
+@media(max-width:600px) {
+  .pki-chain-panel .cert-meta { grid-template-columns:minmax(0,1fr); gap:2px; }
+  .pki-chain-panel .cert-meta dd { margin-bottom:.6rem; }
+  .pki-chain > li { padding:.75rem; }
+}

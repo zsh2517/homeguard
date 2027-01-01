@@ -1,0 +1,156 @@
+{% extends "/base.html" %}
+{% block content %}
+<script defer src="/assets/pki.js"></script>
+<div class="heading">
+  <h1>{{ title }}</h1>
+  <div class="row-actions">
+    {% if create or item %}
+      <a class="button" href="{{ back }}">返回列表</a>
+      {% if item %}
+        <a class="button" href="{{ path }}/public" download>下载公开证书</a>
+        {% if kind=='server' %}<a class="primary" href="/certificates/{{ item.ID }}">{% if item.HasKey %}站点绑定与节点授权{% else %}证书详情{% endif %}</a>{% endif %}
+        {% if kind=='ca' and item.Usable and item.HasKey and not item.Default %}
+          <form method="post" action="{{ path }}/default">{% include "/csrf.html" %}<button class="primary">设为默认签发 CA</button></form>
+        {% endif %}
+      {% endif %}
+    {% else %}
+      <a class="{% if kind=='trust' %}primary{% else %}button{% endif %}" href="{{ base }}/new?mode=import">导入证书</a>
+      {% if kind=='ca' %}<a class="primary" href="{{ base }}/new">＋ 新建根 CA</a>
+      {% elif kind=='client' %}<a class="primary" href="{{ base }}/new">＋ 签发客户端证书</a>{% endif %}
+    {% endif %}
+  </div>
+</div>
+{% if create %}
+  {% if not upload and kind!='ca' and not issuers %}
+  <div class="card empty-state">
+    <h2>尚无可用于签发的 CA</h2>
+    <div class="actions"><a class="button" href="/pki/ca/new?mode=import">导入 CA 和私钥</a><a class="primary" href="/pki/ca/new">新建根 CA</a></div>
+  </div>
+  {% else %}
+  <form class="editor" method="post" action="{{ base }}" autocomplete="off" data-dirty-guard{% if error %} data-unsaved{% endif %}>
+    {% include "/csrf.html" %}
+    <input type="hidden" name="mode" value="{% if upload %}import{% else %}issue{% endif %}">
+    <label>证书名称<input required name="name" maxlength="120" value="{{ name }}"></label>
+    {% if upload %}
+      <div>
+        <label for="pki-chain">公开证书或证书链 · PEM</label>
+        <input hidden type="file" accept=".pem,.crt,.cer" data-pki-file="chain" aria-label="上传公开证书">
+        <textarea class="pki-pem" id="pki-chain" rows="5" name="chain" spellcheck="false" required placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+        <p class="help">先放当前证书，再依次放入上级证书。可稍后补链。</p>
+      </div>
+      {% if kind!='trust' %}
+      <div>
+        <label for="pki-key">私钥 · PEM{% if kind=='ca' %}（仅签发时需要）{% else %}（仅查看证书链可不填）{% endif %}</label>
+        <input hidden type="file" accept=".pem,.key" data-pki-file="key" aria-label="上传私钥">
+        <textarea class="pki-pem" id="pki-key" rows="3" name="key" autocomplete="new-password" spellcheck="false" placeholder="-----BEGIN PRIVATE KEY-----"></textarea>
+      </div>
+      {% else %}
+      <p class="help">只有回源明确选择此项时，才会信任第一张证书。后续证书仅供补链。</p>
+      {% endif %}
+      {% if error %}<p class="grant-caution">请重新选择文件或粘贴内容，本页不会回填证书和私钥。</p>{% endif %}
+    {% else %}
+      {% if kind!='ca' %}
+      <label>签发 CA
+        <select required name="ca_id">
+          <option value="">请选择 CA</option>
+          {% for ca in issuers %}<option value="{{ ca.ID }}" {% if ca.ID==ca_id %}selected{% endif %}>{{ ca.Name }}{% if ca.Default %} · 默认{% endif %} · {{ ca.Expiry }} 到期</option>{% endfor %}
+        </select>
+      </label>
+      {% endif %}
+      <label>主体通用名（CN）<input required name="subject" maxlength="120" value="{{ subject }}"></label>
+      <label>组织（可选）<input name="organization" maxlength="120" value="{{ organization }}"></label>
+      {% if kind=='server' %}
+      <label>域名或 IP 地址（SAN）
+        <textarea required rows="3" name="hosts" spellcheck="false" placeholder="每行一个，可使用 *.example.com">{{ hosts }}</textarea>
+      </label>
+      {% endif %}
+      <label>有效天数<input required type="number" min="1" max="3650" name="days" value="{{ days }}">
+        {% if kind!='ca' %}<span class="help">到期时间不超过签发链中最早的到期时间。</span>{% endif %}
+      </label>
+    {% endif %}
+    {% if kind=='ca' %}
+    <label class="toggle"><input type="checkbox" name="default" value="1" {% if default=='1' %}checked{% endif %}>设为默认签发 CA</label>
+    <p class="help">签发私钥仅在控制面使用，不会导出或下发。设为默认不会改变任何上游的信任设置。</p>
+    {% endif %}
+    <div class="actions"><a href="{{ back }}" class="button">取消</a><button class="primary">{{ title }}</button></div>
+  </form>
+  {% endif %}
+{% elif item %}
+  <div class="pki-chain-panel">
+    <section class="form-section">
+      <dl class="cert-meta">
+        <dt>来源</dt><dd>{{ item.Source }}{% if item.Default %} <span class="badge badge-ok">默认签发 CA</span>{% endif %}
+          {% if not item.HasKey %} · 仅公开证书{% elif kind=='ca' %} · 有签发私钥{% endif %}</dd>
+        <dt>提供的证书链</dt><dd>{{ chain.Provided }} 张 · 已识别 {{ chain.Chain|length }} 张</dd>
+        <dt>签发关系</dt><dd>{% if chain.Problem %}<span class="cert-warning">{{ chain.Problem }}</span>{% else %}已验证至自签节点{% endif %}</dd>
+        <dt>四层引用</dt>
+        <dd>{% for ref in chain.References %}
+          <a class="row-link" href="/l4?cert_id={{ item.ID }}&amp;node_id={{ ref.NodeID }}">{{ ref.Name }} · {% if ref.Purpose=='trust' %}显式信任{% elif ref.Purpose=='server' %}TLS 卸载{% else %}回源客户端身份{% endif %}</a>
+        {% else %}{% if kind=='ca' or kind=='trust' %}未配置显式信任{% else %}暂无引用{% endif %}{% endfor %}</dd>
+        {% if chain.Children %}<dt>已签发关联</dt><dd>{% for rel in chain.Children %}<a class="row-link" href="/pki/{{ rel.Kind }}/{{ rel.ID }}">{{ rel.Name }}</a> {% endfor %}</dd>{% endif %}
+      </dl>
+      {% if item.Wildcard and item.HasKey and not item.NodeIDs %}<p class="grant-caution">泛解析证书尚未授权给任何节点。<a class="row-link" href="/certificates/{{ item.ID }}">设置授权</a></p>{% endif %}
+    </section>
+    <h2>证书链</h2>
+    <ol class="pki-chain">
+    {% for n in chain.Chain %}
+      <li{% if loop.first %} aria-current="true"{% endif %}>
+        <details{% if loop.first %} open{% endif %}>
+          <summary>
+            {% if loop.first %}<span class="badge badge-ok">当前证书</span>{% endif %}
+            <strong>{{ n.Subject or '空主体' }}</strong>
+            {% if n.SelfSigned %}<span class="badge">自签</span>{% endif %}
+            {% if not n.Provided %}<span class="badge">自动补链</span>{% endif %}
+          </summary>
+          <dl class="cert-meta">
+            <dt>签发者</dt><dd>{{ n.Issuer or '空主体' }}</dd>
+            <dt>有效期</dt><dd>{{ n.From }} 至 {{ n.Until }}</dd>
+            <dt>用途</dt><dd>{{ n.Usage }}</dd>
+            <dt>SHA-256 指纹</dt><dd><code>{{ n.Fingerprint }}</code></dd>
+            {% if n.Links %}<dt>已入库</dt><dd>{% for rel in n.Links %}<a class="row-link" href="/pki/{{ rel.Kind }}/{{ rel.ID }}">{{ rel.Name }}</a> {% endfor %}</dd>{% endif %}
+          </dl>
+        </details>
+      </li>
+    {% endfor %}
+    </ol>
+    {% if can_append and chain.Problem %}
+    <details class="form-section"{% if append_open %} open{% endif %}>
+      <summary>补充上级证书</summary>
+      <form method="post" action="{{ path }}/append" data-dirty-guard>
+        {% include "/csrf.html" %}
+        <label for="pki-parent">按原有链的顺序追加直接上级及其父证书</label>
+        <input hidden type="file" accept=".pem,.crt,.cer" data-pki-file="chain" aria-label="上传上级证书">
+        <textarea class="pki-pem" id="pki-parent" required name="chain" rows="4" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+        <div class="actions"><button class="primary">补充证书链</button></div>
+      </form>
+    </details>
+    {% endif %}
+    {% if kind!='server' and not chain.References %}
+    <form method="post" action="{{ path }}/delete" data-confirm="删除后无法恢复此证书和私钥，已签发的证书仍然有效。">
+      {% include "/csrf.html" %}<button class="button danger">删除证书</button>
+    </form>
+    {% endif %}
+  </div>
+{% elif items %}
+  <div class="filter-bar" data-filter-bar="pki-list" hidden>
+    <input type="search" data-filter="search" aria-label="搜索证书名称" placeholder="搜索证书名称">
+    <button type="button" class="button" data-reset>重置</button><output></output>
+  </div>
+  <p data-no-results class="card empty-state" hidden>没有匹配的证书。</p>
+  <div class="sheet responsive-table" id="pki-list">
+    <table>
+      <thead><tr><th>证书名称</th><th>来源</th><th>状态</th><th>到期时间</th><th>操作</th></tr></thead>
+      <tbody>{% for row in items %}
+        <tr data-record data-search="{{ row.Name }}">
+          <td><a href="{{ base }}/{{ row.ID }}" class="row-link">{{ row.Name }}</a> {% if row.Default %}<span class="badge badge-ok">默认签发 CA</span>{% endif %}</td>
+          <td data-label="来源">{{ row.Source }}</td>
+          <td data-label="状态">{% if row.Usable %}<span class="badge badge-ok">有效</span>{% else %}<span class="badge badge-danger">已过期</span>{% endif %}
+            {% if not row.HasKey %}仅公开证书{% elif kind=='ca' and row.Usable %}可签发{% endif %}</td>
+          <td data-label="到期时间">{{ row.Expiry }}</td>
+          <td><a class="button" href="{{ base }}/{{ row.ID }}">查看证书链</a></td>
+        </tr>
+      {% endfor %}</tbody>
+    </table>
+  </div>
+{% else %}<div class="card empty-state"><h2>暂无{{ title }}</h2></div>{% endif %}
+{% endblock %}

@@ -20,6 +20,7 @@ import (
 var certificateScript []byte
 
 func (c console) registerCertificates(mux *http.ServeMux) {
+	c.registerPKI(mux)
 	mux.HandleFunc("GET /assets/certificates.js", func(w http.ResponseWriter, r *http.Request) { serveScript(w, r, certificateScript) })
 	get := func(path, section string, fn userHandler) {
 		mux.HandleFunc("GET "+path, c.authorized(true, c.withCertificates(section, fn)))
@@ -70,7 +71,7 @@ func certFormResult(err error) (int, string) {
 		switch pg.Code {
 		case "23505":
 			return 409, "名称或域名已被使用，请检查后重试。"
-		case "23503":
+		case "23503", "23001":
 			return 409, "关联项目不存在或仍在使用，请核对域名、证书及站点绑定。"
 		}
 	}
@@ -114,6 +115,9 @@ func describeCertificate(cert store.Certificate, now time.Time) certificateView 
 			v.StateLabel, v.Badge = "已过期", "badge-danger"
 		}
 	}
+	if cert.PublicOnly {
+		v.Usable, v.StateLabel, v.Badge = false, "仅公开证书", "badge-warn"
+	}
 	return v
 }
 
@@ -129,7 +133,7 @@ func (c console) certificates(w http.ResponseWriter, r *http.Request, u store.Us
 		rows = append(rows, describeCertificate(cert, now))
 	}
 	c.render(w, r, 200, "certificates.html", map[string]any{
-		"user": u, "section": "certificates", "title": "证书管理", "certs": rows, "staging": c.store.Certificates.IsStaging(),
+		"user": u, "section": "certificates", "title": "服务器证书", "certs": rows, "staging": c.store.Certificates.IsStaging(),
 		"deleted": r.URL.Query().Get("deleted") == "1",
 	})
 }
