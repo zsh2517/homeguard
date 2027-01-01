@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"homelab-gateway/internal/l4log"
 )
 
 type testRouter struct {
@@ -86,6 +88,18 @@ func TestPassthroughDoesNotLoop(t *testing.T) {
 	}
 }
 
+type shortWriter struct{}
+
+func (shortWriter) Write(b []byte) (int, error) { return len(b) - 1, io.ErrShortWrite }
+
+func TestUploadCountsReadOnShortWrite(t *testing.T) {
+	n := int64(11) // already accounted for by the TLS probe
+	wrote, err := io.Copy(shortWriter{}, uploadReader{strings.NewReader("more"), &n})
+	if !errors.Is(err, io.ErrShortWrite) || wrote != 3 || n != 15 {
+		t.Fatalf("wrote=%d read=%d: %v", wrote, n, err)
+	}
+}
+
 func TestProxyV1BeforeTLS(t *testing.T) {
 	up, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -98,7 +112,8 @@ func TestProxyV1BeforeTLS(t *testing.T) {
 	}
 	router := &testRouter{target: up.Addr().String(), protocol: "v1"}
 	router.enabled.Store(true)
-	l := Wrap(base, router)
+	events := make(chan l4log.Entry, 8)
+	l := WrapLogged(base, router, func(e l4log.Entry) { events <- e })
 	defer l.Close()
 	client, err := net.Dial("tcp4", l.Addr().String())
 	if err != nil {
@@ -124,8 +139,32 @@ func TestProxyV1BeforeTLS(t *testing.T) {
 	if b, err := r.Peek(2); err != nil || b[0] != 22 || b[1] != 3 {
 		t.Fatal("missing TLS record after v1 header")
 	}
-	c.Close()
+	next := func() l4log.Entry {
+		t.Helper()
+		select {
+		case entry := <-events:
+			return entry
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing passthrough event")
+			return l4log.Entry{}
+		}
+	}
+	first := next()
+	second := next()
+	if first.Event != "connect" || first.SNI != "unknown.test" || first.Seq != 1 || first.UploadBytes <= 5 || first.Validate() != nil ||
+		second.Event != "fallback" || second.Seq != 2 || first.ConnectionID != second.ConnectionID || second.Upstream != router.target || second.Validate() != nil {
+		t.Fatalf("unexpected passthrough events %+v %+v", first, second)
+	}
+	if _, err := io.CopyN(io.Discard, r, first.UploadBytes); err != nil {
+		t.Fatal(err)
+	}
+	c.(*net.TCPConn).CloseWrite()
 	<-done
+	client.Close()
+	last := next()
+	if last.Event != "close" || last.ConnectionID != first.ConnectionID || last.Seq != 3 || last.ClosedBy != "upstream" || last.UploadBytes != first.UploadBytes || last.DownloadBytes != 0 || last.Validate() != nil {
+		t.Fatalf("unexpected close %+v", last)
+	}
 }
 
 func TestTLSRoutingAndReplay(t *testing.T) {

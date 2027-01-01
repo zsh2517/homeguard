@@ -22,6 +22,7 @@ import (
 	"homelab-gateway/internal/console"
 	"homelab-gateway/internal/control"
 	"homelab-gateway/internal/identity"
+	"homelab-gateway/internal/l4log"
 	"homelab-gateway/internal/nodeinstall"
 	"homelab-gateway/internal/nodelink"
 	"homelab-gateway/internal/store"
@@ -95,6 +96,9 @@ func newController(stop context.Context, db *sql.DB, cfg gatewayConfig, restart 
 	})
 	auth.Register(manager)
 	hub := nodelink.NewServer(s, auth.NodeAuthorization, auth.NodeCall)
+	hub.ConfigureL4Logs(func(ctx context.Context, id int64, entries []l4log.Entry) error {
+		return l4log.Append(ctx, db, id, entries)
+	})
 	if nodeinstall.ValidControl(cfg.Control.PublicURL) {
 		manager.HandleFunc("GET "+nodeinstall.ScriptPath, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -219,13 +223,14 @@ func serve(db *sql.DB, cfg gatewayConfig) error {
 		log.Print(message)
 	}
 	var ctrl *controller
+	var tcpLogs *l4log.Queue
+	var mux *l4Manager
 	if cfg.Control != nil {
 		ctrl, err = newController(stop, db, cfg, restart, strings.Join(problems, " "))
 		if err != nil {
 			return err
 		}
 		defer ctrl.hub.Stop()
-		defer context.AfterFunc(stop, ctrl.hub.Stop)()
 		handlers = append(handlers, ctrl)
 	}
 	if g := cfg.Gateway; g != nil {
@@ -297,17 +302,35 @@ func serve(db *sql.DB, cfg gatewayConfig) error {
 			handlers = append(handlers, handler)
 		}
 		policy := cfg.listenerPolicy()
-		if policy.MoreHTTP || policy.MoreHTTPS || strings.TrimSpace(policy.AllowedPorts) != "" {
+		extended := policy.MoreHTTP || policy.MoreHTTPS || strings.TrimSpace(policy.AllowedPorts) != ""
+		if extended || gatewayTLS != nil {
+			tcpLogs = l4log.NewQueue(client.SendL4Logs)
+		}
+		if extended {
 			// Keep bindListeners' original sockets intact for deferred shutdown.
 			listeners = append(boundListeners(nil), listeners...)
-			mux := startL4(stop, policy, client, handler, listeners, finish)
-			defer mux.close()
+			mux = startL4(stop, policy, client, handler, listeners, finish, tcpLogs.Record)
 		} else {
 			client.ConfigureL4(policy, nil)
 		}
-		go client.Run(stop)
+		// Keep the authenticated session alive until pending close records have
+		// been sent. The last batch uses that same session, including for SELF.
+		linkCtx, disconnect := context.WithCancel(context.WithoutCancel(stop))
+		defer disconnect()
+		go client.Run(linkCtx)
 	}
-	err = serveListeners(stop, listeners, handlers, cfg.Control != nil, gatewayTLS, fallback)
+	err = serveListeners(stop, listeners, handlers, cfg.Control != nil, gatewayTLS, fallback, tcpLogs, func() {
+		finish(nil)
+		if mux != nil {
+			mux.close()
+		}
+		if tcpLogs != nil {
+			tcpLogs.Close()
+		}
+		if ctrl != nil {
+			ctrl.hub.Stop()
+		}
+	})
 	if errors.Is(context.Cause(stop), errRestart) {
 		return errRestart
 	}
@@ -374,9 +397,10 @@ func bindListeners(cfg gatewayConfig) (boundListeners, []string, error) {
 	return listeners, problems, nil
 }
 
-func serveListeners(stop context.Context, listeners boundListeners, handlers []http.Handler, hasControl bool, gatewayTLS *tls.Config, fallback tlsfallback.Router) error {
+func serveListeners(stop context.Context, listeners boundListeners, handlers []http.Handler, hasControl bool, gatewayTLS *tls.Config, fallback tlsfallback.Router, tcpLogs *l4log.Queue, drain func()) error {
 	done := make(chan error, len(listeners))
 	var servers []*http.Server
+	var legacy net.Listener
 	for i, l := range listeners {
 		if l == nil {
 			continue
@@ -391,7 +415,12 @@ func serveListeners(stop context.Context, listeners boundListeners, handlers []h
 		if gatewayTLS != nil && i == len(listeners)-1 {
 			server.TLSConfig = gatewayTLS
 			log.Printf("HTTPS listening on %s", l.Addr())
-			go func() { done <- server.ServeTLS(tlsfallback.Wrap(l, fallback), "", "") }()
+			var record func(l4log.Entry)
+			if tcpLogs != nil {
+				record = tcpLogs.Record
+			}
+			legacy = tlsfallback.WrapLogged(l, fallback, record)
+			go func() { done <- server.ServeTLS(legacy, "", "") }()
 			continue
 		}
 		log.Printf("HTTP listening on %s", l.Addr())
@@ -401,6 +430,12 @@ func serveListeners(stop context.Context, listeners boundListeners, handlers []h
 	select {
 	case <-stop.Done():
 	case err = <-done:
+	}
+	if legacy != nil {
+		legacy.Close()
+	}
+	if drain != nil {
+		drain()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -52,7 +52,7 @@ func TestControlPortSurvivesGatewayBindFailure(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
-	go func() { done <- serveListeners(ctx, ls, []http.Handler{handler, nil, nil}, true, nil, nil) }()
+	go func() { done <- serveListeners(ctx, ls, []http.Handler{handler, nil, nil}, true, nil, nil, nil, nil) }()
 	client := &http.Client{Timeout: 3 * time.Second}
 	resp, err := client.Get("http://" + ls[0].Addr().String() + "/healthz")
 	if err != nil {

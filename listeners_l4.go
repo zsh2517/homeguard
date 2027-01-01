@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"homelab-gateway/internal/l4"
+	"homelab-gateway/internal/l4log"
 	"homelab-gateway/internal/nodelink"
 )
 
@@ -59,6 +60,9 @@ type l4Manager struct {
 	server      *http.Server
 	tls         *tls.Config
 	fail        func(error)
+	record      func(l4log.Entry)
+	acceptors   sync.WaitGroup
+	flows       sync.WaitGroup
 
 	mu      sync.RWMutex
 	plan    *l4.Plan
@@ -69,8 +73,8 @@ type l4Manager struct {
 
 // Save the original bound sockets for SELF and the loop guard. Only opt-in
 // sockets move to the multiplexer. Other listeners keep their original server.
-func startL4(ctx context.Context, p l4.Policy, client *nodelink.Client, handler http.Handler, ls boundListeners, fail func(error)) *l4Manager {
-	m := &l4Manager{ctx: ctx, policy: p, client: client, sockets: make(map[string]*multiplexedSocket), fail: fail}
+func startL4(ctx context.Context, p l4.Policy, client *nodelink.Client, handler http.Handler, ls boundListeners, fail func(error), record func(l4log.Entry)) *l4Manager {
+	m := &l4Manager{ctx: ctx, policy: p, client: client, sockets: make(map[string]*multiplexedSocket), fail: fail, record: record}
 	for _, l := range ls {
 		if l != nil {
 			m.base = append(m.base, l.Addr())
@@ -116,7 +120,7 @@ func (m *l4Manager) add(addr, kind string, l net.Listener) {
 	sock := &multiplexedSocket{Listener: l, kind: kind}
 	m.sockets[addr] = sock
 	log.Printf("TCP gateway listening on %s (%s)", l.Addr(), kind)
-	go func() {
+	m.acceptors.Go(func() {
 		delay := 5 * time.Millisecond
 		for {
 			c, err := sock.Accept()
@@ -151,7 +155,7 @@ func (m *l4Manager) add(addr, kind string, l net.Listener) {
 					c.Close()
 					continue
 				}
-				go engine.Serve(m.ctx, c)
+				m.flows.Go(func() { engine.Serve(m.ctx, c) })
 			} else if kind == "http" {
 				// The first SELF snapshot arrives over this very socket.
 				if m.shared != nil {
@@ -165,7 +169,7 @@ func (m *l4Manager) add(addr, kind string, l net.Listener) {
 				c.Close()
 			}
 		}
-	}()
+	})
 }
 
 // Called under the client's publication lock. Do not call back into the client
@@ -209,7 +213,7 @@ func (m *l4Manager) apply(plan *l4.Plan) error {
 			s = m.sockets[addr]
 		}
 		shared := m.shared != nil && s.kind == "http"
-		s.engine = &l4.Engine{Listener: l, Features: plan.Features, Certificates: plan.Certificates, Trust: plan.Trust,
+		s.engine = &l4.Engine{Listener: l, Features: plan.Features, Certificates: plan.Certificates, Trust: plan.Trust, Log: m.record,
 			Owns: m.client.OwnsSNI, Reserved: m.client.ReservedSNI, IsLoop: m.isLoop, SharedControl: shared,
 			Web: func(c net.Conn, state *tls.ConnectionState, https bool) {
 				if https {
@@ -283,6 +287,8 @@ func (m *l4Manager) close() {
 		m.shared.Close()
 	}
 	m.web.Close()
+	m.acceptors.Wait()
+	m.flows.Wait()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if m.server.Shutdown(ctx) != nil {

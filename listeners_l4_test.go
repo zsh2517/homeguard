@@ -225,7 +225,7 @@ func (d *l4DirectoryFixture) start(t *testing.T, policy l4.Policy, ls boundListe
 	data.httpFallback = client.HTTPFallback
 	handler := client.ClientIPHandler(data)
 	ctx, cancel := context.WithCancel(t.Context())
-	m := startL4(ctx, policy, client, handler, ls, func(err error) { t.Errorf("L4 manager: %v", err) })
+	m := startL4(ctx, policy, client, handler, ls, func(err error) { t.Errorf("L4 manager: %v", err) }, nil)
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
