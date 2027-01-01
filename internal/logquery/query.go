@@ -1,4 +1,4 @@
-// Package logquery shares filters and pagination between the two log tables.
+// Package logquery shares filters and pagination across log tables.
 package logquery
 
 import (
@@ -60,6 +60,14 @@ func Access(s Selection, site, username string, siteID, nodeID int64) Query {
 	}
 	matchValues(&q, "node_id", "bigint", s.NodeIDs, max(nodeID, 0))
 	q.selectMembers(s, site, username, max(siteID, 0))
+	return q
+}
+
+func L4(nodeID int64) Query {
+	q := Query{table: "l4_logs"}
+	if nodeID > 0 {
+		q.Add("node_id=$%d", nodeID)
+	}
 	return q
 }
 
