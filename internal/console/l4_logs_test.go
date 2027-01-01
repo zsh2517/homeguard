@@ -51,6 +51,29 @@ func TestL4LogFilters(t *testing.T) {
 	}
 }
 
+func TestL4LogMappedIPFilters(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"::ffff:192.0.2.5", "192.0.2.5"},
+		{"::ffff:c000:205", "192.0.2.5"},
+		{"::ffff:192.0.2.0/120", "192.0.2.0/24"},
+		{"::ffff:192.0.2.5/128", "192.0.2.5/32"},
+		{"::ffff:0.0.0.0/96", "0.0.0.0/0"},
+		{"::ffff:0.0.0.0/95", "::ffff:0.0.0.0/95"},
+		{"2001:db8::/120", "2001:db8::/120"},
+		{"192.0.2.5", "192.0.2.5"},
+	} {
+		q := url.Values{"ip": {tc.input}}
+		got, err := l4LogFilters(q)
+		if err != nil || got.IP != tc.want {
+			t.Errorf("four-layer source %q: got %q, want %q, err=%v", tc.input, got.IP, tc.want, err)
+		}
+		access, err := requestFilters(q)
+		if err != nil || access.IP != tc.input {
+			t.Errorf("access source changed from %q to %q, err=%v", tc.input, access.IP, err)
+		}
+	}
+}
+
 func TestL4LogExactLookup(t *testing.T) {
 	q := url.Values{
 		"connection_id": {" " + strings.ToUpper(logConnection) + " "}, "node_id": {"bad"}, "event": {"fallback"},
@@ -163,7 +186,7 @@ func TestL4LogTemplateAndRates(t *testing.T) {
 	for _, fragment := range []string{
 		"审计日志", "访问日志", "四层日志", "href=\"/l4-logs\" aria-current=\"page\"", "快捷时间",
 		"href=\"/l4-logs?connection_id=" + logConnection + "\"", "data-copy-target=\"connection-55\"",
-		"2026-12-03 10:00:02.000", "edge #3", "首包识别", "回退", "断开", "无规则匹配", "单向关闭", "future_reason",
+		"2026-12-03 10:00:02.000", "edge #3", "value=\"connect\">连接与首判", "value=\"detected\">卸载后识别", "回退", "断开", "无规则匹配", "单向关闭", "future_reason",
 		"TLS 卸载后", "broker.test:8883", "service.test", "mqtt, h2", "&lt;script&gt;", "10.0.0.2:1234", "[2001:db8::1]:2000",
 		"客户端上传", "客户端下载", "2.0 KiB/s", "512.0 KiB/s", "4096 B", "1048576 B",
 	} {

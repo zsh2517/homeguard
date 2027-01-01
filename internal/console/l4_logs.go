@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -23,7 +24,7 @@ func (c console) registerL4Logs(mux *http.ServeMux) {
 	mux.HandleFunc("GET /l4-logs/count", c.authorized(true, c.logCount))
 }
 
-var l4Events = []auditOption{{"connect", "连接"}, {"detected", "首包识别"}, {"fallback", "回退"}, {"close", "断开"}}
+var l4Events = []auditOption{{"connect", "连接与首判"}, {"detected", "卸载后识别"}, {"fallback", "回退"}, {"close", "断开"}}
 var l4Stages = []auditOption{{"proxy", "PROXY protocol"}, {"tcp", "TCP"}, {"tls", "TLS"}, {"inner", "TLS 卸载后"}, {"web", "网站网关"}}
 var l4Results = []auditOption{
 	{"direct", "直转"}, {"matched", "已匹配"}, {"unmatched", "未匹配"}, {"empty", "无首包"},
@@ -76,6 +77,13 @@ func l4LogFilters(q url.Values) (l4log.Filter, error) {
 	}
 	if err != nil {
 		return f, err
+	}
+	// l4log indexes mapped peers as IPv4. A prefix shorter than /96
+	// extends outside the mapped range and must stay an IPv6 network.
+	if ip, err := netip.ParseAddr(f.IP); err == nil && ip.Is4In6() {
+		f.IP = ip.Unmap().String()
+	} else if p, err := netip.ParsePrefix(f.IP); err == nil && p.Addr().Is4In6() && p.Bits() >= 96 {
+		f.IP = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96).String()
 	}
 	for _, field := range []struct {
 		value   string
