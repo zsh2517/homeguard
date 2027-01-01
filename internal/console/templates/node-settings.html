@@ -11,6 +11,7 @@
   <div class="settings-layout">
     <nav class="card settings-nav" aria-label="节点设置分区">
       <a href="#general">基本信息</a>
+      <a href="#l4">监听器与链路图</a>
       <a href="#fallback">流量回退</a>
       <a href="#deployment">部署与凭据</a>
       {% if node.ID != 1 %}<a href="#danger">危险操作</a>{% endif %}
@@ -26,6 +27,32 @@
           <button class="button">保存名称</button>
         </form>
       </section>
+      <details class="card l4-panel" id="l4" data-l4="graph" data-node="{{ node.ID }}">
+        <summary>监听器与链路图</summary>
+        <div class="l4-body">
+          <form method="post" action="/nodes/{{ node.ID }}/l4" data-dirty-guard data-l4-save>
+            {% include "/csrf.html" %}
+            <div class="l4-bar">
+              <label>节点<select data-node-select></select></label>
+              <label>监听地址<select data-listener></select></label>
+              <button type="button" class="button" data-add-listener disabled>新增监听器</button>
+              <a class="button" href="/l4?node_id={{ node.ID }}">规则列表</a>
+            </div>
+            <div class="l4-report">
+              <span data-state aria-live="polite"></span>
+              <button type="button" class="row-link" data-refresh>刷新状态</button>
+            </div>
+            <div class="l4-message" role="alert" hidden></div>
+            <div data-graph></div>
+            <div class="actions l4-commit" hidden>
+              <span>尚未保存</span>
+              <button type="button" class="button" data-discard>撤销更改</button>
+              <button class="primary" type="submit">保存链路</button>
+            </div>
+          </form>
+        </div>
+        {% include "/l4-editor.html" %}
+      </details>
       {% include "/node-fallback.html" %}
       <section id="deployment" class="editor" tabindex="-1">
         <h2>部署与凭据</h2>

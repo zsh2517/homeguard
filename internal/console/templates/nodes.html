@@ -89,6 +89,7 @@
           <dt>运行平台</dt><dd data-setting="Platform">{{ node.Settings.Platform or '—' }}</dd>
           <dt>最近心跳</dt><dd data-last>{{ node.Seen }}</dd>
           <dt>最近上报</dt><dd data-setting="ReportedAt">{{ node.Settings.ReportedAt or '—' }}</dd>
+          <dt>四层网关</dt><dd><a href="/nodes/{{ node.ID }}/settings#l4" class="row-link">监听器与链路图</a></dd>
           {% if node.ID != 1 %}
           <dt>本机更新开关</dt><dd data-setting="Local">{{ node.Settings.Local }}</dd>
           <dt>远程重启</dt><dd data-setting="Restart">{{ node.Settings.Restart or '—' }}</dd>

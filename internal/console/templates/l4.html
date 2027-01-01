@@ -1,0 +1,44 @@
+{% extends "/base.html" %}
+{% block content %}
+<div data-l4="{{ view }}">
+  <div class="heading">
+    <h1>{{ title }}</h1>
+    <div class="node-tools">
+      <button type="button" class="button" data-refresh>刷新</button>
+      {% if view == 'features' %}
+        <a class="button" href="/l4">四层网关</a>
+        <button type="button" class="primary" data-add-feature disabled>新增特征</button>
+      {% else %}
+        <a class="button" href="/l4/features">首包特征管理</a>
+        <a class="primary" data-open-graph href="/nodes">配置节点</a>
+      {% endif %}
+    </div>
+  </div>
+  <div role="alert" class="l4-message" hidden></div>
+  {% if view != 'features' %}<div class="l4-pending card" data-pending hidden></div>{% endif %}
+  <div class="filter-bar">
+    {% if view == 'features' %}
+      <input type="search" aria-label="搜索特征" data-search placeholder="搜索名称、匹配内容或引用位置">
+    {% else %}
+      <input type="search" aria-label="搜索规则" data-search placeholder="搜索监听地址、SNI、协议或上游">
+      <select aria-label="节点" data-node-select><option value="">全部节点</option></select>
+      <select aria-label="处理位置" data-stage>
+        <option value="">全部位置</option><option>TCP 直转</option><option>明文首包</option>
+        <option>SNI / ALPN</option><option>卸载后首包</option><option>回退</option>
+      </select>
+    {% endif %}
+    <select aria-label="启用状态" data-status><option value="">全部状态</option><option>已启用</option><option>已停用</option>{% if view == 'list' %}<option>未配置</option>{% endif %}</select>
+    <select aria-label="类型" data-builtin><option value="">全部类型</option><option>内置</option><option>自定义</option></select>
+    <button type="button" class="button" data-reset>重置</button>
+    <output></output>
+  </div>
+  <div class="sheet responsive-table l4-table">
+    <table><thead><tr></tr></thead><tbody></tbody></table>
+    <p class="empty-state" data-empty>正在获取配置…</p>
+  </div>
+  {% if view == 'features' %}
+    <form action="/l4/features" method="post" hidden data-l4-save>{% include "/csrf.html" %}</form>
+  {% endif %}
+  {% include "/l4-editor.html" %}
+</div>
+{% endblock %}

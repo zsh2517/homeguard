@@ -28,7 +28,7 @@
           </select>
         </label>
       </div>
-      <p class="help" id="https-help">需在节点本机配置 <code>https_listen</code>。仅透传带有未匹配域名 SNI 的 TLS 连接，不解密或添加 X-Forwarded-For。</p>
+      <p class="help" id="https-help">适用于原 <code>https_listen</code> 入口和启用了内置 HTTPS 的分流端口，端口单独配置的回退优先。仅透传带有未匹配域名 SNI 的 TLS 连接，不解密或添加 X-Forwarded-For。</p>
       <p class="help" id="protocol-help">上游支持对应版本时才可开启 PROXY protocol，否则 TLS 握手会失败。</p>
     </fieldset>
     <div class="actions">

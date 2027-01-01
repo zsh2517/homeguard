@@ -74,6 +74,7 @@ func New(s *store.Store, publicURL string, providers []ExternalProvider, nodes .
 		c.nodes = nodes[0]
 	}
 	c.registerNodes(mux)
+	c.registerL4(mux)
 	c.registerSystem(mux)
 	if err := c.registerPasskeys(mux, publicURL); err != nil {
 		return nil, err
@@ -140,13 +141,22 @@ func csrfValue(r *http.Request) string {
 }
 
 func checkForm(w http.ResponseWriter, r *http.Request) bool {
+	return checkFormLimit(w, r, 256<<10)
+}
+
+func checkFormLimit(w http.ResponseWriter, r *http.Request, limit int64) bool {
 	kind, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || kind != "application/x-www-form-urlencoded" {
 		http.Error(w, "表单格式错误", 415)
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err = r.ParseForm(); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "表单内容超过大小限制。", http.StatusRequestEntityTooLarge)
+			return false
+		}
 		http.Error(w, "无法读取表单", 400)
 		return false
 	}
@@ -220,7 +230,7 @@ func (c console) render(w http.ResponseWriter, r *http.Request, status int, page
 
 // Keep return targets to known read-only pages. In particular, do not accept
 // launch/redirect endpoints, escaped paths, network-path references or POSTs.
-var consoleReturn = regexp.MustCompile(`^/(sites(/new|/[0-9]+/(edit|copy|https))?|certificates(/issuances|(/(providers|domains))?(/(new|[0-9]+))?)|(site-groups|user-groups)(/new|/[0-9]+/edit)?|access-logs(/cleanup)?|users(/new|/[0-9]+/edit)?|nodes(/[0-9]+/(install|proxy-config|fallback|settings))?|audit(/cleanup)?|profile|apps(/[A-Za-z0-9_-]+)?|system(/(registration|sessions|invitations|filing|proxy|captcha|mail|misc))?)$`)
+var consoleReturn = regexp.MustCompile(`^/(sites(/new|/[0-9]+/(edit|copy|https))?|pki/(ca|client|trust|server)(/(new|[0-9]+))?|l4(/features)?|certificates(/issuances|(/(providers|domains))?(/(new|[0-9]+))?)|(site-groups|user-groups)(/new|/[0-9]+/edit)?|access-logs(/cleanup)?|users(/new|/[0-9]+/edit)?|nodes(/[0-9]+/(install|proxy-config|fallback|settings))?|audit(/cleanup)?|profile|apps(/[A-Za-z0-9_-]+)?|system(/(registration|sessions|invitations|filing|proxy|captcha|mail|misc))?)$`)
 
 func continuation(raw string) (string, bool) {
 	if raw == "" {
@@ -321,6 +331,17 @@ func checkedForm(next http.HandlerFunc) http.HandlerFunc {
 
 func (c console) managed(operation string, next userHandler) http.HandlerFunc {
 	return audit.Manage(c.store.DB, "console", operation, checkedForm(c.authorized(true, next)))
+}
+
+// A percent-encoded listener snapshot can exceed the ordinary console form
+// limit. Leave the smaller limit in place for all other management actions.
+func (c console) managedLarge(operation string, next userHandler) http.HandlerFunc {
+	handler := c.authorized(true, next)
+	return audit.Manage(c.store.DB, "console", operation, func(w http.ResponseWriter, r *http.Request) {
+		if checkFormLimit(w, r, 4<<20) {
+			handler(w, r)
+		}
+	})
 }
 
 func (c console) authorized(admin bool, next userHandler) http.HandlerFunc {
@@ -433,7 +454,7 @@ func (c console) sites(w http.ResponseWriter, r *http.Request, u store.User) {
 			rows[i].NodeNames = append(rows[i].NodeNames, names[id])
 		}
 	}
-	c.render(w, r, 200, "sites.html", map[string]any{"title": "站点管理", "user": u, "sites": rows, "nodes": nodes, "users": d.users, "user_groups": d.groups, "site_groups": d.sites, "selected_group": optionalGroupFilter(r)})
+	c.render(w, r, 200, "sites.html", map[string]any{"title": "网站管理", "user": u, "sites": rows, "nodes": nodes, "users": d.users, "user_groups": d.groups, "site_groups": d.sites, "selected_group": optionalGroupFilter(r)})
 }
 
 func optionalGroupFilter(r *http.Request) int64 {
