@@ -99,6 +99,8 @@ func (f *flow) upstreamTLS(t *Target) (*tls.Config, error) {
 	return cfg, nil
 }
 
+var errLoop = errors.New("TCP upstream points to a local gateway listener")
+
 // Check the resolved endpoint before connect(2). Testing after dialing would
 // create a chain of accepted connections on a server-first direct route.
 func (f *flow) checkEndpoint(_ context.Context, _ string, address string, _ syscall.RawConn) error {
@@ -108,10 +110,10 @@ func (f *flow) checkEndpoint(_ context.Context, _ string, address string, _ sysc
 	}
 	dst := net.TCPAddrFromAddrPort(ap)
 	if here, ok := f.local.(*net.TCPAddr); ok && here.Port == dst.Port && (here.IP.Equal(dst.IP) || dst.IP.IsUnspecified()) {
-		return errors.New("TCP upstream points to the same listener")
+		return errLoop
 	}
 	if f.IsLoop != nil && f.IsLoop(dst) {
-		return errors.New("TCP upstream points to a local gateway listener")
+		return errLoop
 	}
 	return nil
 }
@@ -125,6 +127,7 @@ func (f *flow) forward(client net.Conn, target *Target) {
 		var err error
 		config, err = f.upstreamTLS(target)
 		if err != nil {
+			f.trace.end("gateway", "error", "certificate")
 			return
 		}
 	}
@@ -132,6 +135,13 @@ func (f *flow) forward(client net.Conn, target *Target) {
 	dialer := net.Dialer{Timeout: timeout, ControlContext: f.checkEndpoint}
 	socket, err := dialer.DialContext(f.ctx, "tcp", target.Address)
 	if err != nil {
+		if errors.Is(err, errLoop) {
+			f.trace.end("gateway", "error", "loop")
+		} else if isTimeout(err) {
+			f.trace.end("gateway", "error", "timeout")
+		} else {
+			f.trace.end("gateway", "error", "dial")
+		}
 		return
 	}
 	defer socket.Close()
@@ -141,12 +151,14 @@ func (f *flow) forward(client net.Conn, target *Target) {
 		return
 	}
 	if err = tlsfallback.WriteProxyHeader(socket, target.Proxy, client.RemoteAddr(), client.LocalAddr()); err != nil {
+		f.trace.end("upstream", "error", "proxy_write")
 		return
 	}
 	var upstream net.Conn = socket
 	if config != nil {
 		secure := tls.Client(socket, config)
-		if secure.HandshakeContext(f.ctx) != nil {
+		if err := secure.HandshakeContext(f.ctx); err != nil {
+			f.trace.handshakeError("upstream", err)
 			return
 		}
 		upstream = secure
@@ -154,26 +166,27 @@ func (f *flow) forward(client net.Conn, target *Target) {
 	if upstream.SetDeadline(time.Time{}) != nil {
 		return
 	}
-	relay(client, upstream, 30*time.Second)
+	relay(client, upstream, 30*time.Second, f.trace)
 }
 
 // EOF is directional. Forward FIN (or TLS close_notify) while allowing the
 // peer to send the final response. An error must unblock the opposite copy.
-func relay(a, b net.Conn, idle time.Duration) {
+func relay(a, b net.Conn, idle time.Duration, trace *observedConn) {
 	type result struct {
 		dst, src net.Conn
 		err      error
 	}
 	done := make(chan result, 2)
-	copyTo := func(dst, src net.Conn) {
-		_, err := io.Copy(dst, src)
+	copyTo := func(dst, src net.Conn, side string) {
+		err := trace.copyTo(dst, src)
+		trace.copyEnd(side, err)
 		if err == nil {
 			err = closeWrite(dst)
 		}
 		done <- result{dst, src, err}
 	}
-	go copyTo(a, b)
-	go copyTo(b, a)
+	go copyTo(a, b, "upstream")
+	go copyTo(b, a, "client")
 	first := <-done
 	if first.err != nil {
 		a.SetDeadline(time.Now())

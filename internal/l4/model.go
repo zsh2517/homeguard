@@ -7,6 +7,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"net"
+
+	"homelab-gateway/internal/l4log"
 )
 
 // Policy is reported by the local process, never part of an editable Config.
@@ -81,6 +83,7 @@ type Decrypted struct {
 	net.Conn
 	State       tls.ConnectionState
 	Certificate string
+	trace       *observedConn
 }
 
 // Plan and its maps are immutable after installation.
@@ -102,6 +105,7 @@ type Engine struct {
 	Owns          func(sni string) bool
 	Reserved      func(sni string) bool
 	Web           func(c net.Conn, state *tls.ConnectionState, https bool)
+	Log           func(l4log.Entry)
 	IsLoop        func(net.Addr) bool
 	SharedControl bool
 }

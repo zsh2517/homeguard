@@ -114,7 +114,10 @@ func proxyV1(r *bufio.Reader) (*net.TCPAddr, *net.TCPAddr, error) {
 
 func proxyV2(r io.Reader) (*net.TCPAddr, *net.TCPAddr, error) {
 	var header [16]byte
-	if _, err := io.ReadFull(r, header[:]); err != nil || string(header[:12]) != "\r\n\r\n\x00\r\nQUIT\n" {
+	if _, err := io.ReadFull(r, header[:]); err != nil {
+		return nil, nil, err
+	}
+	if string(header[:12]) != "\r\n\r\n\x00\r\nQUIT\n" {
 		return nil, nil, errProxy
 	}
 	size := int(binary.BigEndian.Uint16(header[14:]))

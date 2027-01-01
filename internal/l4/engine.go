@@ -22,21 +22,28 @@ type flow struct {
 	local     net.Addr
 	handedOff bool
 	certID    string
+	trace     *observedConn
 }
 
 // Serve handles one accepted connection, including the full lifetime of a
 // tunnel. The caller must dispatch connections concurrently.
 func (e *Engine) Serve(ctx context.Context, c net.Conn) {
 	f := flow{Engine: e, ctx: ctx, local: c.LocalAddr()}
+	if e.Log != nil {
+		f.trace = e.observe(ctx, c)
+		c = f.trace
+	}
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer func() {
 		stop()
 		if !f.handedOff {
 			c.Close()
+			f.trace.finish()
 		}
 	}()
 	l := &e.Listener
 	if l.Disabled || ctx.Err() != nil {
+		f.trace.end("gateway", "closed", "policy")
 		return
 	}
 	in := c
@@ -50,9 +57,11 @@ func (e *Engine) Serve(ctx context.Context, c net.Conn) {
 			// address. Only a complete h2c preface may omit the header.
 			prior, err := matchesPrefix(reader, []byte(h2Preface))
 			if err != nil {
+				f.trace.rejected("proxy", err, reader.Buffered() > 0, "invalid_proxy")
 				return
 			}
 			if prior {
+				f.trace.decision("tcp", "h2c", "matched", "web_handoff", "homeguard-http", nil)
 				f.web(buffered(c, reader), nil, false)
 				return
 			}
@@ -60,12 +69,19 @@ func (e *Engine) Serve(ctx context.Context, c net.Conn) {
 		var err error
 		in, err = readProxy(c, reader, l.Proxy)
 		if err != nil {
+			f.trace.rejected("proxy", err, f.trace != nil && f.trace.up.Load() > 0, "invalid_proxy")
 			return
+		}
+		if f.trace != nil {
+			f.trace.entry.Source = in.RemoteAddr().String()
 		}
 	}
 	if l.Direct != nil {
 		if !e.SharedControl {
+			f.trace.decision("tcp", "tcp", "direct", "forward", "", l.Direct)
 			f.forward(in, l.Direct)
+		} else {
+			f.trace.end("gateway", "closed", "policy")
 		}
 		return
 	}
@@ -82,12 +98,14 @@ func (f *flow) deadline() time.Time {
 
 func (f *flow) web(c net.Conn, state *tls.ConnectionState, https bool) {
 	if f.Web == nil || f.ctx.Err() != nil || c.SetDeadline(time.Time{}) != nil {
+		f.trace.end("gateway", "error", "web_handoff")
 		return
 	}
 	if state != nil {
-		c = &Decrypted{Conn: c, State: *state, Certificate: f.certID}
+		c = &Decrypted{Conn: c, State: *state, Certificate: f.certID, trace: f.trace}
 	}
 	f.handedOff = true
+	f.trace.handoff()
 	f.Web(c, state, https)
 }
 
@@ -98,20 +116,26 @@ func (f *flow) dispatch(c net.Conn, state *tls.ConnectionState, rules []Rule, un
 		return
 	}
 	input := bufio.NewReaderSize(c, 4096)
+	stage := "tcp"
 	var negotiated []string
-	if state != nil && state.NegotiatedProtocol != "" {
-		negotiated = []string{state.NegotiatedProtocol}
+	if state != nil {
+		stage = "inner"
+		if state.NegotiatedProtocol != "" {
+			negotiated = []string{state.NegotiatedProtocol}
+		}
 	}
 	// Only a timeout with zero application bytes counts as an empty stream.
 	// EOF, malformed data and a stalled, partial prefix are terminal.
 	readFailure := func(err error) {
-		var nerr net.Error
-		if input.Buffered() == 0 && errors.As(err, &nerr) && nerr.Timeout() {
+		if input.Buffered() == 0 && isTimeout(err) {
 			if empty == nil {
 				empty = unknown
 			}
+			f.trace.miss(stage, "empty_timeout", empty)
 			f.forward(c, empty)
+			return
 		}
+		f.trace.rejected(stage, err, input.Buffered() > 0, "invalid_prefix")
 	}
 	// Only the outer stage needs to distinguish a ClientHello. After a
 	// handshake even the absence of ALPN can select a server-first route
@@ -131,9 +155,11 @@ func (f *flow) dispatch(c net.Conn, state *tls.ConnectionState, rules []Rule, un
 		if f.SharedControl {
 			ok, err := looksHTTP(input)
 			if err != nil {
+				readFailure(err)
 				return
 			}
 			if ok {
+				f.trace.decision("tcp", "http", "matched", "web_handoff", "homeguard-http", nil)
 				f.web(buffered(c, input), nil, false)
 				return
 			}
@@ -156,6 +182,7 @@ func (f *flow) dispatch(c net.Conn, state *tls.ConnectionState, rules []Rule, un
 				match, err = matchFeature(input, feature, negotiated)
 			}
 		default:
+			f.trace.end("gateway", "invalid", "policy")
 			return // invalid stage, including a recursive TLS rule
 		}
 		if err != nil {
@@ -165,6 +192,7 @@ func (f *flow) dispatch(c net.Conn, state *tls.ConnectionState, rules []Rule, un
 		if !match {
 			continue
 		}
+		f.trace.selected(stage, r, i, f.Features)
 		stream := buffered(c, input)
 		if r.Action == "homeguard-http" {
 			f.web(stream, state, false)
@@ -180,6 +208,7 @@ func (f *flow) dispatch(c net.Conn, state *tls.ConnectionState, rules []Rule, un
 			return
 		}
 	}
+	f.trace.miss(stage, "no_match", unknown)
 	f.forward(buffered(c, input), unknown)
 }
 
@@ -302,8 +331,10 @@ func (f *flow) clientHello(c net.Conn) {
 		return nil, captured
 	}})
 	if err := probe.Handshake(); !errors.Is(err, captured) || (sni != "" && !ValidName(sni)) {
+		f.trace.rejected("tls", err, true, "invalid_handshake")
 		return
 	}
+	f.trace.hello(sni, offered)
 	raw := &replayConn{Conn: c, prefix: prefix.Bytes()}
 	l := &f.Listener
 	reserved := sni != "" && f.Reserved != nil && f.Reserved(sni)
@@ -316,6 +347,7 @@ func (f *flow) clientHello(c net.Conn) {
 		if rule.Action == "homeguard-https" {
 			web = true
 			if reserved || (sni != "" && f.Owns != nil && f.Owns(sni)) {
+				f.trace.selected("tls", rule, i, f.Features)
 				f.web(raw, nil, true)
 				return
 			}
@@ -324,6 +356,7 @@ func (f *flow) clientHello(c net.Conn) {
 		if reserved || !matchesSNI(rule.SNI, sni) || !matchesALPN(rule.ALPN, offered) {
 			continue
 		}
+		f.trace.selected("tls", rule, i, f.Features)
 		switch rule.Action {
 		case "forward":
 			f.passthrough(raw, rule.Target)
@@ -333,16 +366,25 @@ func (f *flow) clientHello(c net.Conn) {
 		return
 	}
 	if reserved {
+		f.trace.end("gateway", "closed", "policy")
 		return
 	}
 	target := l.TLSFallback
+	reason := "no_match"
 	if sni == "" {
+		reason = "no_sni"
 		target = l.NoSNI
 		if target == nil && web {
+			f.trace.decision("tls", "tls", "unmatched", "no_sni", "", nil)
+			if f.trace != nil {
+				f.trace.entry.Rule = "homeguard-https"
+				f.trace.emit("fallback", "matched", "web_handoff")
+			}
 			f.web(raw, nil, true)
 			return
 		}
 	}
+	f.trace.miss("tls", reason, target)
 	f.passthrough(raw, target)
 }
 
@@ -371,6 +413,7 @@ func (f *flow) passthrough(c net.Conn, target *Target) {
 func (f *flow) terminate(c net.Conn, r *Rule, sni string) {
 	cert, err := f.identity(r.Certificate, sni)
 	if err != nil {
+		f.trace.end("gateway", "error", "certificate")
 		return
 	}
 	downstream := tls.Server(c, &tls.Config{
@@ -380,17 +423,26 @@ func (f *flow) terminate(c net.Conn, r *Rule, sni string) {
 	if downstream.SetDeadline(f.deadline()) != nil {
 		return
 	}
-	if downstream.HandshakeContext(f.ctx) != nil {
+	if err := downstream.HandshakeContext(f.ctx); err != nil {
+		f.trace.handshakeError("client", err)
 		return
 	}
 	if downstream.SetDeadline(time.Time{}) != nil {
 		return
 	}
+	state := downstream.ConnectionState()
+	if f.trace != nil {
+		f.trace.entry.ALPN = state.NegotiatedProtocol
+	}
 	if r.Target != nil {
+		proto := state.NegotiatedProtocol
+		if proto == "" {
+			proto = "tcp"
+		}
+		f.trace.decision("inner", proto, "direct", "forward", r.Name, r.Target)
 		f.forward(downstream, r.Target)
 		return
 	}
-	state := downstream.ConnectionState()
 	f.certID = r.Certificate
 	f.dispatch(downstream, &state, r.Inner, r.Unknown, r.Empty)
 }

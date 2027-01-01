@@ -236,7 +236,7 @@ func TestRelayHalfCloseIdleTimeout(t *testing.T) {
 				defer close(done)
 				defer a.Close()
 				defer b.Close()
-				relay(a, source, idle)
+				relay(a, source, idle, nil)
 			}()
 			t.Cleanup(func() { a.Close(); b.Close(); <-done })
 			// Exchange data before FIN, including the upstream TLS handshake.
