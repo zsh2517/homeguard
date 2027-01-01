@@ -113,28 +113,29 @@ func (f *flow) dispatch(c net.Conn, state *tls.ConnectionState, rules []Rule, un
 			f.forward(c, empty)
 		}
 	}
-	if len(negotiated) == 0 {
+	// Only the outer stage needs to distinguish a ClientHello. After a
+	// handshake even the absence of ALPN can select a server-first route
+	// without waiting for application bytes.
+	if state == nil {
 		first, err := input.Peek(1)
 		if err != nil {
 			readFailure(err)
 			return
 		}
-		if state == nil {
-			if first[0] == 22 {
-				f.clientHello(buffered(c, input))
+		if first[0] == 22 {
+			f.clientHello(buffered(c, input))
+			return
+		}
+		// The co-located control listener also speaks HTTP/2 prior
+		// knowledge (gRPC), even before a node has its first snapshot.
+		if f.SharedControl {
+			ok, err := looksHTTP(input)
+			if err != nil {
 				return
 			}
-			// The co-located control listener also speaks HTTP/2 prior
-			// knowledge (gRPC), even before a node has its first snapshot.
-			if f.SharedControl {
-				ok, err := looksHTTP(input)
-				if err != nil {
-					return
-				}
-				if ok {
-					f.web(buffered(c, input), nil, false)
-					return
-				}
+			if ok {
+				f.web(buffered(c, input), nil, false)
+				return
 			}
 		}
 	}
@@ -264,6 +265,9 @@ var httpPrefixes = []string{
 	"UNBIND ", "BIND ", "REBIND ", "LINK ", "UNLINK ", "PURGE ", "NOTIFY ", "SUBSCRIBE ", "UNSUBSCRIBE ",
 	h2Preface,
 }
+
+// HTTPPrefixes lists the exact prefaces reserved on shared control sockets.
+func HTTPPrefixes() []string { return slices.Clone(httpPrefixes) }
 
 func looksHTTP(input *bufio.Reader) (bool, error) {
 	for _, prefix := range httpPrefixes {

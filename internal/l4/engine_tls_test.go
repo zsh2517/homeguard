@@ -324,6 +324,31 @@ func TestEngineDecryptOnce(t *testing.T) {
 	}
 }
 
+func TestEngineAbsentALPNServerFirst(t *testing.T) {
+	cert := selfSigned(t, x509.ExtKeyUsageServerAuth, "mix.test")
+	banner := tcpReply(t, "127.0.0.1:0", "welcome")
+	trap := tcpReply(t, "127.0.0.1:0", "wrong")
+	branch := Rule{Action: "terminate", Certificate: "server", Negotiate: []string{"mqtt"},
+		Inner: []Rule{
+			{Action: "forward", ALPN: []string{"mqtt"}, Target: target(trap)},
+			{Action: "forward", ALPN: []string{"-"}, Target: target(banner)},
+			{Action: "homeguard-http"},
+		}, Empty: target(trap), Unknown: target(trap),
+	}
+	e := Engine{
+		Listener:     Listener{TLS: []Rule{branch}, WaitMS: 500},
+		Certificates: map[string]tls.Certificate{"server": cert},
+	}
+	// No ALPN was negotiated. The first applicable rule has all the
+	// information it needs even if neither side has sent application data.
+	c := connectTLS(t, gateway(t, e), cert, "mix.test")
+	expect(t, c, "welcome")
+	finishExchange(t, c, "client reply", "client reply")
+	if banner.hits.Load() != 1 || trap.hits.Load() != 0 {
+		t.Fatal("missing ALPN was mistaken for an empty application stream")
+	}
+}
+
 func TestEngineUpstreamTLSAndClientIdentity(t *testing.T) {
 	private := selfSigned(t, x509.ExtKeyUsageServerAuth, "private.test")
 	inbound := selfSigned(t, x509.ExtKeyUsageServerAuth, "device.test")
