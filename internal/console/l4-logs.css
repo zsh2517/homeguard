@@ -1,0 +1,33 @@
+.flow-heading { flex-wrap: wrap; }
+.flow-lookup { display: flex; gap: 8px; align-items: center; flex: 1 1 24rem; max-width: 35rem; min-width: 0; }
+.flow-lookup input[type=search] { margin: 0; min-width: 0; }
+.flow-lookup .button { flex-shrink: 0; }
+.flow-row {
+  display: grid; align-items: center; gap: 10px; padding: 9px 12px;
+  grid-template-columns: minmax(154px,1.25fr) 66px repeat(3,minmax(0,1fr)) minmax(100px,1fr) 14px;
+}
+.flow-row > * { min-width: 0; }
+.flow-id { display: flex; gap: 8px; align-items: center; }
+.flow-id button { flex-shrink: 0; }
+.flow-id a, .flow-row strong, .flow-source { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.flow-id a { font-family: ui-monospace, monospace; }
+.flow-row strong { font-weight: 550; }
+@media (max-width: 860px) {
+  .flow-list .request-record .flow-row {
+    grid-template-columns: minmax(0,1fr) minmax(0,1fr) 14px;
+    gap: 7px 10px;
+  }
+  .flow-list .request-record > summary::after { grid-column: 3; grid-row: 1; }
+  .flow-id { max-width: 18rem; }
+  .flow-identity { grid-area: 1 / 1 / 2 / 3; padding-right: 70px; }
+  .flow-event { grid-area: 1 / 2 / 2 / 3; justify-self: end; }
+  .flow-node, .flow-protocol { grid-column: 1; }
+  .flow-source, .flow-outcome { grid-column: 2 / -1; }
+}
+@media (max-width: 520px) {
+  .flow-lookup { flex-wrap: wrap; }
+  .flow-lookup input[type=search] { flex: 1 1 10rem; }
+  .flow-lookup:has(a) input[type=search] { flex-basis: 100%; }
+  .flow-list .request-detail { grid-template-columns: minmax(0,1fr); gap: 1px; }
+  .flow-list dt:not(:first-child) { margin-top: 6px; }
+}

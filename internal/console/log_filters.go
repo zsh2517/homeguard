@@ -14,6 +14,7 @@ import (
 
 	"homelab-gateway/internal/accesslog"
 	"homelab-gateway/internal/audit"
+	"homelab-gateway/internal/l4log"
 	"homelab-gateway/internal/logquery"
 	"homelab-gateway/internal/store"
 )
@@ -148,7 +149,8 @@ func (c console) logCount(w http.ResponseWriter, r *http.Request, _ store.User) 
 	defer cancel()
 	var total int64
 	var err error
-	if r.URL.Path == "/audit/count" {
+	switch r.URL.Path {
+	case "/audit/count":
 		f, e := auditFilters(q)
 		if e != nil {
 			http.Error(w, e.Error(), 400)
@@ -160,7 +162,14 @@ func (c console) logCount(w http.ResponseWriter, r *http.Request, _ store.User) 
 		if err == nil {
 			total, err = audit.Count(ctx, c.store.DB, f)
 		}
-	} else {
+	case "/l4-logs/count":
+		f, e := l4LogFilters(q)
+		if e != nil {
+			http.Error(w, e.Error(), http.StatusBadRequest)
+			return
+		}
+		total, err = l4log.Count(ctx, c.store.DB, f)
+	case "/access-logs/count":
 		f, e := requestFilters(q)
 		if e != nil {
 			http.Error(w, e.Error(), 400)

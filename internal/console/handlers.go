@@ -83,6 +83,7 @@ func New(s *store.Store, publicURL string, providers []ExternalProvider, nodes .
 	c.registerExternalApps(mux)
 	c.registerAudit(mux)
 	c.registerAccessLogs(mux)
+	c.registerL4Logs(mux)
 	c.registerGroups(mux)
 	c.registerCertificates(mux)
 	mux.HandleFunc("GET /audit/cleanup", c.authorized(true, c.auditCleanup))
@@ -230,7 +231,7 @@ func (c console) render(w http.ResponseWriter, r *http.Request, status int, page
 
 // Keep return targets to known read-only pages. In particular, do not accept
 // launch/redirect endpoints, escaped paths, network-path references or POSTs.
-var consoleReturn = regexp.MustCompile(`^/(sites(/new|/[0-9]+/(edit|copy|https))?|pki/(ca|client|trust|server)(/(new|[0-9]+))?|l4(/features)?|certificates(/issuances|(/(providers|domains))?(/(new|[0-9]+))?)|(site-groups|user-groups)(/new|/[0-9]+/edit)?|access-logs(/cleanup)?|users(/new|/[0-9]+/edit)?|nodes(/[0-9]+/(install|proxy-config|fallback|settings))?|audit(/cleanup)?|profile|apps(/[A-Za-z0-9_-]+)?|system(/(registration|sessions|invitations|filing|proxy|captcha|mail|misc))?)$`)
+var consoleReturn = regexp.MustCompile(`^/(sites(/new|/[0-9]+/(edit|copy|https))?|pki/(ca|client|trust|server)(/(new|[0-9]+))?|l4(/features)?|certificates(/issuances|(/(providers|domains))?(/(new|[0-9]+))?)|(site-groups|user-groups)(/new|/[0-9]+/edit)?|access-logs(/cleanup)?|l4-logs|users(/new|/[0-9]+/edit)?|nodes(/[0-9]+/(install|proxy-config|fallback|settings))?|audit(/cleanup)?|profile|apps(/[A-Za-z0-9_-]+)?|system(/(registration|sessions|invitations|filing|proxy|captcha|mail|misc))?)$`)
 
 func continuation(raw string) (string, bool) {
 	if raw == "" {

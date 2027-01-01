@@ -1,0 +1,84 @@
+{% extends "/base.html" %}
+{% block content %}
+<div class="heading flow-heading">
+  <h1>四层日志</h1>
+  <form class="flow-lookup" method="get" action="/l4-logs">
+    <input type="search" name="connection_id" aria-label="连接 UUID" required autocomplete="off" spellcheck="false" placeholder="连接 UUID" value="{{ filter.ConnectionID }}">
+    <button class="button">查询连接</button>
+    {% if filter.ConnectionID %}<a class="button" href="/l4-logs">全部日志</a>{% endif %}
+  </form>
+</div>
+{% if not filter.ConnectionID %}
+<form method="get" action="/l4-logs" class="card audit-filters" id="audit-filters">
+  <div class="audit-primary">
+    <label>网关节点<select name="node_id"><option value="">全部节点</option>{% for node in nodes %}<option value="{{ node.ID }}"{% if node.ID == filter.NodeID %} selected{% endif %}>{{ node.Name }} · #{{ node.ID }}</option>{% endfor %}</select></label>
+    <label>事件<select name="event"><option value="">全部事件</option>{% for item in events %}<option value="{{ item.Value }}"{% if filter.Event == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
+    <label>来源 IP 或网段<input name="ip" placeholder="192.168.1.0/24" value="{{ filter.IP }}"></label>
+    <label>监听地址<input name="listener" placeholder=":443" value="{{ filter.Listener }}"></label>
+    <label>协议或特征<input name="protocol" placeholder="如 socks5" value="{{ filter.Protocol }}"></label>
+  </div>
+  <div class="audit-dates">
+    {% include "/log-dates.html" %}
+    <div class="node-tools"><button class="primary">查询</button><a class="button" href="/l4-logs">重置</a></div>
+  </div>
+  <details class="audit-advanced"{% if filter.SNI or filter.Upstream or filter.Result or filter.ClosedBy %} open{% endif %}>
+    <summary>高级筛选</summary>
+    <div class="audit-conditions">
+      <label>SNI<input name="sni" value="{{ filter.SNI }}" placeholder="example.com"></label>
+      <label>上游地址<input name="upstream" value="{{ filter.Upstream }}" placeholder=":8883"></label>
+      <label>结果<select name="result"><option value="">全部结果</option>{% for item in results %}<option value="{{ item.Value }}"{% if filter.Result == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
+      <label>关闭方<select name="closed_by"><option value="">全部</option>{% for item in closers %}<option value="{{ item.Value }}"{% if filter.ClosedBy == item.Value %} selected{% endif %}>{{ item.Label }}</option>{% endfor %}</select></label>
+    </div>
+  </details>
+</form>
+{% endif %}
+<div id="records">
+{% if entries %}
+<section aria-label="四层连接记录" class="card request-list flow-list">
+  <div class="request-head flow-row" aria-hidden="true"><span>时间（UTC+8） / 连接 UUID</span><span>事件</span><span>节点 / 监听</span><span>客户端源地址</span><span>协议 / 上游</span><span>结果 / 关闭方</span></div>
+  {% for e in entries %}
+  <details class="request-record"{% if filter.ConnectionID and e.Event == "close" %} open{% endif %}>
+    <summary class="flow-row">
+      <span class="flow-identity">
+        <span>{{ e.When }}</span>
+        <span class="flow-id">
+          <a id="connection-{{ e.ID }}" class="row-link" title="{{ e.ConnectionID }}" href="/l4-logs?connection_id={{ e.ConnectionID }}">{{ e.ConnectionID }}</a>
+          <button type="button" hidden class="row-link" data-copy-target="connection-{{ e.ID }}" aria-label="复制连接 UUID">复制</button>
+        </span>
+      </span>
+      <span class="flow-event"><span class="badge {{ e.Badge }}">{{ e.EventLabel }}</span></span>
+      <span class="flow-node"><strong>{{ e.NodeName }} #{{ e.NodeID }}</strong><span class="request-line" title="{{ e.Listener }}">{{ e.Listener }}</span></span>
+      <span class="flow-source" title="{{ e.Client }}">{{ e.Client }}</span>
+      <span class="flow-protocol"><strong>{{ e.ProtocolLabel }}</strong>{% if e.Upstream %}<span class="request-line" title="{{ e.Upstream }}">{{ e.Upstream }}</span>{% endif %}</span>
+      <span class="flow-outcome">
+        {% if e.Event == "close" %}{{ e.ClosedLabel }} · {{ e.Duration }}{% else %}{{ e.ResultLabel }}{% endif %}
+        {% if e.ReasonLabel %}<span class="request-line" title="{{ e.ReasonLabel }}">{{ e.ReasonLabel }}</span>{% endif %}
+      </span>
+    </summary>
+    <dl class="request-detail">
+      <dt>连接 UUID</dt><dd><code>{{ e.ConnectionID }}</code> · 第 {{ e.Seq }} 条 · 建立于 {{ e.Start }}</dd>
+      <dt>网关节点</dt><dd><a class="row-link" href="/l4-logs?node_id={{ e.NodeID }}">{{ e.NodeName }} #{{ e.NodeID }}</a> · {{ e.Listener }}</dd>
+      <dt>客户端源地址</dt><dd>{{ e.Client }}{% if e.Peer and e.Peer != e.Client %} · 原始对端 {{ e.Peer }}{% endif %}</dd>
+      <dt>处理阶段</dt><dd>{{ e.StageLabel }}{% if e.Protocol %} · {{ e.Protocol }}{% endif %}{% if e.Rule %} · {{ e.Rule }}{% endif %}</dd>
+      {% if e.SNI %}<dt>SNI</dt><dd><code>{{ e.SNI }}</code></dd>{% endif %}
+      {% if e.Offered %}<dt>提议 ALPN</dt><dd><code>{{ e.Offered }}</code></dd>{% endif %}
+      {% if e.ALPN %}<dt>协商 ALPN</dt><dd><code>{{ e.ALPN }}</code></dd>{% endif %}
+      {% if e.Upstream %}<dt>上游地址</dt><dd>{{ e.Upstream }}</dd>{% endif %}
+      {% if e.Result or e.Reason %}<dt>结果与原因</dt><dd>{{ e.ResultLabel }}{% if e.Reason %} · {{ e.ReasonLabel }}{% if e.ReasonLabel != e.Reason %}（<code>{{ e.Reason }}</code>）{% endif %}{% endif %}</dd>{% endif %}
+      {% if e.Event == "close" %}
+        <dt>关闭方</dt><dd>{{ e.ClosedLabel }}</dd>
+        <dt>连接时长</dt><dd>{{ e.Duration }} · {{ e.DurationUS }} μs</dd>
+        <dt>客户端上传</dt><dd>{{ e.Upload }}{% if e.UploadBytes >= 1024 %} · {{ e.UploadBytes }} B{% endif %} · 平均 {{ e.UpRate }}</dd>
+        <dt>客户端下载</dt><dd>{{ e.Download }}{% if e.DownloadBytes >= 1024 %} · {{ e.DownloadBytes }} B{% endif %} · 平均 {{ e.DownRate }}</dd>
+      {% endif %}
+    </dl>
+  </details>
+  {% endfor %}
+</section>
+{% elif not error %}
+  <div class="card empty-state mt-4">{% if prev %}此页已超出记录范围。<a href="{{ first }}" class="button">返回第一页</a>{% else %}没有匹配的四层日志。<a href="/l4-logs" class="button">清除筛选条件</a>{% endif %}</div>
+{% endif %}
+{% if not filter.ConnectionID %}{% include "/log-pages.html" %}{% endif %}
+</div>
+{% if not filter.ConnectionID %}<script src="/assets/audit.js" defer></script>{% endif %}
+{% endblock %}

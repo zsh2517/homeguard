@@ -3,6 +3,7 @@
 @import "./account-system.css";
 @import "./node-audit.css";
 @import "./access-logs.css";
+@import "./l4-logs.css";
 @import "./certificates.css";
 @import "./pki.css";
 @import "./l4.css";
