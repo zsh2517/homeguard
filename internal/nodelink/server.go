@@ -46,6 +46,7 @@ type session struct {
 }
 
 type Server struct {
+	writeL4        l4Writer
 	certificates   certificateSource
 	challenges     map[challengeKey]httpChallenge
 	nodes          directory
@@ -71,8 +72,8 @@ func NewServer(nodes directory, authorization func(context.Context) (json.RawMes
 
 func (s *Server) Handler() http.Handler { return s.rpc }
 func (s *Server) Stop() {
-	s.rpc.Stop()
 	s.closeOnce.Do(func() {
+		s.rpc.Stop()
 		if s.closeSource != nil {
 			_ = s.closeSource()
 		}
@@ -396,18 +397,26 @@ func sendUpdate(stream grpc.ServerStream, frame update, acks <-chan *wrapperspb.
 	}
 }
 
-func (s *Server) admit(ctx context.Context, req *wrapperspb.BytesValue) (*wrapperspb.BytesValue, error) {
+func (s *Server) sessionNode(ctx context.Context) (int64, error) {
 	id, err := s.identify(ctx)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	proof := metadata.ValueFromIncomingContext(ctx, "node-session")
 	s.mu.Lock()
 	p := s.active[id]
-	ok := p != nil && len(proof) == 1 && subtle.ConstantTimeCompare([]byte(proof[0]), []byte(p.proof)) == 1
+	ok := p != nil && !p.revoked && len(proof) == 1 && subtle.ConstantTimeCompare([]byte(proof[0]), []byte(p.proof)) == 1
 	s.mu.Unlock()
 	if !ok {
-		return nil, status.Error(codes.PermissionDenied, "active node connection required")
+		return 0, status.Error(codes.PermissionDenied, "active node connection required")
+	}
+	return id, nil
+}
+
+func (s *Server) admit(ctx context.Context, req *wrapperspb.BytesValue) (*wrapperspb.BytesValue, error) {
+	id, err := s.sessionNode(ctx)
+	if err != nil {
+		return nil, err
 	}
 	response, err := s.bridge(ctx, id, req.Value)
 	if err != nil {

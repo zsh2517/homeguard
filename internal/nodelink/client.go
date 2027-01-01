@@ -478,6 +478,10 @@ func (c *Client) ClientIPHandler(next http.Handler) http.Handler {
 }
 
 func (c *Client) Call(ctx context.Context, input []byte) ([]byte, error) {
+	return c.sessionRPC(ctx, "Admit", input)
+}
+
+func (c *Client) sessionRPC(ctx context.Context, method string, input []byte) ([]byte, error) {
 	c.mu.RLock()
 	proof := c.session
 	valid := c.state != nil && time.Now().Before(c.until)
@@ -487,6 +491,6 @@ func (c *Client) Call(ctx context.Context, input []byte) ([]byte, error) {
 	}
 	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+c.token, "node-session", proof)
 	var reply wrapperspb.BytesValue
-	err := c.conn.Invoke(ctx, ServicePrefix+"Admit", wrapperspb.Bytes(input), &reply)
+	err := c.conn.Invoke(ctx, ServicePrefix+method, wrapperspb.Bytes(input), &reply)
 	return reply.Value, err
 }

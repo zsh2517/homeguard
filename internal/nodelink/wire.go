@@ -51,6 +51,7 @@ type update struct {
 type controlService interface {
 	connect(grpc.ServerStream) error
 	admit(context.Context, *wrapperspb.BytesValue) (*wrapperspb.BytesValue, error)
+	reportL4(context.Context, *wrapperspb.BytesValue) (*wrapperspb.BytesValue, error)
 	downloadUpgrade(grpc.ServerStream) error
 	reportUpgrade(context.Context, *wrapperspb.BytesValue) (*wrapperspb.BytesValue, error)
 }
@@ -67,6 +68,7 @@ var serviceDescription = grpc.ServiceDesc{
 	},
 	Methods: []grpc.MethodDesc{
 		nodeMethod("Admit", controlService.admit),
+		nodeMethod("ReportL4", controlService.reportL4),
 		nodeMethod("ReportUpgrade", controlService.reportUpgrade),
 	},
 }
