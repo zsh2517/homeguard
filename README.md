@@ -90,7 +90,7 @@ control_token = "${HOMEGUARD_SELF_TOKEN}"
 
 只部署中心时保留 `[control]` 并配置数据库。只部署网关时保留 `[gateway]`，填入中心的地址以及「节点管理」提供的 Token，即可独立运行，无需数据库连接。两个 Token 字段均可直接填写值，或使用示例中的整字段环境变量引用。网关通常按 `control_url` 和 `control_token` 注册。地址可以是可达的监听地址（如 `127.0.0.1:18447`），也可以是中心的公网 HTTPS 地址。
 
-主节点可以直接用网关的 80/443 提供控制面。在 `[control]` 中设置 `access_in_gateway = true` 并重启，进入「站点管理」第一行的 **HomeGuard 控制面** 配置主入口、附加入口、访问日志和 HTTPS。该入口固定由本机 SELF 承载，直接使用控制面账号体系。SELF 自动连接本进程的控制监听地址，首次启动无需公网 DNS 或证书就绪。详见[启用、应急访问及回退](docs/control-site.md)。
+主节点可以直接用网关的 80/443 提供控制面。在 `[control]` 中设置 `access_in_gateway = true` 并重启，进入「网站管理」第一行的 **HomeGuard 控制面** 配置主入口、附加入口、访问日志和 HTTPS。该入口固定由本机 SELF 承载，直接使用控制面账号体系。SELF 自动连接本进程的控制监听地址，首次启动无需公网 DNS 或证书就绪。详见[启用、应急访问及回退](docs/control-site.md)。
 
 控制面启动时确保保留节点 **ID 1** 存在，并将其认证摘要与 `self_token` 对齐。缺省或留空表示暂时不接受这个节点身份的连接，占位仍然保留。默认名称为 SELF，可在网页改名；重新启动会保留新名称。网页不能删除该节点、查看或轮换其 Token。更换凭据时修改配置或其引用的环境变量并重启控制面，同时更新使用此身份的网关。每个节点身份只接受一个活动连接。
 
@@ -98,9 +98,11 @@ control_token = "${HOMEGUARD_SELF_TOKEN}"
 
 未匹配站点的 HTTP 请求默认返回 404。自 0.8.0 起，可以在「节点管理」点击节点行的「设置」，在「流量回退」中分别配置 HTTP 转发和 HTTPS 透传。HTTP 保留原始 Host 并设置 X-Forwarded-For，未匹配站点时不自动跳转。HTTPS 仅透传带有未匹配域名 SNI 的 TLS 连接，可选 PROXY protocol v1 或 v2。详见[节点回退与升级指南](docs/node-fallback.md)。
 
+在「节点与四层网关」按节点配置 TCP 直转、首包特征、SNI / ALPN、TLS 透传或单层卸载。两个原入口的扩展开关默认关闭，额外端口默认未授权。只使用网站代理的用户无须维护四层规则。详见[监听授权、链路顺序和回退](docs/l4-gateway.md)。
+
 原生 gRPC 与管理页面复用控制监听端口。跨网络连接宜用 HTTPS；在 Nginx / Caddy 终止 TLS 时，将路径前缀 `/homeguard.node.v1.Control/` 以 HTTP/2 转发到控制监听器（明文回源使用 h2c）。Cloudflare 公共橙云代理需要按其文档开启 gRPC，Cloudflare Tunnel 公共主机名目前不支持原生 gRPC。[Cloudflare gRPC 要求](https://developers.cloudflare.com/network/grpc-connections/)
 
-从 0.6.0 开始，可在「证书管理」配置 DNS 账号、托管域名及 Let’s Encrypt 证书，在「站点管理」设置证书和强制 HTTPS。固定解析证书支持 DNS-01 和 HTTP-01，泛解析证书仅使用 DNS-01，并额外限制使用节点。控制面配置 `certificate_aes_key` 后启用，网关配置独立的 `https_listen` 后主动接收证书。详见[证书管理、节点下发和升级](docs/certificates.md)。
+从 0.6.0 开始，可在「证书管理」配置 DNS 账号、托管域名及 Let’s Encrypt 证书，在「网站管理」设置证书和强制 HTTPS。固定解析证书支持 DNS-01 和 HTTP-01，泛解析证书仅使用 DNS-01，并额外限制使用节点。控制面配置 `certificate_aes_key` 后启用，网站 HTTPS 和独立四层规则按需获取证书。支持导入私有证书链、根 CA 直签、上游客户端身份和按目标选择信任证书。详见[证书管理、节点下发和升级](docs/certificates.md)。
 
 - 两个 `listen` 不同，控制端口接受任意 Host；数据端口仅按已启用站点的域名路由，未知域名返回 404。
 - 两个 `listen` 相同时，默认仍按 `public_url` 的主机名分流到控制面。启用内置入口后按站点域名和 HTTPS 设置处理。需要通过 IP 加端口或 SSH 应急登录时，请给控制面保留独立监听地址。
@@ -267,7 +269,7 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 
 版本 26 为公开站点保留上次非公开时的用户范围和登录方式。只有当前访问模式参与鉴权。切换至所有已登录用户、关闭账户登录或公开时保留原指定名单，切回指定用户后可直接使用。主动取消的授权和已删除账户不会恢复。外部应用切换至所有用户也保留原名单。
 
-版本 27 新增网站组、用户组及授权关系，版本 28 增加登录有效期和新邀请码密文，版本 29 新增访问日志与站点会话关联。版本 30 保存每个节点最近一次上报的能力和时间。版本 31 增加证书管理、节点授权及站点 HTTPS 设置。版本 32 新增每次签发与续期的独立历史记录。版本 33 新增节点回退设置。版本 34 增加管理员备注，版本 35 新增日志检索索引，版本 36 新增内置控制面站点，版本 37 新增站点路径白名单，版本 38 新增站点缓存策略。请按[0.12.0 升级与回退指南](docs/cache-policy.md#升级与回退)停服、备份、迁移，确认 `version=38 dirty=false` 后再启动控制面。旧版本另请参阅[0.11.0 路径白名单](docs/path-allowlist.md#升级与回退)、[0.10.0 控制面入口](docs/control-site.md#升级与回退)、[0.9.0 日志与备注](docs/access-logs.md#升级与清理)、[0.8.0 节点回退](docs/node-fallback.md)、[0.7.0 证书签发记录](docs/certificates.md)和[0.5.0 节点权限说明](docs/node-permissions.md)。
+版本 27 新增网站组、用户组及授权关系，版本 28 增加登录有效期和新邀请码密文，版本 29 新增访问日志与站点会话关联。版本 30 保存每个节点最近一次上报的能力和时间。版本 31 增加证书管理、节点授权及站点 HTTPS 设置。版本 32 新增每次签发与续期的独立历史记录。版本 33 新增节点回退设置。版本 34 增加管理员备注，版本 35 新增日志检索索引，版本 36 新增内置控制面站点，版本 37 新增站点路径白名单，版本 38 新增站点缓存策略，版本 39 扩展证书管理，版本 40 新增四层配置和引用。请按[四层网关升级与回退指南](docs/l4-gateway.md#升级与回退)停服、备份、迁移，确认 `version=40 dirty=false` 后再启动控制面。旧版本另请参阅[0.12.0 站点缓存](docs/cache-policy.md#升级与回退)、[0.11.0 路径白名单](docs/path-allowlist.md#升级与回退)、[0.10.0 控制面入口](docs/control-site.md#升级与回退)、[0.9.0 日志与备注](docs/access-logs.md#升级与清理)、[0.8.0 节点回退](docs/node-fallback.md)、[0.7.0 证书签发记录](docs/certificates.md)和[0.5.0 节点权限说明](docs/node-permissions.md)。
 
 在仓库根目录执行以下命令，检查代码、运行单元测试并构建网关。构建产物包含管理页面和样式。
 

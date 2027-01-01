@@ -134,7 +134,7 @@ MIGRATION_RUNTIME_ROLE='hg_service'
 
 已有安装如果只配置了迁移连接串，迁移器可以沿用 `public.users` 上唯一直接持有 SELECT、INSERT 和 UPDATE 权限的非所有者角色。初次安装或有多个候选角色时，须通过上述任一方式指定。若服务登录账号通过成员关系继承已有业务权限，`MIGRATION_RUNTIME_ROLE` 应填写直接持有授权的角色，`DATABASE_URL` 填实际登录账号。
 
-**全新安装**使用二进制内嵌的 SQL 迁移导入表结构。在管理机执行，确认三条命令均成功。空库首次查询显示 `version=none dirty=false`。本版本导入后应显示 `version=38 dirty=false`。已有 HomeGuard 备份时，先按文末的恢复步骤导入备份。已有部署请阅读[0.12.0 升级说明](cache-policy.md#升级与回退)。
+**全新安装**使用二进制内嵌的 SQL 迁移导入表结构。在管理机执行，确认三条命令均成功。空库首次查询显示 `version=none dirty=false`。本版本导入后应显示 `version=40 dirty=false`。已有 HomeGuard 备份时，先按文末的恢复步骤导入备份。已有部署请阅读[四层网关与证书升级说明](l4-gateway.md#升级与回退)。
 
 ```bash
 (
@@ -252,9 +252,10 @@ ExecStart=/opt/homeguard/bin/homeguard serve
 ReadWritePaths=/opt/homeguard/bin
 ```
 
-- **控制面更新。** 网页更新仅适用于无需迁移数据库的版本。升级到 0.12.0 时，请按[版本 38 迁移指南](cache-policy.md#升级与回退)停服、备份并手动升级。新旧控制面要求不同的数据库版本，不能同时连接同一业务库。升级后请刷新所有已打开的管理页面。
+- **控制面更新。** 网页更新仅适用于无需迁移数据库的版本。从 0.12.0 升级到 0.13.0 时，请按[版本 40 迁移指南](l4-gateway.md#升级与回退)停服、备份并手动升级。新旧控制面要求不同的数据库版本，不能同时连接同一业务库。升级后请刷新所有已打开的管理页面。
 - **节点回退。** 需要处理未匹配的域名时，请先升级所用网关，再点击该节点的「设置」并找到「流量回退」。HTTP 和 HTTPS 可以分别启用，HTTPS 透传需要网关本机监听原始 TLS 连接。详见[配置和转发规则](node-fallback.md)。
 
+- **可选的四层网关。** 只使用网站时保留现有网关配置。扩展内置端口或授权额外端口需先改节点本机 TOML 并重启，再按[节点链路指南](l4-gateway.md)在控制面配置。按实际对外提供的服务设置防火墙。
 - **证书托管。** 保留现有前置 TLS 或按[证书管理指南](certificates.md)配置 `control.certificate_aes_key`、`control.acme_staging` 和 `gateway.https_listen`。先升级入口网关，再启用强制 HTTPS。使用 HTTP-01 时要让所有域名的公网 80 端口将挑战路径转发至网关。
 - 无需迁移时，通过 SFTP 或 SCP 将新二进制上传至页面显示的路径。本例为 `/opt/homeguard/bin/homeguard.next`。先完成上传，再从同目录重命名到此文件名。刷新「节点管理」，将页面显示的待更新程序 SHA-256 与本地二进制核对，再选择「更新并重启」。正常重启会直接启动当前程序。更新成功后，原二进制保留为 `homeguard.previous`。
 - **远端网关更新。** 在每台允许更新的网关的 `homeguard.toml` 中加上以下配置并重启。保持网关与控制面之间的 HTTPS 连接，或在同一台机器使用 HTTP 回环地址。管理员在「节点管理」点击该网关的「更新」。网关接收当前控制面正在运行的二进制，校验平台和 SHA-256，替换后自动重启。运行相同或更高版本的网关会显示禁用的「更新」。控制面与网关需要同一操作系统和 CPU 架构。
@@ -282,7 +283,7 @@ allowRestart = false
 1. 用首个管理员登录控制面，在「节点管理」为网关创建节点，复制生成的 Token。每台网关使用各自的 Token，同一身份只接受一个活动连接。
 2. 在网关主机安装二进制，填写下列两个文件。将 `listen` 换成本机入口地址，把 `control_url` 换成网关能访问的控制面地址。浏览器仍需能访问控制面的 `public_url` 以完成登录。
 3. 安装并启动上一节的 systemd 单元。在「节点管理」确认节点显示「在线」。
-4. 在「站点管理」创建站点并勾选能访问该上游的网关。将站点入口域名解析到所选网关或其前置代理。
+4. 在「网站管理」创建站点并勾选能访问该上游的网关。将站点入口域名解析到所选网关或其前置代理。
 
 网关的 `/opt/homeguard/homeguard.env`：
 
@@ -304,7 +305,7 @@ control_url = "https://id.example.net"
 control_token = "${HOMEGUARD_NODE_TOKEN}"
 ```
 
-直连示例中的入口为 `http://nas.home.arpa:18448`，上游为 `http://nas.internal:8080`。如果浏览器通过 Caddy 的 HTTPS 域名访问，在「站点管理」将对应的主入口或附加入口填写为浏览器地址，例如 `https://nas.example.net`。Caddy 在 443 端口终止 TLS，再通过 HTTP 转发到 `10.30.0.20:18448`。登记的入口同时决定 OIDC 回调地址和登录 Cookie 的 Secure 属性，上游协议可以单独选择。
+直连示例中的入口为 `http://nas.home.arpa:18448`，上游为 `http://nas.internal:8080`。如果浏览器通过 Caddy 的 HTTPS 域名访问，在「网站管理」将对应的主入口或附加入口填写为浏览器地址，例如 `https://nas.example.net`。Caddy 在 443 端口终止 TLS，再通过 HTTP 转发到 `10.30.0.20:18448`。登记的入口同时决定 OIDC 回调地址和登录 Cookie 的 Secure 属性，上游协议可以单独选择。
 
 ### 为节点导出前置网关配置
 

@@ -8,7 +8,7 @@
 
 1. 在现有配置的 `[control]` 下设置 `access_in_gateway = true`。省略时默认关闭。保留独立的 `control.listen`，例如 `127.0.0.1:18447`，将 `control.public_url` 设为实际使用的公开地址，例如 `https://guard.example.com`。
 2. 启用同一进程的 `[gateway]`，让 `gateway.control_token` 与非空的 `control.self_token` 一致。设置 `listen = ":80"` 和 `https_listen = ":443"`，为控制面配置好[证书加密密钥](certificates.md)。已有部署应保留原密钥。重启主节点。
-3. 从独立管理端口登录，在「站点管理」首行编辑 **HomeGuard 控制面**。核对主入口和附加入口地址。通过「HTTPS 与证书」绑定证书，或按[证书指南](certificates.md)申请证书。配置泛解析证书时给 SELF 授权。HTTP-01 需要已启用的入口及公网 80 端口，DNS-01 可以预先签发。
+3. 从独立管理端口登录，在「网站管理」首行编辑 **HomeGuard 控制面**。核对主入口和附加入口地址。通过「HTTPS 与证书」绑定证书，或按[证书指南](certificates.md)申请证书。配置泛解析证书时给 SELF 授权。HTTP-01 需要已启用的入口及公网 80 端口，DNS-01 可以预先签发。
 4. 将域名解析到主节点。用浏览器打开 HTTPS 地址，确认可以登录，再启用强制 HTTPS。检查 `/healthz` 以及「节点管理」中从节点的连接状态。从节点用公开 HTTPS 地址作为 `gateway.control_url`。
 
 SELF 仍需填写合法的 `gateway.control_url`，建议使用 `http://127.0.0.1:18447`。内置入口启用时，SELF 直接连接本进程绑定的控制端口取得路由和证书，启动不依赖公网域名。网关未启用或身份不匹配时，内置入口停用，编辑页会提示原因。

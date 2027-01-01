@@ -11,7 +11,7 @@
 # LISTEN_ADDR 可省略，设置后会覆盖控制面 HTTP 监听地址。若原本共用 HTTP 地址，网关也一起覆盖。
 #
 # 首次配置可在主节点打开 http://127.0.0.1:18447/login，或通过 SSH 隧道访问。
-# 在「站点管理」置顶的 HomeGuard 控制面条目核对域名，打开「HTTPS 与证书」申请或绑定证书。
+# 在「网站管理」置顶的 HomeGuard 控制面条目核对域名，打开「HTTPS 与证书」申请或绑定证书。
 # 配置泛解析证书时需授权 SELF。确认 HTTPS 可用后开启强制跳转。单独监听 443 不会自动签发证书。
 
 # 可省略整个 [app]，此时使用下列各项的默认值。这里的权限只约束网关接受的远程操作。
@@ -42,7 +42,7 @@ self_token = "${HOMEGUARD_SELF_TOKEN}"
 access_in_gateway = true
 
 # 使用内置证书管理时必填，值为 32 字节随机密钥的 Base64 编码。只保存在控制面。
-# 省略或留空会关闭证书管理。仍有 HTTPS 绑定、待切换或强制跳转时移除密钥，或改用错误密钥，
+# 省略或留空会关闭证书管理。仍有 HTTPS 绑定、待切换、强制跳转或四层证书引用时移除密钥，或改用错误密钥，
 # 控制面会拒绝启动。已有部署请沿用原密钥。
 certificate_aes_key = "${HOMEGUARD_CERTIFICATE_KEY}"
 
@@ -58,8 +58,15 @@ enabled = true
 # 启用网关时必填。监听所有网卡的 HTTP 流量，包括 HTTP-01 验证和 HTTPS 跳转。
 listen = ":80"
 
-# 可选，省略或留空时不监听 HTTPS，也不接收站点私钥。须与两个 HTTP 监听地址分开。
+# 可选，省略或留空时不创建专用 HTTPS 入口。须与两个 HTTP 监听地址分开。
 https_listen = ":443"
+
+# 以下三项可全部省略。两个开关分别允许对应端口加入完整 TCP 分流链路。
+http_port_more_protocol = false
+https_port_more_protocol = false
+# 额外监听端口授权，示例 "8080,8081,8800-8899"。授权后仍需在节点设置中添加监听。
+# 内置和控制端口不受此列表授权。扩展入口也可按规则接收证书，请参阅 docs/l4-gateway.md。
+allowed_ports = ""
 
 # 启用网关时必填，即使自动本机连接也会校验。可填 HTTP(S) 地址，或按 HTTP 解释的主机:端口。
 # 开启 access_in_gateway 且满足本机 SELF 条件时自动连接当前进程已绑定的控制面监听地址，
