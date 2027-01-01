@@ -13,7 +13,7 @@ console-assets:
   image: node:22-alpine
   script:
     - for script in internal/console/static/*.js; do node --check "$script" || exit 1; done
-    - node --test internal/console/testdata/l4-model.test.cjs
+    - node --test internal/console/testdata/*.test.cjs
     - npx --yes tailwindcss@3.4.17 -i internal/console/styles.css -o /tmp/console.css --content "./internal/console/templates/*.html,./internal/console/static/*.js" --minify
     - cmp /tmp/console.css internal/console/static/console.css
 

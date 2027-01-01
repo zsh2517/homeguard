@@ -17,6 +17,7 @@ for (const input of document.querySelectorAll("[data-pki-file]")) {
       input.setCustomValidity("");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     } catch {
+      if (file !== input.files[0]) return;
       input.setCustomValidity("无法读取文件，请使用不超过 160 KiB 的 PEM 文件。");
       input.reportValidity();
     }
